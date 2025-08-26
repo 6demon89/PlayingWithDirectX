@@ -1,0 +1,48 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:local="clr-namespace:DataGathering"
+             Loaded="ContentPage_Loaded"
+             x:Class="DataGathering.MainPage">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="35"/>
+            <RowDefinition Height="35"/>
+            <RowDefinition Height="35"/>
+            <RowDefinition />
+            <RowDefinition Height="100"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition/>
+            <ColumnDefinition/>
+        </Grid.ColumnDefinitions>
+        <Label Text="Avg Temperature:" Grid.Row="0"/>
+        <Label Text="{Binding Temperature}" Grid.Row="0" Grid.Column="1"/>
+        <Label Text="Avg Humidity:" Grid.Row="1"/>
+        <Label Text="{Binding Humidity}" Grid.Row="1" Grid.Column="1"/>
+        <Label Text="Last Update" Grid.Row="2"/>
+        <Label Text="{Binding LastUpdateTime}" Grid.Row="2" Grid.Column="1"/>
+
+        <ListView Grid.Row="3" Grid.ColumnSpan="2" ItemsSource="{Binding DecodedSelectedTelegram }">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <StackLayout Orientation="Horizontal" Padding="10">
+                            <Label Text="{Binding Property}" FontAttributes="Bold" />
+                            <Label Text="{Binding Value}" Margin="10,0,0,0"/>
+                        </StackLayout>
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <ListView Grid.Row="4" ItemsSource="{Binding Log}">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ViewCell>
+                        <Label Text="{Binding}" FontAttributes="Bold" />
+                    </ViewCell>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
+</ContentPage>

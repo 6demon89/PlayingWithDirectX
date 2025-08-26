@@ -1,0 +1,742 @@
+﻿using System;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.IO;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Media3D;
+using System.Windows.Threading;
+using Vortice.D3DCompiler;
+using Vortice.Direct2D1;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DirectWrite;
+using Vortice.DXGI;
+using static Vortice.Direct3D11.D3D11;
+
+namespace DataGathering.WPF;
+
+public class RenderResource
+{
+    public static RenderResource Instance { get; } = new RenderResource();
+
+    public readonly Vector4[] LineColors;
+    public readonly Vector4 GridColor;
+    public readonly Vector4 ClearColor;
+
+    public RenderResource()
+    {
+        LineColors = new Vector4[10];
+
+        LineColors[0] = new Vector4(System.Windows.SystemColors.AccentColor.R,
+                        System.Windows.SystemColors.AccentColor.G,
+                        System.Windows.SystemColors.AccentColor.B, 1f);
+        LineColors[1] = new Vector4(System.Windows.Media.Colors.Orange.R,
+                        System.Windows.Media.Colors.Orange.G,
+                        System.Windows.Media.Colors.Orange.B, 1f);
+        LineColors[2] = new Vector4(
+            System.Windows.Media.Colors.Green.R,
+            System.Windows.Media.Colors.Green.G,
+            System.Windows.Media.Colors.Green.B, 1f);
+        LineColors[3] = new Vector4(
+            System.Windows.Media.Colors.Violet.R,
+            System.Windows.Media.Colors.Violet.G,
+            System.Windows.Media.Colors.Violet.B, 1f);
+        LineColors[4] = new Vector4(
+            System.Windows.Media.Colors.Gold.R,
+            System.Windows.Media.Colors.Gold.G,
+            System.Windows.Media.Colors.Gold.B, 1f);
+        LineColors[5] = new Vector4(
+            System.Windows.Media.Colors.CadetBlue.R,
+            System.Windows.Media.Colors.CadetBlue.G,
+            System.Windows.Media.Colors.CadetBlue.B, 1f);
+        LineColors[6] = new Vector4(
+            System.Windows.Media.Colors.Coral.R,
+            System.Windows.Media.Colors.Coral.G,
+            System.Windows.Media.Colors.Coral.B, 1f);
+        LineColors[7] = new Vector4(
+            System.Windows.Media.Colors.Crimson.R,
+            System.Windows.Media.Colors.Crimson.G,
+            System.Windows.Media.Colors.Crimson.B, 1f);
+        LineColors[8] = new Vector4(
+            System.Windows.Media.Colors.DarkBlue.R,
+            System.Windows.Media.Colors.DarkBlue.G,
+            System.Windows.Media.Colors.DarkBlue.B, 1f);
+        LineColors[9] = new Vector4(
+            System.Windows.Media.Colors.DarkSlateGray.R,
+            System.Windows.Media.Colors.DarkSlateGray.G,
+            System.Windows.Media.Colors.DarkSlateGray.B, 1f);
+
+        var t = App.Current.ThemeMode == ThemeMode.Dark ?
+        System.Windows.Media.Colors.Black :
+        System.Windows.Media.Colors.White;
+        GridColor = new Vector4(t.R, t.G, t.B, 1f);
+    }
+}
+
+public class D3DLineChartHost : HwndHost, IDisposable
+{
+    private IntPtr _hwndHost;
+    private const string HostWindowClass = "D3DLineChartHostWindowClass";
+
+    // WPF data
+    public ObservableCollection<ChartItem> ChartItemCollection
+    {
+        get => (ObservableCollection<ChartItem>)GetValue(ChartItemCollectionProperty);
+        set => SetValue(ChartItemCollectionProperty, value);
+    }
+    public static readonly DependencyProperty ChartItemCollectionProperty =
+        DependencyProperty.Register(nameof(ChartItemCollection), typeof(ObservableCollection<ChartItem>),
+            typeof(D3DLineChartHost),
+            new PropertyMetadata(new ObservableCollection<ChartItem>(), OnChartItemsChanged));
+
+    private static void OnChartItemsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is D3DLineChartHost host)
+        {
+            if (e.OldValue is ObservableCollection<ChartItem> oldC)
+                oldC.CollectionChanged -= host.OnCollectionChanged;
+            if (e.NewValue is ObservableCollection<ChartItem> newC)
+                newC.CollectionChanged += host.OnCollectionChanged;
+
+            host._chartDirty = true; // force VB update
+        }
+    }
+
+    private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        _chartDirty = true;
+    }
+
+    // Timing
+    private readonly DispatcherTimer _renderTimer;
+
+    // D3D/Swapchain
+    private ID3D11Device _device;
+    private ID3D11DeviceContext _context;
+    private IDXGISwapChain1 _swapChain;
+    private ID3D11RenderTargetView _rtv;
+    private int _backbufferWidth = 1, _backbufferHeight = 1;
+
+    // Pipeline bits
+    private ID3D11VertexShader _vs;
+    private ID3D11PixelShader _ps;
+    private ID3D11InputLayout _inputLayout;
+    private ID3D11Buffer _vb;
+    private ID3D11Buffer _cb;     // constants
+    private ID3D11Buffer _gridVb; // optional grid
+    private bool _chartDirty = true;
+    private bool _gridDirty = true;
+
+
+    // D2D/DWrite resources
+    private Vortice.Direct2D1.ID2D1Factory1 _d2dFactory;
+    private Vortice.Direct2D1.ID2D1DeviceContext _d2dContext;
+    private Vortice.DirectWrite.IDWriteFactory _dwriteFactory;
+    private Vortice.DirectWrite.IDWriteTextFormat _labelFormat;
+
+
+    // States
+    private ID3D11RasterizerState _rs;
+    private ID3D11BlendState _blend;
+
+    // Chart style/config
+
+    public Thickness ChartPadding { get; set; } = new Thickness(40, 40, 40, 40);
+    public int GridLines { get; set; } = 12;
+
+    #region interlop
+    // Native interop
+    private const int WS_CHILD = 0x40000000;
+    private const int WS_VISIBLE = 0x10000000;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WNDCLASS
+    {
+        public uint style;
+        public WndProc lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        [MarshalAs(UnmanagedType.LPWStr)] public string lpszMenuName;
+        [MarshalAs(UnmanagedType.LPWStr)] public string lpszClassName;
+    }
+    private delegate IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern short RegisterClass([In] ref WNDCLASS lpWndClass);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr CreateWindowEx(
+        int dwExStyle, string lpClassName, string lpWindowName,
+        int dwStyle, int x, int y, int nWidth, int nHeight,
+        IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+
+    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
+    private static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    private static IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+        => DefWindowProcW(hWnd, msg, wParam, lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+    #endregion
+
+    public D3DLineChartHost()
+    {
+        SizeChanged += (_, __) => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(ResizeSwapChain));
+        _renderTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+        _renderTimer.Tick += (_, __) => RenderFrame();
+    }
+
+    protected override HandleRef BuildWindowCore(HandleRef hwndParent)
+    {
+        _hwndHost = CreateHostWindow(hwndParent.Handle);
+        InitializeD3D(_hwndHost);
+        _renderTimer.Start();
+        return new HandleRef(this, _hwndHost);
+    }
+
+    private IntPtr CreateHostWindow(IntPtr parent)
+    {
+        // DPI scale
+        double scaleX = 1, scaleY = 1;
+        var src = PresentationSource.FromVisual(this);
+        if (src != null)
+        {
+            scaleX = src.CompositionTarget.TransformToDevice.M11;
+            scaleY = src.CompositionTarget.TransformToDevice.M22;
+        }
+        int width = Math.Max(1, (int)Math.Round(ActualWidth * scaleX));
+        int height = Math.Max(1, (int)Math.Round(ActualHeight * scaleY));
+
+        var wc = new WNDCLASS { lpfnWndProc = DefWindowProc, lpszClassName = HostWindowClass };
+        RegisterClass(ref wc);
+
+        return CreateWindowEx(
+            0, HostWindowClass, string.Empty,
+            WS_CHILD | WS_VISIBLE,
+            0, 0, width, height,
+            parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private void InitializeD3D(IntPtr hwnd)
+    {
+        var flags = DeviceCreationFlags.BgraSupport; // WPF interop-friendly
+        Vortice.Direct3D.FeatureLevel[] requested = { Vortice.Direct3D.FeatureLevel.Level_11_1, Vortice.Direct3D.FeatureLevel.Level_11_0 };
+
+        _device = D3D11CreateDevice(DriverType.Hardware, flags, requested);
+        _context = _device.ImmediateContext;
+
+        using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
+        using var adapter = dxgiDevice.GetAdapter();
+        using var factory = adapter.GetParent<IDXGIFactory2>();
+
+        var scDesc = new SwapChainDescription1
+        {
+            Format = Format.B8G8R8A8_UNorm,
+            BufferUsage = Usage.RenderTargetOutput,
+            BufferCount = 2,
+            SampleDescription = new SampleDescription(1, 0),
+            SwapEffect = SwapEffect.FlipSequential,
+            Scaling = Scaling.Stretch,
+            Stereo = false,
+            AlphaMode = AlphaMode.Ignore,
+            Width = 0,
+            Height = 0
+        };
+        _swapChain = factory.CreateSwapChainForHwnd(_device, hwnd, scDesc);
+        factory.MakeWindowAssociation(hwnd, WindowAssociationFlags.IgnoreAll);
+
+
+        _d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory1>();
+        using var d2dDevice = _d2dFactory.CreateDevice(dxgiDevice);
+        _d2dContext = d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
+        // DWrite for text
+        _dwriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>();
+        _labelFormat = _dwriteFactory.CreateTextFormat("Segoe UI", 12.0f);
+
+        CreateBackbufferResources();
+        try
+        {
+
+            CreatePipeline();
+        }
+        catch (Exception e)
+        {
+
+        }
+    }
+
+    private void CreateBackbufferResources()
+    {
+        _rtv?.Dispose();
+
+        using var bb = _swapChain.GetBuffer<ID3D11Texture2D>(0);
+        _rtv = _device.CreateRenderTargetView(bb);
+        _backbufferWidth = (int)bb.Description.Width;
+        _backbufferHeight = (int)bb.Description.Height;
+
+        var viewport = new Vortice.Mathematics.Viewport(0, 0, _backbufferWidth, _backbufferHeight, 0, 1);
+        _context.RSSetViewports(new[] { viewport });
+    }
+
+    private static ReadOnlyMemory<byte> CompileBytecode(string shaderName, string entryPoint, string profile)
+    {
+        string assetsPath = Path.Combine(AppContext.BaseDirectory, "Resources");
+        string shaderFile = Path.Combine(assetsPath, shaderName);
+        return Compiler.CompileFromFile(shaderFile, entryPoint, profile);
+    }
+    private void CreatePipeline()
+    {
+        // Compile shaders
+        ReadOnlyMemory<byte> vsCode = CompileBytecode("VsSource2.hlsl", "main", "vs_5_0");
+        ReadOnlyMemory<byte> psCode = CompileBytecode("PsSource.hlsl", "main", "ps_5_0");
+        ReadOnlyMemory<byte> psgCode = CompileBytecode("PsSource.hlsl", "main", "ps_5_0");
+        ReadOnlyMemory<byte> vsgCode = CompileBytecode("VsGridSource.hlsl", "main", "vs_5_0");
+
+
+        _vs = _device.CreateVertexShader(vsCode.ToArray());
+        _ps = _device.CreatePixelShader(psCode.ToArray());
+        _gridVs = _device.CreateVertexShader(vsgCode.ToArray());
+        _gridPs = _device.CreatePixelShader(psgCode.ToArray());
+
+        var elems = new[]
+        {
+            new Vortice.Direct3D11.InputElementDescription("POSITION", 0, Format.R32G32_Float, 0, 0)
+
+        };
+        _inputLayout = _device.CreateInputLayout(elems, vsCode.ToArray());
+
+        // Constant buffer (ChartCB)
+        const int CBFloatCount = 24; // DataMin(2)+DataMax(2)+ChartRectPx(4)+TargetSize(2)+pad(2)+LineColor(4)+GridColor(4)=20 → round to 24
+        _cb = _device.CreateBuffer(new BufferDescription(
+            CBFloatCount * sizeof(float),
+            BindFlags.ConstantBuffer,
+            ResourceUsage.Dynamic,
+            CpuAccessFlags.Write));
+
+        // Rasterizer
+        var rsDesc = RasterizerDescription.CullNone;
+        rsDesc.FillMode = Vortice.Direct3D11.FillMode.Solid;
+        _rs = _device.CreateRasterizerState(rsDesc);
+
+        // Blend (alpha)
+        var rt = new RenderTargetBlendDescription
+        {
+
+            BlendEnable = true,
+            SourceBlend = Vortice.Direct3D11.Blend.SourceAlpha,
+            DestinationBlend = Vortice.Direct3D11.Blend.InverseSourceAlpha,
+            BlendOperation = Vortice.Direct3D11.BlendOperation.Add,
+            SourceBlendAlpha = Vortice.Direct3D11.Blend.One,
+            DestinationBlendAlpha = Vortice.Direct3D11.Blend.InverseSourceAlpha,
+            BlendOperationAlpha = Vortice.Direct3D11.BlendOperation.Add,
+            RenderTargetWriteMask = ColorWriteEnable.All
+        };
+        var blendDesc = new Vortice.Direct3D11.BlendDescription { IndependentBlendEnable = false };
+        blendDesc.RenderTarget[0] = rt;
+        _blend = _device.CreateBlendState(blendDesc);
+    }
+
+    private ID3D11VertexShader _gridVs;
+    private ID3D11PixelShader _gridPs;
+
+    protected override void OnWindowPositionChanged(Rect rcBoundingBox)
+    {
+        base.OnWindowPositionChanged(rcBoundingBox);
+        ResizeSwapChain();
+    }
+
+    private void ResizeSwapChain()
+    {
+        if (_swapChain == null || _hwndHost == IntPtr.Zero) return;
+
+        int width = 1, height = 1;
+        if (GetClientRect(_hwndHost, out var rc))
+        {
+            width = Math.Max(1, rc.Right - rc.Left);
+            height = Math.Max(1, rc.Bottom - rc.Top);
+        }
+
+        if (width == _backbufferWidth && height == _backbufferHeight) return;
+
+        _context.ClearState();
+        _rtv?.Dispose();
+
+        _swapChain.ResizeBuffers(0, (uint)width, (uint)height, Format.Unknown, SwapChainFlags.None);
+        CreateBackbufferResources();
+
+        _gridDirty = true; // grid depends on pixel size
+    }
+
+    private void EnsureVertexBuffers()
+    {
+        if (_chartDirty)
+        {
+            UploadChartToVb();
+            _chartDirty = false;
+        }
+        if (_gridDirty)
+        {
+            UploadGridToVb();
+            _gridDirty = false;
+        }
+    }
+
+    private struct Vertex2 { public float X, Y; public Vertex2(float x, float y) { X = x; Y = y; } }
+
+    private void UploadChartToVb()
+    {
+        var data = ChartItemCollection;
+        int count = (data == null) ? 0 : data.Count;
+        count = Math.Max(0, count);
+
+        int sizeBytes = Math.Max(1, count) * sizeof(float) * 2;
+
+        if (_vb == null || _vb.Description.ByteWidth < sizeBytes)
+        {
+            _vb?.Dispose();
+            _vb = _device.CreateBuffer(new BufferDescription(
+                (uint)sizeBytes,
+                BindFlags.VertexBuffer,
+                ResourceUsage.Dynamic,
+                CpuAccessFlags.Write));
+        }
+
+        if (count == 0) return;
+
+        var box = _context.Map(_vb, 0, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
+        unsafe
+        {
+            float* dst = (float*)box.DataPointer;
+            for (int i = 0; i < count; i++)
+            {
+                dst[0] = data[i].XValue;
+                dst[1] = data[i].YValue;
+                dst += 2;
+            }
+        }
+        _context.Unmap(_vb, 0);
+    }
+
+    private void UploadGridToVb()
+    {
+        // Build grid in pixel coordinates (the VSGrid maps px -> NDC)
+        var pad = ChartPadding;
+        float L = (float)pad.Left;
+        float T = (float)pad.Top;
+        float R = _backbufferWidth - (float)pad.Right;
+        float B = _backbufferHeight - (float)pad.Bottom;
+
+        if (R <= L || B <= T)
+        {
+            _gridVb?.Dispose();
+            _gridVb = null;
+            return;
+        }
+
+        int n = Math.Max(1, GridLines);
+        // (n+1) vertical + (n+1) horizontal lines, each 2 vertices
+        int lines = (n + 1) * 2;
+        int verts = lines * 2;
+
+        int sizeBytes = verts * sizeof(float) * 2;
+        if (_gridVb == null || _gridVb.Description.ByteWidth < sizeBytes)
+        {
+            _gridVb?.Dispose();
+            _gridVb = _device.CreateBuffer(new BufferDescription(
+                (uint)sizeBytes, BindFlags.VertexBuffer,
+                ResourceUsage.Dynamic, CpuAccessFlags.Write));
+        }
+
+        var box = _context.Map(_gridVb, 0, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
+        unsafe
+        {
+            float* v = (float*)box.DataPointer;
+            // vertical
+            for (int i = 0; i <= n; i++)
+            {
+                float x = L + i * (R - L) / n;
+                *v++ = x; *v++ = T;
+                *v++ = x; *v++ = B;
+            }
+            // horizontal
+            for (int i = 0; i <= n; i++)
+            {
+                float y = T + i * (B - T) / n;
+                *v++ = L; *v++ = y;
+                *v++ = R; *v++ = y;
+            }
+        }
+        _context.Unmap(_gridVb, 0);
+    }
+
+    private void UpdateConstants(Vector2 dataMin, Vector2 dataMax)
+    {
+        // Pack constants into the CB exactly as HLSL expects; we’ll write 24 floats for safety/alignment
+        var pad = ChartPadding;
+        float L = (float)pad.Left;
+        float T = (float)pad.Top;
+        float W = Math.Max(1, _backbufferWidth - (float)pad.Left - (float)pad.Right);
+        float H = Math.Max(1, _backbufferHeight - (float)pad.Top - (float)pad.Bottom);
+
+        var map = _context.Map(_cb, 0, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
+        unsafe
+        {
+            float* f = (float*)map.DataPointer;
+            // DataMin (2), DataMax (2)
+            *f++ = dataMin.X; *f++ = dataMin.Y;
+            *f++ = dataMax.X; *f++ = dataMax.Y;
+            // ChartRectPx (4)
+            *f++ = L; *f++ = T; *f++ = W; *f++ = H;
+            // TargetSize (2) + pad(2)
+            *f++ = _backbufferWidth; *f++ = _backbufferHeight;
+            *f++ = 0; *f++ = 0;
+            // LineColor (4)
+            *f++ = RenderResource.Instance.LineColors[0].X; *f++ = RenderResource.Instance.LineColors[0].Y; *f++ = RenderResource.Instance.LineColors[0].Z; *f++ = RenderResource.Instance.LineColors[0].W;
+            // GridColor (4)
+            *f++ = RenderResource.Instance.GridColor.X; *f++ = RenderResource.Instance.GridColor.Y; *f++ = RenderResource.Instance.GridColor.Z; *f++ = RenderResource.Instance.GridColor.W;
+            // write a few extra zeros to align (optional)
+            for (int i = 0; i < 8; i++) *f++ = 0f;
+        }
+        _context.Unmap(_cb, 0);
+    }
+
+    private void GetDataBounds(out Vector2 min, out Vector2 max)
+    {
+        min = new Vector2(float.MaxValue, float.MaxValue);
+        max = new Vector2(float.MinValue, float.MinValue);
+
+        var list = ChartItemCollection;
+        if (list == null || list.Count == 0)
+        {
+            min = new Vector2(0, 0);
+            max = new Vector2(1, 1);
+            return;
+        }
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            var x = list[i].XValue;
+            var y = list[i].YValue;
+            if (x < min.X) min.X = x;
+            if (y < min.Y) min.Y = y;
+            if (x > max.X) max.X = x;
+            if (y > max.Y) max.Y = y;
+        }
+        if (min.X == max.X) max.X = min.X + 1;
+        if (min.Y == max.Y) max.Y = min.Y + 1;
+    }
+
+    private void RenderFrame()
+    {
+        if (_swapChain == null || _rtv == null) return;
+
+        EnsureVertexBuffers();
+        GetDataBounds(out var min, out var max);
+        UpdateConstants(min, max);
+
+        // Clear
+        _context.OMSetRenderTargets(_rtv);
+        _context.ClearRenderTargetView(_rtv, new Vortice.Mathematics.Color4(RenderResource.Instance.ClearColor.X, RenderResource.Instance.ClearColor.Y, RenderResource.Instance.ClearColor.Z, RenderResource.Instance.ClearColor.W));
+
+        _context.RSSetState(_rs);
+        _context.OMSetBlendState(_blend);
+
+        int stride = sizeof(float) * 2;
+        // Draw grid
+        if (_gridVb != null)
+        {
+            int offset = 0;
+            _context.IASetInputLayout(_inputLayout);
+            _context.IASetVertexBuffers(0, new[] { _gridVb }, new[] { (uint)stride }, new[] { (uint)offset });
+            _context.IASetPrimitiveTopology(PrimitiveTopology.LineList);
+            _context.VSSetShader(_gridVs);
+            _context.PSSetShader(_gridPs);
+            _context.VSSetConstantBuffers(0, new[] { _cb });
+            _context.PSSetConstantBuffers(0, new[] { _cb });
+
+            int gridLineCount = (Math.Max(1, GridLines) + 1) * 2;
+            int vertexCount = gridLineCount * 2;
+            _context.Draw((uint)vertexCount, 0);
+        }
+
+        // Draw line strip
+        if (_vb != null && ChartItemCollection != null && ChartItemCollection.Count > 1)
+        {
+            int offset = 0;
+            _context.IASetInputLayout(_inputLayout);
+            _context.IASetVertexBuffers(0, new[] { _vb }, new[] { (uint)stride }, new[] { (uint)offset });
+            _context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
+            _context.VSSetShader(_vs);
+            _context.PSSetShader(_ps);
+            _context.VSSetConstantBuffers(0, new[] { _cb });
+            _context.PSSetConstantBuffers(0, new[] { _cb });
+
+            _context.Draw((uint)ChartItemCollection.Count, 0);
+        }
+
+        if (ChartItemCollection.Count == 0)
+            return;
+        // --- D2D overlay for labels ---
+        using (var surface = _swapChain.GetBuffer<IDXGISurface>(0))
+        {
+            // Wrap backbuffer into a D2D bitmap target
+            var bmpProps = new Vortice.Direct2D1.BitmapProperties1(
+                  new Vortice.DCommon.PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore),
+                dpiX: 96,
+                dpiY: 96,
+                BitmapOptions.Target | BitmapOptions.CannotDraw);
+
+
+
+            using var d2dTarget = _d2dContext.CreateBitmapFromDxgiSurface(surface, bmpProps);
+            _d2dContext.Target = d2dTarget;
+
+            _d2dContext.BeginDraw();
+
+
+
+            float minX = float.MaxValue;
+            float maxX = float.MinValue;
+            float minY = float.MaxValue;
+            float maxY = float.MinValue;
+
+            foreach (var item in ChartItemCollection)
+            {
+                if (item.XValue < minX) minX = item.XValue;
+                if (item.XValue > maxX) maxX = item.XValue;
+                if (item.YValue < minY) minY = item.YValue;
+                if (item.YValue > maxY) maxY = item.YValue;
+            }
+
+            // Avoid zero range
+            if (minX == maxX) maxX += 1;
+            if (minY == maxY) maxY += 1;
+
+            var size = d2dTarget.PixelSize;
+            
+            float width = size.Width;
+            float height = size.Height;
+            var chartRect = new Vortice.Mathematics.Rect(40, 40, width - 80, height - 80);
+            var t = App.Current.ThemeMode == ThemeMode.Dark ? System.Windows.Media.Colors.Black : System.Windows.Media.Colors.White;
+            using var _brushText = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(t.R, t.G, t.B, 1f));
+
+            for (int i = 0; i <= stride; i++)
+            {
+                float norm = i / (float)stride;
+                float xVal = minX + norm * (maxX - minX);
+                float yVal = minY + norm * (maxY - minY);
+
+                float x = chartRect.Left + norm * (chartRect.Right - chartRect.Left);
+                float y = chartRect.Bottom - norm * (chartRect.Bottom - chartRect.Top);
+
+                DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                // Convert back to DateTime
+                DateTime dateTime = epoch.AddSeconds(xVal);
+                // Format as HH:mm:ss
+                string xLabel = dateTime.ToString("HH:mm:ss");
+
+                //Add space
+                var yLabel = yVal.ToString("0.##");
+
+                _d2dContext.DrawText(xLabel, _labelFormat,
+                    new Vortice.Mathematics.Rect(x - 20, chartRect.Bottom + 5, x + 20, chartRect.Bottom + 25),
+                    _brushText);
+
+                _d2dContext.DrawText(yLabel, _labelFormat,
+                    new Vortice.Mathematics.Rect(chartRect.Left - 40, y - 10, chartRect.Left + 55, y + 10),
+                    _brushText);
+            }
+            //_d2dContext.Clear(new Vortice.Mathematics.Color4(0, 0, 0, 0)); // no clear, but needed for D2D
+
+            // Example: draw X and Y axis labels
+            //string xLabel = $"X: {min.X:0.##} … {max.X:0.##}";
+            //string yLabel = $"Y: {min.Y:0.##} … {max.Y:0.##}";
+          
+            //_d2dContext.DrawText(
+            //    xLabel,
+            //    _labelFormat,
+            //    new Vortice.Mathematics.Rect((float)ChartPadding.Left, _backbufferHeight - 30,
+            //                                  (float)_backbufferWidth - (float)ChartPadding.Right, _backbufferHeight),
+            //    blackBrush);
+
+            //_d2dContext.DrawText(
+            //    yLabel,
+            //    _labelFormat,
+            //    new Vortice.Mathematics.Rect(0, 0, 100, 30),
+            //    blackBrush);
+
+            _d2dContext.EndDraw();
+            _d2dContext.Target = null; // detach
+        }
+
+        // --- Present ---
+        _swapChain.Present(1, PresentFlags.None);
+    }
+
+    protected override void DestroyWindowCore(HandleRef hwnd)
+    {
+        _renderTimer.Stop();
+        Cleanup();
+    }
+
+    public void Dispose()
+    {
+        Cleanup();
+        GC.SuppressFinalize(this);
+    }
+
+    private void Cleanup()
+    {
+        _context?.ClearState();
+
+        _gridPs?.Dispose();
+        _gridVs?.Dispose();
+        _blend?.Dispose();
+        _rs?.Dispose();
+
+        _vb?.Dispose();
+        _gridVb?.Dispose();
+        _cb?.Dispose();
+
+        _inputLayout?.Dispose();
+        _vs?.Dispose();
+        _ps?.Dispose();
+
+        _rtv?.Dispose();
+        _swapChain?.Dispose();
+        _context?.Dispose();
+        _device?.Dispose();
+    }
+}
+
+internal static class Hlsl
+{
+    public static byte[] Compile(
+        string source,
+        string entry,
+        string profile,
+        string sourceName = "inline.hlsl",
+        ShaderFlags flags = ShaderFlags.OptimizationLevel3)
+    {
+        //(string shaderSource, string entryPoint, string sourceName, string profile, ShaderFlags shaderFlags = ShaderFlags.OptimizationLevel1, EffectFlags effectFlags = EffectFlags.None)
+        var result = Vortice.D3DCompiler.Compiler.Compile(
+            shaderSource: source,
+            entryPoint: entry,
+            sourceName: sourceName,
+            profile: profile,
+            shaderFlags: flags);
+
+        return result.ToArray(); // Convert to byte[] for convenience
+    }
+}
