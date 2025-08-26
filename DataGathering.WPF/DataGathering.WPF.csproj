@@ -26,6 +26,9 @@
 		<PackageReference Include="Vortice.Wpf" Version="3.6.2" />
 	</ItemGroup>
 	<ItemGroup>
+	  <None Update="Resources\GsThickLine.hlsl">
+	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+	  </None>
 	  <None Update="Resources\PsSource.hlsl">
 	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 	  </None>
@@ -36,7 +39,7 @@
 	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
 	  </None>
 	  <None Update="Resources\ThickLine.hlsl">
-	    <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
 	  </None>
 	  <None Update="Resources\VsSource2.hlsl">
 	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>

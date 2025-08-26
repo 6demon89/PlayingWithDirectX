@@ -295,6 +295,7 @@ public class D3DLineChartHost : HwndHost, IDisposable
         string shaderFile = Path.Combine(assetsPath, shaderName);
         return Compiler.CompileFromFile(shaderFile, entryPoint, profile);
     }
+
     private void CreatePipeline()
     {
         // Compile shaders
@@ -327,6 +328,9 @@ public class D3DLineChartHost : HwndHost, IDisposable
         // Rasterizer
         var rsDesc = RasterizerDescription.CullNone;
         rsDesc.FillMode = Vortice.Direct3D11.FillMode.Solid;
+        rsDesc.MultisampleEnable = true;
+        rsDesc.AntialiasedLineEnable = true; // Enable anti-aliased lines
+
         _rs = _device.CreateRasterizerState(rsDesc);
 
         // Blend (alpha)
@@ -393,39 +397,49 @@ public class D3DLineChartHost : HwndHost, IDisposable
     }
 
     private struct Vertex2 { public float X, Y; public Vertex2(float x, float y) { X = x; Y = y; } }
+    private Dictionary<string, (ID3D11Buffer Buffer, int Count)> _groupedVertexBuffers = new();
 
     private void UploadChartToVb()
     {
-        var data = ChartItemCollection;
-        int count = (data == null) ? 0 : data.Count;
-        count = Math.Max(0, count);
+        if (ChartItemCollection == null) return;
 
-        int sizeBytes = Math.Max(1, count) * sizeof(float) * 2;
+        var groups = ChartItemCollection
+                .GroupBy(item => item.SenderID)
+                .ToDictionary(g => g.Key, g => g.ToList());
 
-        if (_vb == null || _vb.Description.ByteWidth < sizeBytes)
+        // Dispose old buffers
+        foreach (var buffer in _groupedVertexBuffers.Values)
+            buffer.Buffer?.Dispose();
+        _groupedVertexBuffers.Clear();
+
+        // Create a vertex buffer for each group
+        foreach (var (senderId, items) in groups)
         {
-            _vb?.Dispose();
-            _vb = _device.CreateBuffer(new BufferDescription(
+            int count = items.Count;
+            int sizeBytes = count * sizeof(float) * 2;
+
+            var vb = _device.CreateBuffer(new BufferDescription(
                 (uint)sizeBytes,
                 BindFlags.VertexBuffer,
                 ResourceUsage.Dynamic,
                 CpuAccessFlags.Write));
-        }
 
-        if (count == 0) return;
-
-        var box = _context.Map(_vb, 0, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
-        unsafe
-        {
-            float* dst = (float*)box.DataPointer;
-            for (int i = 0; i < count; i++)
+            // Map and copy data
+            var box = _context.Map(vb, 0, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
+            unsafe
             {
-                dst[0] = data[i].XValue;
-                dst[1] = data[i].YValue;
-                dst += 2;
+                float* dst = (float*)box.DataPointer;
+                foreach (var item in items)
+                {
+                    dst[0] = item.XValue;
+                    dst[1] = item.YValue;
+                    dst += 2;
+                }
             }
+            _context.Unmap(vb, 0);
+
+            _groupedVertexBuffers.Add(senderId, (vb, count));
         }
-        _context.Unmap(_vb, 0);
     }
 
     private void UploadGridToVb()
@@ -480,7 +494,7 @@ public class D3DLineChartHost : HwndHost, IDisposable
         _context.Unmap(_gridVb, 0);
     }
 
-    private void UpdateConstants(Vector2 dataMin, Vector2 dataMax)
+    private void UpdateConstants(Vector2 dataMin, Vector2 dataMax, Vector4 lineColor)
     {
         // Pack constants into the CB exactly as HLSL expects; we’ll write 24 floats for safety/alignment
         var pad = ChartPadding;
@@ -502,11 +516,13 @@ public class D3DLineChartHost : HwndHost, IDisposable
             *f++ = _backbufferWidth; *f++ = _backbufferHeight;
             *f++ = 0; *f++ = 0;
             // LineColor (4)
-            *f++ = RenderResource.Instance.LineColors[0].X; *f++ = RenderResource.Instance.LineColors[0].Y; *f++ = RenderResource.Instance.LineColors[0].Z; *f++ = RenderResource.Instance.LineColors[0].W;
+            *f++ = lineColor.X; *f++ = lineColor.Y; *f++ = lineColor.Z; *f++ = lineColor.W;
             // GridColor (4)
             *f++ = RenderResource.Instance.GridColor.X; *f++ = RenderResource.Instance.GridColor.Y; *f++ = RenderResource.Instance.GridColor.Z; *f++ = RenderResource.Instance.GridColor.W;
-            // write a few extra zeros to align (optional)
-            for (int i = 0; i < 8; i++) *f++ = 0f;
+        
+
+        // write a few extra zeros to align (optional)
+        for (int i = 0; i < 8; i++) *f++ = 0f;
         }
         _context.Unmap(_cb, 0);
     }
@@ -540,10 +556,11 @@ public class D3DLineChartHost : HwndHost, IDisposable
     private void RenderFrame()
     {
         if (_swapChain == null || _rtv == null) return;
-
+        if (ChartItemCollection.Count == 0)
+            return;
         EnsureVertexBuffers();
         GetDataBounds(out var min, out var max);
-        UpdateConstants(min, max);
+        UpdateConstants(min, max, RenderResource.Instance.LineColors[0]);
 
         // Clear
         _context.OMSetRenderTargets(_rtv);
@@ -571,22 +588,41 @@ public class D3DLineChartHost : HwndHost, IDisposable
         }
 
         // Draw line strip
-        if (_vb != null && ChartItemCollection != null && ChartItemCollection.Count > 1)
+        //if (_vb != null && ChartItemCollection != null && ChartItemCollection.Count > 1)
         {
-            int offset = 0;
-            _context.IASetInputLayout(_inputLayout);
-            _context.IASetVertexBuffers(0, new[] { _vb }, new[] { (uint)stride }, new[] { (uint)offset });
-            _context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
-            _context.VSSetShader(_vs);
-            _context.PSSetShader(_ps);
-            _context.VSSetConstantBuffers(0, new[] { _cb });
-            _context.PSSetConstantBuffers(0, new[] { _cb });
+            int colorIndex = 0;
+            foreach (var (senderId, (vb, count)) in _groupedVertexBuffers)
+            {
+                if (count == 0) continue;
 
-            _context.Draw((uint)ChartItemCollection.Count, 0);
+                // Update constant buffer with color for this group
+                var color = RenderResource.Instance.LineColors[colorIndex % RenderResource.Instance.LineColors.Length];
+                UpdateConstants(min, max, color);
+
+                // Set vertex buffer and draw
+                _context.IASetVertexBuffers(0, new[] { vb }, new[] { (uint)stride }, new[] { (uint)0 });
+                _context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
+                _context.VSSetShader(_vs);
+                _context.PSSetShader(_ps);
+                _context.VSSetConstantBuffers(0, new[] { _cb });
+                _context.PSSetConstantBuffers(0, new[] { _cb });
+                _context.Draw((uint)count, 0);
+
+                colorIndex++;
+            }
+            //int offset = 0;
+            //_context.IASetInputLayout(_inputLayout);
+            //_context.IASetVertexBuffers(0, new[] { _vb }, new[] { (uint)stride }, new[] { (uint)offset });
+            //_context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
+            //_context.VSSetShader(_vs);
+            //_context.PSSetShader(_ps);
+            //_context.VSSetConstantBuffers(0, new[] { _cb });
+            //_context.PSSetConstantBuffers(0, new[] { _cb });
+            //
+            //_context.Draw((uint)ChartItemCollection.Count, 0);
         }
 
-        if (ChartItemCollection.Count == 0)
-            return;
+        
         // --- D2D overlay for labels ---
         using (var surface = _swapChain.GetBuffer<IDXGISurface>(0))
         {
@@ -698,6 +734,9 @@ public class D3DLineChartHost : HwndHost, IDisposable
 
     private void Cleanup()
     {
+        foreach (var (buffer, _) in _groupedVertexBuffers.Values)
+            buffer?.Dispose();
+        _groupedVertexBuffers.Clear();
         _context?.ClearState();
 
         _gridPs?.Dispose();

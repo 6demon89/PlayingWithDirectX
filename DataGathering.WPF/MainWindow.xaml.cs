@@ -23,8 +23,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public ObservableCollection<TelegramDescriptor> DecodedSelectedTelegram { get; set; } = new();
     public ObservableCollection<ChartItem> ChartItemsTemperature { get; set; } = new();
     public ObservableCollection<ChartItem> ChartItemsHumidity { get; set; } = new();
-    public ObservableCollection<ChartItem> ChartItemsPerformance { get; set; } = new();
-
 
     public string LastUpdateTime { get; set; }
     public string Temperature { get; set; }
@@ -50,15 +48,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         _timer.Tick += (s, e) =>
         {
-            App.Current.Dispatcher.Invoke(() =>
-            {
-                DateTime dateTime = DateTime.UtcNow;
-                DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-                float unixTimestamp = (float)(DateTime.Now - epoch).TotalSeconds;
-                ChartItemsPerformance.Add(new ChartItem(unixTimestamp, (float)ChartItemsPerformance.Count(), "00EE00FF", " MB"));
-                ChartItemsPerformance.Add(new ChartItem(unixTimestamp, (float)ChartItemsPerformance.Count(), "00EE00F0", " MB"));
-            });
-            return;
+           
             if (_storage != null)
             {
                 var last = _storage.BLEDataSet.OrderByDescending(x => x.Id).FirstOrDefault();

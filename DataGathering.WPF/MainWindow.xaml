@@ -24,9 +24,6 @@
             <TabItem Header="Humidity">
                 <local:D3DLineChartHost ChartItemCollection="{Binding ChartItemsHumidity}"/>
             </TabItem>
-            <TabItem Header="Performance">
-                <local:D3DLineChartHost ChartItemCollection="{Binding ChartItemsPerformance}"/>
-            </TabItem>
         </TabControl>
 
         <GridSplitter Grid.Row="2" Grid.ColumnSpan="2" HorizontalAlignment="Stretch"/>
