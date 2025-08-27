@@ -259,7 +259,8 @@ public class D3DLineChartHost : HwndHost, IDisposable
         _inputLayout = _device.CreateInputLayout(elems, vsCode.ToArray());
 
         // Constant buffer (ChartCB)
-        const int CBFloatCount = 24; // DataMin(2)+DataMax(2)+ChartRectPx(4)+TargetSize(2)+pad(2)+LineColor(4)+GridColor(4)=20 → round to 24
+        // DataMin(2)+DataMax(2)+ChartRectPx(4)+TargetSize(2)+pad(2)+LineColor(4)+GridColor(4)=20 → round to 24
+        const int CBFloatCount = 24;
         _cb = _device.CreateBuffer(new BufferDescription(
             CBFloatCount * sizeof(float),
             BindFlags.ConstantBuffer,
@@ -528,9 +529,7 @@ public class D3DLineChartHost : HwndHost, IDisposable
             _context.Draw((uint)vertexCount, 0);
         }
 
-        // Draw line strip
-        //if (_vb != null && ChartItemCollection != null && ChartItemCollection.Count > 1)
-        {
+
             int colorIndex = 0;
             foreach (var (senderId, (vb, count)) in _groupedVertexBuffers)
             {
@@ -551,17 +550,7 @@ public class D3DLineChartHost : HwndHost, IDisposable
 
                 colorIndex++;
             }
-            //int offset = 0;
-            //_context.IASetInputLayout(_inputLayout);
-            //_context.IASetVertexBuffers(0, new[] { _vb }, new[] { (uint)stride }, new[] { (uint)offset });
-            //_context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
-            //_context.VSSetShader(_vs);
-            //_context.PSSetShader(_ps);
-            //_context.VSSetConstantBuffers(0, new[] { _cb });
-            //_context.PSSetConstantBuffers(0, new[] { _cb });
-            //
-            //_context.Draw((uint)ChartItemCollection.Count, 0);
-        }
+        
 
         
         // --- D2D overlay for labels ---
@@ -634,24 +623,6 @@ public class D3DLineChartHost : HwndHost, IDisposable
                     new Vortice.Mathematics.Rect(chartRect.Left - 40, y - 10, chartRect.Left + 55, y + 10),
                     _brushText);
             }
-            //_d2dContext.Clear(new Vortice.Mathematics.Color4(0, 0, 0, 0)); // no clear, but needed for D2D
-
-            // Example: draw X and Y axis labels
-            //string xLabel = $"X: {min.X:0.##} … {max.X:0.##}";
-            //string yLabel = $"Y: {min.Y:0.##} … {max.Y:0.##}";
-          
-            //_d2dContext.DrawText(
-            //    xLabel,
-            //    _labelFormat,
-            //    new Vortice.Mathematics.Rect((float)ChartPadding.Left, _backbufferHeight - 30,
-            //                                  (float)_backbufferWidth - (float)ChartPadding.Right, _backbufferHeight),
-            //    blackBrush);
-
-            //_d2dContext.DrawText(
-            //    yLabel,
-            //    _labelFormat,
-            //    new Vortice.Mathematics.Rect(0, 0, 100, 30),
-            //    blackBrush);
 
             _d2dContext.EndDraw();
             _d2dContext.Target = null; // detach
@@ -697,26 +668,5 @@ public class D3DLineChartHost : HwndHost, IDisposable
         _swapChain?.Dispose();
         _context?.Dispose();
         _device?.Dispose();
-    }
-}
-
-internal static class Hlsl
-{
-    public static byte[] Compile(
-        string source,
-        string entry,
-        string profile,
-        string sourceName = "inline.hlsl",
-        ShaderFlags flags = ShaderFlags.OptimizationLevel3)
-    {
-        //(string shaderSource, string entryPoint, string sourceName, string profile, ShaderFlags shaderFlags = ShaderFlags.OptimizationLevel1, EffectFlags effectFlags = EffectFlags.None)
-        var result = Vortice.D3DCompiler.Compiler.Compile(
-            shaderSource: source,
-            entryPoint: entry,
-            sourceName: sourceName,
-            profile: profile,
-            shaderFlags: flags);
-
-        return result.ToArray(); // Convert to byte[] for convenience
     }
 }
