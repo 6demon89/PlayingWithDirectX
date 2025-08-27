@@ -53,7 +53,7 @@ public class D3DLineChartHost : HwndHost, IDisposable
 
     // Timing
     private readonly DispatcherTimer _renderTimer;
-
+    #region DXResources
     // D3D/Swapchain
     private ID3D11Device _device;
     private ID3D11DeviceContext _context;
@@ -82,9 +82,9 @@ public class D3DLineChartHost : HwndHost, IDisposable
     // States
     private ID3D11RasterizerState _rs;
     private ID3D11BlendState _blend;
-
+    #endregion
+    
     // Chart style/config
-
     public Thickness ChartPadding { get; set; } = new Thickness(40, 40, 40, 40);
     public int GridLines { get; set; } = 12;
 
@@ -131,6 +131,10 @@ public class D3DLineChartHost : HwndHost, IDisposable
     private struct RECT { public int Left, Top, Right, Bottom; }
     #endregion
 
+    #region MouseCapture
+
+
+    #endregion
     public D3DLineChartHost()
     {
         SizeChanged += (_, __) => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(ResizeSwapChain));
@@ -168,6 +172,8 @@ public class D3DLineChartHost : HwndHost, IDisposable
             0, 0, width, height,
             parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
     }
+
+
 
     private void InitializeD3D(IntPtr hwnd)
     {
