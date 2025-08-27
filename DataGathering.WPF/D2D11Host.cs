@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Diagnostics;
 using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -132,8 +133,39 @@ public class D3DLineChartHost : HwndHost, IDisposable
     #endregion
 
     #region MouseCapture
+    private const int WM_MOUSEMOVE = 0x0200;
+    private const int GWLP_USERDATA = -21;
 
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr newLong);
 
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    private static readonly WndProc s_WndProc = CustomWndProc;
+
+    private static IntPtr CustomWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == WM_MOUSEMOVE)
+        {
+            int x = (short)(lParam.ToInt32() & 0xFFFF);
+            int y = (short)((lParam.ToInt32() >> 16) & 0xFFFF);
+
+            // Retrieve the instance from window userdata
+            var gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
+            if (gcHandle.Target is D3DLineChartHost host)
+                host.OnHostMouseMove(x, y);
+        }
+
+        return DefWindowProc(hWnd, msg, wParam, lParam);
+    }
+
+    private Point _lastMousePosition;
+    private void OnHostMouseMove(int x, int y)
+    {
+        _lastMousePosition = new Point(x, y);
+        Debug.WriteLine($"Mouse Move: {_lastMousePosition}");
+    }
     #endregion
     public D3DLineChartHost()
     {
@@ -163,14 +195,30 @@ public class D3DLineChartHost : HwndHost, IDisposable
         int width = Math.Max(1, (int)Math.Round(ActualWidth * scaleX));
         int height = Math.Max(1, (int)Math.Round(ActualHeight * scaleY));
 
-        var wc = new WNDCLASS { lpfnWndProc = DefWindowProc, lpszClassName = HostWindowClass };
+        //var wc = new WNDCLASS { lpfnWndProc = DefWindowProc, lpszClassName = HostWindowClass };
+        //RegisterClass(ref wc);
+
+        //return CreateWindowEx(
+        //    0, HostWindowClass, string.Empty,
+        //    WS_CHILD | WS_VISIBLE,
+        //    0, 0, width, height,
+        //    parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        var wc = new WNDCLASS { lpfnWndProc = s_WndProc, lpszClassName = HostWindowClass };
         RegisterClass(ref wc);
 
-        return CreateWindowEx(
+        // Pin 'this' so it won't be GC'd
+        var handle = GCHandle.Alloc(this);
+        var hwnd = CreateWindowEx(
             0, HostWindowClass, string.Empty,
             WS_CHILD | WS_VISIBLE,
             0, 0, width, height,
-            parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            parent, IntPtr.Zero, IntPtr.Zero,
+            (IntPtr)handle);
+
+        // Store the handle in GWLP_USERDATA for later retrieval
+        SetWindowLongPtr(hwnd, GWLP_USERDATA, (IntPtr)handle);
+
+        return hwnd;
     }
 
 
