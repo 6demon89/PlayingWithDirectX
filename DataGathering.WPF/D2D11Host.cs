@@ -2,6 +2,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -160,12 +161,68 @@ public class D3DLineChartHost : HwndHost, IDisposable
         return DefWindowProc(hWnd, msg, wParam, lParam);
     }
 
-    private Point _lastMousePosition;
+    private System.Windows.Point _lastMousePosition;
+    private bool _isMouseOver = false;
+
     private void OnHostMouseMove(int x, int y)
     {
-        _lastMousePosition = new Point(x, y);
+        _lastMousePosition = new System.Windows.Point(x, y);
+        _isMouseOver = true; UpdateHoveredIndex();
         Debug.WriteLine($"Mouse Move: {_lastMousePosition}");
     }
+    private int? _hoveredIndex;
+    private void UpdateHoveredIndex()
+    {
+        _hoveredIndex = null;
+
+        if (ChartItemCollection == null || ChartItemCollection.Count == 0)
+            return;
+
+        GetDataBounds(out var min, out var max);
+        Rect plot = GetPlotRect();
+
+        // Only consider hits inside the plot area
+        if (!plot.Contains(_lastMousePosition))
+            return;
+
+        // Radius in pixels (optionally scale by DPI if you have it)
+        float radiusPx = 10f;
+        float bestDistSq = radiusPx * radiusPx;
+        int bestIdx = -1;
+
+        for (int i = 0; i < ChartItemCollection.Count; i++)
+        {
+            var p = DataToPixel(ChartItemCollection[i].XValue, ChartItemCollection[i].YValue, min, max, plot);
+            var dx = p.X - _lastMousePosition.X;
+            var dy = p.Y - _lastMousePosition.Y;
+            var d2 = dx * dx + dy * dy;
+
+            if (d2 <= bestDistSq)
+            {
+                bestDistSq = (float)d2;
+                bestIdx = i;
+            }
+        }
+
+        _hoveredIndex = bestIdx >= 0 ? bestIdx : null;
+    }
+    private System.Windows.Point DataToPixel(float x, float y, Vector2 min, Vector2 max, Rect chartRect)
+    {
+        var px = (x - min.X) / (max.X - min.X) * chartRect.Width + chartRect.Left;
+        var py = chartRect.Bottom - (y - min.Y) / (max.Y - min.Y) * chartRect.Height;
+        return new System.Windows.Point(px, py);
+    }
+
+    private Rect GetPlotRect()
+    {
+        var L = ChartPadding.Left;
+        var T = ChartPadding.Top;
+        var W = Math.Max(1f, _backbufferWidth - ChartPadding.Left - ChartPadding.Right);
+        var H = Math.Max(1f, _backbufferHeight - ChartPadding.Top - ChartPadding.Bottom);
+        return new Rect((float)L, (float)T, (float)W, (float)H);
+    }
+
+
     #endregion
     public D3DLineChartHost()
     {
@@ -624,8 +681,28 @@ public class D3DLineChartHost : HwndHost, IDisposable
 
             _d2dContext.BeginDraw();
 
+            if (_hoveredIndex is not null)
+            {
+                var _hoveredItem = ChartItemCollection[_hoveredIndex.Value];
+                Rect plot = GetPlotRect();
+                var hp = DataToPixel(_hoveredItem.XValue, _hoveredItem.YValue, min, max,plot);
 
+                // Marker
+                using var markerBrush = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1f, 0.5f, 0f, 1f));
+                _d2dContext.FillEllipse(new Vortice.Direct2D1.Ellipse(
+                    new Vector2((float)hp.X, (float)hp.Y), 3f, 3f), markerBrush);
 
+                // Tooltip rect
+                string tip = $"X: {_hoveredItem.XValue:0.##}\nY: {_hoveredItem.YValue:0.##}";
+                var tipRect = new Vortice.RawRectF((float)hp.X + 8, (float)hp.Y - 32, (float)hp.X + 160, (float)hp.Y - 8);
+
+                using var bg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(0f, 0f, 0f, 0.65f));
+                using var fg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1f, 1f, 1f, 1f));
+
+                _d2dContext.FillRectangle(tipRect, bg);
+                _d2dContext.DrawText(tip, _labelFormat, tipRect, fg);
+                Debug.WriteLine($"Hovered index: {_hoveredIndex}, Value: {ChartItemCollection[_hoveredIndex.Value].YValue}");
+            }
             float minX = float.MaxValue;
             float maxX = float.MinValue;
             float minY = float.MaxValue;
