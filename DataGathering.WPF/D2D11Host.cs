@@ -79,6 +79,7 @@ public class D3DLineChartHost : HwndHost, IDisposable
     private Vortice.Direct2D1.ID2D1DeviceContext _d2dContext;
     private Vortice.DirectWrite.IDWriteFactory _dwriteFactory;
     private Vortice.DirectWrite.IDWriteTextFormat _labelFormat;
+    private Vortice.DirectWrite.IDWriteTextFormat _tooltipLabelFormat;
 
 
     // States
@@ -315,7 +316,12 @@ public class D3DLineChartHost : HwndHost, IDisposable
         // DWrite for text
         _dwriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>();
         _labelFormat = _dwriteFactory.CreateTextFormat("Segoe UI", 12.0f);
-
+        _tooltipLabelFormat = _dwriteFactory.CreateTextFormat(
+            "Segoe UI", 
+            Vortice.DirectWrite.FontWeight.SemiBold,
+            Vortice.DirectWrite.FontStyle.Normal,
+            Vortice.DirectWrite.FontStretch.UltraExpanded,
+            14.0f);
         CreateBackbufferResources();
         try
         {
@@ -681,28 +687,6 @@ public class D3DLineChartHost : HwndHost, IDisposable
 
             _d2dContext.BeginDraw();
 
-            if (_hoveredIndex is not null)
-            {
-                var _hoveredItem = ChartItemCollection[_hoveredIndex.Value];
-                Rect plot = GetPlotRect();
-                var hp = DataToPixel(_hoveredItem.XValue, _hoveredItem.YValue, min, max,plot);
-
-                // Marker
-                using var markerBrush = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1f, 0.5f, 0f, 1f));
-                _d2dContext.FillEllipse(new Vortice.Direct2D1.Ellipse(
-                    new Vector2((float)hp.X, (float)hp.Y), 3f, 3f), markerBrush);
-
-                // Tooltip rect
-                string tip = $"X: {_hoveredItem.XValue:0.##}\nY: {_hoveredItem.YValue:0.##}";
-                var tipRect = new Vortice.RawRectF((float)hp.X + 8, (float)hp.Y - 32, (float)hp.X + 160, (float)hp.Y - 8);
-
-                using var bg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(0f, 0f, 0f, 0.65f));
-                using var fg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1f, 1f, 1f, 1f));
-
-                _d2dContext.FillRectangle(tipRect, bg);
-                _d2dContext.DrawText(tip, _labelFormat, tipRect, fg);
-                Debug.WriteLine($"Hovered index: {_hoveredIndex}, Value: {ChartItemCollection[_hoveredIndex.Value].YValue}");
-            }
             float minX = float.MaxValue;
             float maxX = float.MinValue;
             float minY = float.MaxValue;
@@ -753,6 +737,34 @@ public class D3DLineChartHost : HwndHost, IDisposable
                 _d2dContext.DrawText(yLabel, _labelFormat,
                     new Vortice.Mathematics.Rect(chartRect.Left - 40, y - 10, chartRect.Left + 55, y + 10),
                     _brushText);
+            }
+
+            //Tooltip
+
+            if (_hoveredIndex is not null)
+            {
+                var _hoveredItem = ChartItemCollection[_hoveredIndex.Value];
+                Rect plot = GetPlotRect();
+                var hp = DataToPixel(_hoveredItem.XValue, _hoveredItem.YValue, min, max, plot);
+
+                // Marker
+                using var markerBrush = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1f, 0.5f, 0f, 1f));
+                _d2dContext.FillEllipse(new Vortice.Direct2D1.Ellipse(
+                    new Vector2((float)hp.X, (float)hp.Y), 8f, 8f), markerBrush);
+                DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                // Convert back to DateTime
+                DateTime dateTime = epoch.AddSeconds(_hoveredItem.XValue);
+                string xLabel = dateTime.ToString("HH:mm:ss");
+
+                // Tooltip rect
+                string tip = $"Time: {xLabel}\nTemp: {_hoveredItem.YValue:0.##}{_hoveredItem.LabelXPostfix}\nSender:{_hoveredItem.SenderID}";
+                var tipRect = new Vortice.RawRectF((float)hp.X + 8, (float)hp.Y - 32, (float)hp.X + 180, (float)hp.Y + 28);
+
+                using var bg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(0f, 0f, 0f, 1f));
+
+                _d2dContext.FillRectangle(tipRect, bg);
+                _d2dContext.DrawText(tip, _tooltipLabelFormat, tipRect, _brushText);
+                Debug.WriteLine($"Hovered index: {_hoveredIndex}, Value: {ChartItemCollection[_hoveredIndex.Value].YValue}");
             }
 
             _d2dContext.EndDraw();
