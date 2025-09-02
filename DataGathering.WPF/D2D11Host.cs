@@ -86,10 +86,16 @@ public class D3DLineChartHost : HwndHost, IDisposable
     private ID3D11RasterizerState _rs;
     private ID3D11BlendState _blend;
     #endregion
-    
+
     // Chart style/config
     public Thickness ChartPadding { get; set; } = new Thickness(40, 40, 40, 40);
     public int GridLines { get; set; } = 12;
+
+    private ID3D11VertexShader _gridVs;
+    private ID3D11PixelShader _gridPs;
+
+    private struct Vertex2 { public float X, Y; public Vertex2(float x, float y) { X = x; Y = y; } }
+    private Dictionary<string, (ID3D11Buffer Buffer, int Count)> _groupedVertexBuffers = new();
 
     #region interlop
     // Native interop
@@ -253,14 +259,6 @@ public class D3DLineChartHost : HwndHost, IDisposable
         int width = Math.Max(1, (int)Math.Round(ActualWidth * scaleX));
         int height = Math.Max(1, (int)Math.Round(ActualHeight * scaleY));
 
-        //var wc = new WNDCLASS { lpfnWndProc = DefWindowProc, lpszClassName = HostWindowClass };
-        //RegisterClass(ref wc);
-
-        //return CreateWindowEx(
-        //    0, HostWindowClass, string.Empty,
-        //    WS_CHILD | WS_VISIBLE,
-        //    0, 0, width, height,
-        //    parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         var wc = new WNDCLASS { lpfnWndProc = s_WndProc, lpszClassName = HostWindowClass };
         RegisterClass(ref wc);
 
@@ -273,13 +271,9 @@ public class D3DLineChartHost : HwndHost, IDisposable
             parent, IntPtr.Zero, IntPtr.Zero,
             (IntPtr)handle);
 
-        // Store the handle in GWLP_USERDATA for later retrieval
         SetWindowLongPtr(hwnd, GWLP_USERDATA, (IntPtr)handle);
-
         return hwnd;
     }
-
-
 
     private void InitializeD3D(IntPtr hwnd)
     {
@@ -315,13 +309,7 @@ public class D3DLineChartHost : HwndHost, IDisposable
         _d2dContext = d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
         // DWrite for text
         _dwriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>();
-        _labelFormat = _dwriteFactory.CreateTextFormat("Segoe UI", 12.0f);
-        _tooltipLabelFormat = _dwriteFactory.CreateTextFormat(
-            "Segoe UI", 
-            Vortice.DirectWrite.FontWeight.SemiBold,
-            Vortice.DirectWrite.FontStyle.Normal,
-            Vortice.DirectWrite.FontStretch.UltraExpanded,
-            14.0f);
+
         CreateBackbufferResources();
         try
         {
@@ -345,6 +333,23 @@ public class D3DLineChartHost : HwndHost, IDisposable
 
         var viewport = new Vortice.Mathematics.Viewport(0, 0, _backbufferWidth, _backbufferHeight, 0, 1);
         _context.RSSetViewports(new[] { viewport });
+
+        // Create text formats
+        //Need to adjust to user settings
+        _d2dFactory.GetDesktopDpi(out float dpiX, out float dpiY);
+
+        float baseFontSize = 14f; // in DIPs at 96 DPI
+        float scaleFactor = dpiX / 96f;// same for X and Y in most cases
+        float adjustedFontSize = baseFontSize * scaleFactor;
+
+
+        _labelFormat = _dwriteFactory.CreateTextFormat("Segoe UI", 12.0f + scaleFactor);
+        _tooltipLabelFormat = _dwriteFactory.CreateTextFormat(
+            "Segoe UI",
+            Vortice.DirectWrite.FontWeight.SemiBold,
+            Vortice.DirectWrite.FontStyle.Normal,
+            Vortice.DirectWrite.FontStretch.UltraExpanded,
+            adjustedFontSize);
     }
 
     private static ReadOnlyMemory<byte> CompileBytecode(string shaderName, string entryPoint, string profile)
@@ -410,9 +415,6 @@ public class D3DLineChartHost : HwndHost, IDisposable
         _blend = _device.CreateBlendState(blendDesc);
     }
 
-    private ID3D11VertexShader _gridVs;
-    private ID3D11PixelShader _gridPs;
-
     protected override void OnWindowPositionChanged(Rect rcBoundingBox)
     {
         base.OnWindowPositionChanged(rcBoundingBox);
@@ -454,9 +456,6 @@ public class D3DLineChartHost : HwndHost, IDisposable
             _gridDirty = false;
         }
     }
-
-    private struct Vertex2 { public float X, Y; public Vertex2(float x, float y) { X = x; Y = y; } }
-    private Dictionary<string, (ID3D11Buffer Buffer, int Count)> _groupedVertexBuffers = new();
 
     private void UploadChartToVb()
     {
@@ -578,10 +577,10 @@ public class D3DLineChartHost : HwndHost, IDisposable
             *f++ = lineColor.X; *f++ = lineColor.Y; *f++ = lineColor.Z; *f++ = lineColor.W;
             // GridColor (4)
             *f++ = RenderResource.Instance.GridColor.X; *f++ = RenderResource.Instance.GridColor.Y; *f++ = RenderResource.Instance.GridColor.Z; *f++ = RenderResource.Instance.GridColor.W;
-        
 
-        // write a few extra zeros to align (optional)
-        for (int i = 0; i < 8; i++) *f++ = 0f;
+
+            // write a few extra zeros to align (optional)
+            for (int i = 0; i < 8; i++) *f++ = 0f;
         }
         _context.Unmap(_cb, 0);
     }
@@ -647,29 +646,27 @@ public class D3DLineChartHost : HwndHost, IDisposable
         }
 
 
-            int colorIndex = 0;
-            foreach (var (senderId, (vb, count)) in _groupedVertexBuffers)
-            {
-                if (count == 0) continue;
+        int colorIndex = 0;
+        foreach (var (senderId, (vb, count)) in _groupedVertexBuffers)
+        {
+            if (count == 0) continue;
 
-                // Update constant buffer with color for this group
-                var color = RenderResource.Instance.LineColors[colorIndex % RenderResource.Instance.LineColors.Length];
-                UpdateConstants(min, max, color);
+            // Update constant buffer with color for this group
+            var color = RenderResource.Instance.LineColors[colorIndex % RenderResource.Instance.LineColors.Length];
+            UpdateConstants(min, max, color);
 
-                // Set vertex buffer and draw
-                _context.IASetVertexBuffers(0, new[] { vb }, new[] { (uint)stride }, new[] { (uint)0 });
-                _context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
-                _context.VSSetShader(_vs);
-                _context.PSSetShader(_ps);
-                _context.VSSetConstantBuffers(0, new[] { _cb });
-                _context.PSSetConstantBuffers(0, new[] { _cb });
-                _context.Draw((uint)count, 0);
+            // Set vertex buffer and draw
+            _context.IASetVertexBuffers(0, new[] { vb }, new[] { (uint)stride }, new[] { (uint)0 });
+            _context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
+            _context.VSSetShader(_vs);
+            _context.PSSetShader(_ps);
+            _context.VSSetConstantBuffers(0, new[] { _cb });
+            _context.PSSetConstantBuffers(0, new[] { _cb });
+            _context.Draw((uint)count, 0);
 
-                colorIndex++;
-            }
-        
+            colorIndex++;
+        }
 
-        
         // --- D2D overlay for labels ---
         using (var surface = _swapChain.GetBuffer<IDXGISurface>(0))
         {
@@ -705,7 +702,7 @@ public class D3DLineChartHost : HwndHost, IDisposable
             if (minY == maxY) maxY += 1;
 
             var size = d2dTarget.PixelSize;
-            
+
             float width = size.Width;
             float height = size.Height;
             var chartRect = new Vortice.Mathematics.Rect(40, 40, width - 80, height - 80);
@@ -739,8 +736,24 @@ public class D3DLineChartHost : HwndHost, IDisposable
                     _brushText);
             }
 
-            //Tooltip
+            //Add Legend to the chart on the right bottom side
+            using var legendBg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(0.3f, 0.3f, 0.3f, 0.8f));
+            var legendRect = new Vortice.RawRectF(chartRect.Right - 140, chartRect.Bottom - 40 * ChartItemCollection.Select(i => i.SenderID).Distinct().Count() - 10, chartRect.Right + 50, chartRect.Bottom - 60);
+            _d2dContext.FillRectangle(legendRect, legendBg);
 
+            int legendIndex = 0;
+            foreach (var senderId in ChartItemCollection.Select(i => i.SenderID).Distinct())
+            {
+                var color = RenderResource.Instance.LineColors[legendIndex % RenderResource.Instance.LineColors.Length];
+                using var legendBrush = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(color.X, color.Y, color.Z, color.W));
+                var legendTextRect = new Vortice.RawRectF(legendRect.Left + 5, legendRect.Top + 5 + legendIndex * 20, legendRect.Right - 5, legendRect.Top + 25 + legendIndex * 20);
+                _d2dContext.FillRectangle(new Vortice.RawRectF(legendTextRect.Left, legendTextRect.Top, legendTextRect.Left + 15, legendTextRect.Top + 15), legendBrush);
+                _d2dContext.DrawText("\t" + senderId, _tooltipLabelFormat, legendTextRect, _brushText);
+                legendIndex++;
+            }
+
+
+            //Tooltip
             if (_hoveredIndex is not null)
             {
                 var _hoveredItem = ChartItemCollection[_hoveredIndex.Value];
@@ -759,13 +772,13 @@ public class D3DLineChartHost : HwndHost, IDisposable
                 // Tooltip rect
                 string tip = $"Time: {xLabel}\nTemp: {_hoveredItem.YValue:0.##}{_hoveredItem.LabelXPostfix}\nSender:{_hoveredItem.SenderID}";
                 var tipRect = new Vortice.RawRectF((float)hp.X + 8, (float)hp.Y - 32, (float)hp.X + 180, (float)hp.Y + 28);
-
                 using var bg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(0f, 0f, 0f, 1f));
 
                 _d2dContext.FillRectangle(tipRect, bg);
                 _d2dContext.DrawText(tip, _tooltipLabelFormat, tipRect, _brushText);
                 Debug.WriteLine($"Hovered index: {_hoveredIndex}, Value: {ChartItemCollection[_hoveredIndex.Value].YValue}");
             }
+
 
             _d2dContext.EndDraw();
             _d2dContext.Target = null; // detach
@@ -781,10 +794,14 @@ public class D3DLineChartHost : HwndHost, IDisposable
         Cleanup();
     }
 
-    public void Dispose()
+    protected override void Dispose(bool disposing)
     {
-        Cleanup();
-        GC.SuppressFinalize(this);
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            Cleanup();
+            GC.SuppressFinalize(this);
+        }
     }
 
     private void Cleanup()
