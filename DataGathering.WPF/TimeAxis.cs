@@ -2,6 +2,8 @@
 
 public class TimeAxis : IAxisPreprocessor
 {
+    public string Label => "Time";
+
     public string DataToText(float rawData)
     {
         DateTime dateTime = DateTime.UtcNow;

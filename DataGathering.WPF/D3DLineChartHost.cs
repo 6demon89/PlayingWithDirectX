@@ -20,6 +20,7 @@ namespace DataGathering.WPF;
 public interface IAxisPreprocessor
 {
     string DataToText(float rawData);
+    string Label { get; }
 }
 
 public enum BrushesEnum : byte
@@ -761,7 +762,7 @@ public class D3DLineChartHost : D3DHost
         string xLabel = XValueDisplayFormat.DataToText(item.XValue);
         string yLabel = YValueDisplayFormat.DataToText(item.YValue);
         // Tooltip rect
-        string tip = $"Time: {xLabel}\nValue: {yLabel}\nSender:{item.SenderID}";
+        string tip = $"{XValueDisplayFormat.Label}: {xLabel}\n{YValueDisplayFormat.Label}: {yLabel}\nSender:{item.SenderID}";
         RawRectF tipRect;
             //Move to left side
         if (hp.X + 250 > _backbufferWidth)
