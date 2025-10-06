@@ -14,11 +14,14 @@ public class D3DHost : HwndHost, IDisposable
     private const int WS_CHILD = 0x40000000;
     private const int WS_VISIBLE = 0x10000000;
     private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_MOUSEWHEEL = 0x020A;
+    private const int WM_KEYDOWN = 0x0100;
     private const int GWLP_USERDATA = -21;
 
     protected override void DestroyWindowCore(HandleRef hwnd) => Cleanup();
 
     public new event Action<int, int>? MouseMove;
+    public new event Action<int, int>? MouseWheel;
     public event Action? WindowReady;
 
 
@@ -41,7 +44,7 @@ public class D3DHost : HwndHost, IDisposable
 
     }
 
-    #region MouseCapture
+    #region InputCapture
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr newLong);
 
@@ -52,19 +55,34 @@ public class D3DHost : HwndHost, IDisposable
 
     private static IntPtr CustomWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        if (msg == WM_MOUSEMOVE)
+        switch (msg)
         {
-            int x = (short)(lParam.ToInt32() & 0xFFFF);
-            int y = (short)((lParam.ToInt32() >> 16) & 0xFFFF);
+            case WM_MOUSEMOVE:
+                int x = (short)(lParam.ToInt32() & 0xFFFF);
+                int y = (short)((lParam.ToInt32() >> 16) & 0xFFFF);
 
-            // Retrieve the instance from window userdata
-            var gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
-            if (gcHandle.Target is D3DHost host)
-                host.OnHostMouseMove(x, y);
+                // Retrieve the instance from window userdata
+                var gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
+                if (gcHandle.Target is D3DHost host)
+                    host.OnHostMouseMove(x, y);
+                break;
+            case WM_MOUSEWHEEL:
+                // Handle mouse wheel if needed
+                int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+                y = (short)((lParam.ToInt32() >> 16) & 0xFFFF);
+                gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
+                if (gcHandle.Target is D3DHost host2)
+                    host2.OnHostMouseWheel(delta, y);
+                break;
+            case WM_KEYDOWN:
+                // Handle key down if needed
+                break;
+
         }
         return DefWindowProc(hWnd, msg, wParam, lParam);
     }
 
+    private void OnHostMouseWheel(int delta, int y) => MouseWheel?.Invoke(delta, y);
     private void OnHostMouseMove(int x, int y) => MouseMove?.Invoke(x, y);
     #endregion
 
@@ -153,10 +171,10 @@ public class D3DHost : HwndHost, IDisposable
         int width = Math.Max(1, (int)Math.Round(ActualWidth * scaleX));
         int height = Math.Max(1, (int)Math.Round(ActualHeight * scaleY));
 
-        var wc = new WNDCLASS 
-        { 
-            lpfnWndProc = s_WndProc, 
-            lpszClassName = HostWindowClass 
+        var wc = new WNDCLASS
+        {
+            lpfnWndProc = s_WndProc,
+            lpszClassName = HostWindowClass
         };
         RegisterClass(ref wc);
 

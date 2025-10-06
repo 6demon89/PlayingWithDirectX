@@ -17,39 +17,6 @@ using static Vortice.Direct3D11.D3D11;
 
 namespace DataGathering.WPF;
 
-public interface IAxisPreprocessor
-{
-    string DataToText(float rawData);
-    string Label { get; }
-}
-
-public enum BrushesEnum : byte
-{
-    Text = 0,
-    Background = 1,
-    TooltipBackground = 2,
-    MarkerFill = 3,
-}
-
-public class ScreenPixelMath
-{
-    public Point DataToPixel(float x, float y, Vector2 min, Vector2 max, Rect chartRect)
-    {
-        var px = (x - min.X) / (max.X - min.X) * chartRect.Width + chartRect.Left;
-        var py = chartRect.Bottom - (y - min.Y) / (max.Y - min.Y) * chartRect.Height;
-        return new Point(px, py);
-    }
-}
-public readonly struct Vertex2
-{
-    public readonly float X, Y;
-    public Vertex2(float x, float y)
-    {
-        X = x;
-        Y = y;
-    }
-}
-
 public class D3DLineChartHost : D3DHost
 {
     readonly ScreenPixelMath _screenPixelMath = new ScreenPixelMath();
@@ -155,6 +122,17 @@ public class D3DLineChartHost : D3DHost
 
     private Point _lastMousePosition;
     private int? _hoveredIndex;
+    private float _zoomFactor = 1.0f;
+    public float ZoomFactor
+    {
+        get => _zoomFactor;
+        set
+        {
+            _zoomFactor = Math.Clamp(value, 0.1f, 10f);
+            _chartDirty = true; // trigger vertex buffer rebuild
+        }
+    }
+
 
     private void UpdateHoveredIndex()
     {
@@ -207,6 +185,13 @@ public class D3DLineChartHost : D3DHost
             InitializeD3D(_hwndHost);
             ResizeSwapChain();
             _renderTimer.Start();
+        };
+        MouseWheel+= (x, y) =>
+        {
+            float zoomDelta = x > 0 ? 1.1f : 0.9f;
+            ZoomFactor *= zoomDelta;
+            //UpdateViewPoint();
+            // Optionally handle zooming or other interactions
         };
         _renderTimer.Tick += (obj, arg) => RenderFrame();
     }
@@ -497,7 +482,14 @@ public class D3DLineChartHost : D3DHost
     {
         if (_constBuffer is null)
             return;
-        // Pack constants into the CB exactly as HLSL expects; we’ll write 24 floats for safety/alignment
+        // Pack constants into the CB exactly as HLSL expects
+        // we’ll write 24 floats for safety/alignment
+        Vector2 center = (dataMin + dataMax) / 2;
+        Vector2 halfRange = (dataMax - dataMin) / 2 * (1f / _zoomFactor);
+
+        Vector2 zoomedMin = center - halfRange;
+        Vector2 zoomedMax = center + halfRange;
+
         var pad = _chartPadding;
         float L = (float)pad.Left;
         float T = (float)pad.Top;
@@ -509,8 +501,13 @@ public class D3DLineChartHost : D3DHost
         {
             float* f = (float*)map.DataPointer;
             // DataMin (2), DataMax (2)
-            *f++ = dataMin.X; *f++ = dataMin.Y;
-            *f++ = dataMax.X; *f++ = dataMax.Y;
+            //*f++ = dataMin.X; *f++ = dataMin.Y;
+            //*f++ = dataMax.X; *f++ = dataMax.Y;
+
+            *f++ = zoomedMin.X; *f++ = zoomedMin.Y;
+            *f++ = zoomedMax.X; *f++ = zoomedMax.Y;
+
+
             // ChartRectPx (4)
             *f++ = L; *f++ = T; *f++ = W; *f++ = H;
             // TargetSize (2) + pad(2)
