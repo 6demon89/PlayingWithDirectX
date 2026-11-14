@@ -8,4 +8,10 @@ public class BleAdvertisement
     public int Rssi { get; set; }
     public byte[]? AdvertisementData { get; set; }
     public string? ManufacturerDataHex { get; set; }
+
+    public override string ToString()
+    {
+        return $"ID:{Id}\tDevice:{DeviceAddress}\tRecieved:{RecievedAt}\t" +
+            $"Data:{ManufacturerDataHex}\tRSSI:{Rssi}";
+    }
 }

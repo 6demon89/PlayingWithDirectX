@@ -1,27 +1,64 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 
-namespace DataGathering.WPF;
+namespace DataGathering.WPF.Control;
 
 public class D3DHost : HwndHost, IDisposable
 {
-    protected IntPtr _hwndHost;
+    protected nint _hwndHost;
     private const string HostWindowClass = "D3DHostWindowClass";
 
     private const int WS_CHILD = 0x40000000;
     private const int WS_VISIBLE = 0x10000000;
     private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_LBUTTONUP = 0x0202;
     private const int WM_MOUSEWHEEL = 0x020A;
     private const int WM_KEYDOWN = 0x0100;
     private const int GWLP_USERDATA = -21;
 
-    protected override void DestroyWindowCore(HandleRef hwnd) => Cleanup();
+    protected override void DestroyWindowCore(HandleRef hwnd)
+    {
+        nint instanceHandle = hwnd.Handle != nint.Zero
+            ? GetWindowLongPtr(hwnd.Handle, GWLP_USERDATA)
+            : nint.Zero;
+
+        if (hwnd.Handle != nint.Zero)
+            SetWindowLongPtr(hwnd.Handle, GWLP_USERDATA, nint.Zero);
+
+        try
+        {
+            Cleanup();
+        }
+        finally
+        {
+            try
+            {
+                if (hwnd.Handle != nint.Zero && !DestroyWindow(hwnd.Handle))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            finally
+            {
+                if (instanceHandle != nint.Zero)
+                {
+                    var handle = GCHandle.FromIntPtr(instanceHandle);
+                    if (handle.IsAllocated)
+                        handle.Free();
+                }
+                _hwndHost = nint.Zero;
+            }
+        }
+    }
 
     public new event Action<int, int>? MouseMove;
     public new event Action<int, int>? MouseWheel;
+    public event Action<int, int, int>? MouseWheelAt;
+    public event Action<int, int>? MouseLeftButtonDownAt;
+    public event Action<int, int>? MouseLeftButtonUpAt;
     public event Action? WindowReady;
 
 
@@ -31,11 +68,16 @@ public class D3DHost : HwndHost, IDisposable
 
     protected override void Dispose(bool disposing)
     {
-        base.Dispose(disposing);
-        if (disposing)
+        try
         {
-            Cleanup();
-            GC.SuppressFinalize(this);
+            if (disposing)
+                Cleanup();
+        }
+        finally
+        {
+            base.Dispose(disposing);
+            if (disposing)
+                GC.SuppressFinalize(this);
         }
     }
 
@@ -46,33 +88,73 @@ public class D3DHost : HwndHost, IDisposable
 
     #region InputCapture
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr newLong);
+    private static extern nint SetWindowLongPtr(nint hWnd, int nIndex, nint newLong);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
-    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+    private static extern nint GetWindowLongPtr(nint hWnd, int nIndex);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyWindow(nint hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ScreenToClient(nint hWnd, ref POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern nint SetCapture(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern nint GetCapture();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
 
     private static readonly WndProc s_WndProc = CustomWndProc;
 
-    private static IntPtr CustomWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    private static nint CustomWndProc(nint hWnd, uint msg, nint wParam, nint lParam)
     {
         switch (msg)
         {
             case WM_MOUSEMOVE:
                 int x = (short)(lParam.ToInt32() & 0xFFFF);
-                int y = (short)((lParam.ToInt32() >> 16) & 0xFFFF);
+                int y = (short)(lParam.ToInt32() >> 16 & 0xFFFF);
 
                 // Retrieve the instance from window userdata
                 var gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
                 if (gcHandle.Target is D3DHost host)
                     host.OnHostMouseMove(x, y);
                 break;
+            case WM_LBUTTONDOWN:
+                SetCapture(hWnd);
+                x = (short)(lParam.ToInt32() & 0xFFFF);
+                y = (short)(lParam.ToInt32() >> 16 & 0xFFFF);
+                gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
+                if (gcHandle.Target is D3DHost hostDown)
+                    hostDown.MouseLeftButtonDownAt?.Invoke(x, y);
+                break;
+            case WM_LBUTTONUP:
+                x = (short)(lParam.ToInt32() & 0xFFFF);
+                y = (short)(lParam.ToInt32() >> 16 & 0xFFFF);
+                gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
+                if (gcHandle.Target is D3DHost hostUp)
+                    hostUp.MouseLeftButtonUpAt?.Invoke(x, y);
+                if (GetCapture() == hWnd)
+                    ReleaseCapture();
+                break;
             case WM_MOUSEWHEEL:
-                // Handle mouse wheel if needed
-                int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
-                y = (short)((lParam.ToInt32() >> 16) & 0xFFFF);
+                int delta = (short)(wParam.ToInt64() >> 16 & 0xFFFF);
+                var point = new POINT
+                {
+                    X = (short)(lParam.ToInt32() & 0xFFFF),
+                    Y = (short)(lParam.ToInt32() >> 16 & 0xFFFF)
+                };
+                int screenY = point.Y;
+                bool converted = ScreenToClient(hWnd, ref point);
                 gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
                 if (gcHandle.Target is D3DHost host2)
-                    host2.OnHostMouseWheel(delta, y);
+                    host2.OnHostMouseWheel(delta, point.X, point.Y, screenY, converted);
                 break;
             case WM_KEYDOWN:
                 // Handle key down if needed
@@ -82,7 +164,15 @@ public class D3DHost : HwndHost, IDisposable
         return DefWindowProc(hWnd, msg, wParam, lParam);
     }
 
-    private void OnHostMouseWheel(int delta, int y) => MouseWheel?.Invoke(delta, y);
+    private void OnHostMouseWheel(int delta, int x, int y, int screenY, bool converted)
+    {
+        MouseWheel?.Invoke(delta, screenY);
+        if (converted)
+            MouseWheelAt?.Invoke(delta, x, y);
+        else
+            System.Diagnostics.Debug.WriteLine($"ScreenToClient failed: {Marshal.GetLastWin32Error()}");
+    }
+
     private void OnHostMouseMove(int x, int y) => MouseMove?.Invoke(x, y);
     #endregion
 
@@ -93,33 +183,33 @@ public class D3DHost : HwndHost, IDisposable
         public WndProc lpfnWndProc;
         public int cbClsExtra;
         public int cbWndExtra;
-        public IntPtr hInstance;
-        public IntPtr hIcon;
-        public IntPtr hCursor;
-        public IntPtr hbrBackground;
+        public nint hInstance;
+        public nint hIcon;
+        public nint hCursor;
+        public nint hbrBackground;
         [MarshalAs(UnmanagedType.LPWStr)] public string lpszMenuName;
         [MarshalAs(UnmanagedType.LPWStr)] public string lpszClassName;
     }
 
-    private new delegate IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private new delegate nint WndProc(nint hWnd, uint msg, nint wParam, nint lParam);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern short RegisterClass([In] ref WNDCLASS lpWndClass);
 
     [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-    private static extern IntPtr CreateWindowEx(
+    private static extern nint CreateWindowEx(
         int dwExStyle, string lpClassName, string lpWindowName,
         int dwStyle, int x, int y, int nWidth, int nHeight,
-        IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+        nint hWndParent, nint hMenu, nint hInstance, nint lpParam);
 
     [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
-    private static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static extern nint DefWindowProcW(nint hWnd, uint msg, nint wParam, nint lParam);
 
-    private static IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    private static nint DefWindowProc(nint hWnd, uint msg, nint wParam, nint lParam)
         => DefWindowProcW(hWnd, msg, wParam, lParam);
 
     [DllImport("user32.dll")]
-    protected static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+    protected static extern bool GetClientRect(nint hWnd, out RECT rect);
 
     [StructLayout(LayoutKind.Sequential)]
     protected struct RECT { public int Left, Top, Right, Bottom; }
@@ -158,7 +248,7 @@ public class D3DHost : HwndHost, IDisposable
         return new HandleRef(this, _hwndHost);
     }
 
-    private IntPtr CreateHostWindow(IntPtr parent)
+    private nint CreateHostWindow(nint parent)
     {
         // DPI scale
         double scaleX = 1, scaleY = 1;
@@ -184,10 +274,16 @@ public class D3DHost : HwndHost, IDisposable
             0, HostWindowClass, string.Empty,
             WS_CHILD | WS_VISIBLE,
             0, 0, width, height,
-            parent, IntPtr.Zero, IntPtr.Zero,
-            (IntPtr)handle);
+            parent, nint.Zero, nint.Zero,
+            (nint)handle);
 
-        SetWindowLongPtr(hwnd, GWLP_USERDATA, (IntPtr)handle);
+        if (hwnd == nint.Zero)
+        {
+            handle.Free();
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        SetWindowLongPtr(hwnd, GWLP_USERDATA, (nint)handle);
         return hwnd;
     }
 }

@@ -1,4 +1,4 @@
-﻿namespace DataGathering.WPF;
+﻿namespace DataGathering.WPF.Models;
 
 public enum BrushesEnum : byte
 {

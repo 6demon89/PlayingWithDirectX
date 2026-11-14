@@ -2,6 +2,6 @@
 
 public interface IAxisPreprocessor
 {
-    string DataToText(float rawData);
+    string DataToText(double rawData);
     string Label { get; }
 }

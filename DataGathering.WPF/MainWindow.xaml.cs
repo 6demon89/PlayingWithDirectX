@@ -1,5 +1,6 @@
 ﻿using DataGathering.Common;
 using DataGathering.DataContext;
+using DataGathering.WPF.Models;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows;
@@ -22,7 +23,7 @@ public class BatchObservableCollection<T> : ObservableCollection<T>
         _suppressNotification = false;
         OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
     }
-    
+
     protected override void OnCollectionChanged(System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         if (!_suppressNotification)
@@ -41,8 +42,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string DbPath { get; set; }
     DispatcherTimer _timer = new DispatcherTimer();
 
-    public IAxisPreprocessor XAxis { get; set; } = new TimeAxis();
-    public IAxisPreprocessor YAxis { get; set; } = new TemperaturAxis();
+    public IAxisPreprocessor XAxisTime { get; set; } = new TimeAxis();
+    public IAxisPreprocessor YAxisTemperature { get; set; } = new TemperaturAxis();
+    public IAxisPreprocessor YAxisHumidity { get; set; } = new HumidityAxis();
+
+
     public BatchObservableCollection<string> Log { get; set; } = new();
     public BatchObservableCollection<TelegramDescriptor> DecodedSelectedTelegram { get; set; } = new();
     public BatchObservableCollection<ChartItem> ChartItemsTemperature { get; set; } = new();
@@ -61,6 +65,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private STM550BEncoder Encoder = new STM550BEncoder();
 
     int lastID = 0;
+    int lastRFID = 0;
+
     public MainWindow()
     {
         InitializeComponent();
@@ -69,9 +75,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         DbPath = _storage.Path;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DbPath)));
 
-        _timer.Interval = TimeSpan.FromSeconds(10);
+        _timer.Interval = TimeSpan.FromSeconds(1);
 
         _timer.Tick += (s, e) => DataFromStorage();
+        //TestDataSeed();
         _timer.Start();
         DataFromStorage();
     }
@@ -84,9 +91,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (last != null && last.Id > lastID)
             {
                 var t = _storage.BLEDataSet
-                .Where(x => x.RecievedAt.Date == DateTime.Today)
+                .Where(x => x.RecievedAt.Date == DateTime.Today || x.RecievedAt.Date == DateTime.Today.AddDays(-1))
                 .Where(x => x.Id > lastID)
                 .OrderBy(x => x.RecievedAt)
+                .Take(300_000)
                 .ToList();
                 lastID = last.Id;
                 foreach (var item in t)
@@ -103,7 +111,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                                 {
                                     DateTime datetime = DateTime.UtcNow;
                                     DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-                                    float unixtimestamp = (float)(item.RecievedAt - epoch).TotalSeconds;
+                                    double unixtimestamp = (item.RecievedAt - epoch).TotalSeconds;
                                     var t = new ChartItem
                                         (
                                         unixtimestamp,
@@ -117,7 +125,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                                 {
                                     DateTime datetime = DateTime.UtcNow;
                                     DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-                                    float unixtimestamp = (float)(item.RecievedAt - epoch).TotalSeconds;
+                                    double unixtimestamp = (item.RecievedAt - epoch).TotalSeconds;
                                     var t = new ChartItem
                                         (
                                         unixtimestamp,
@@ -143,18 +151,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         List<ChartItem> temp = new();
         List<ChartItem> temp1 = new();
         List<ChartItem> temp2 = new();
+        DateTime datetime = DateTime.UtcNow;
+        DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         for (int i = 0; i < 50; i++)
         {
             temp.Add(
-                new ChartItem(counter++, (float)(Math.Sin(counter / 10.0) * 10.0 + 20.0),
+                new ChartItem(DateTime.Now.Millisecond + counter++, (float)(Math.Sin(counter / 10.0) * 10.0 + 20.0),
                 "DemoSensor",
                 " °C"));
             temp2.Add(
-               new ChartItem(counter, (float)(Math.Sin(counter / 10.0) * 10.0 + 40.0),
+               new ChartItem(DateTime.Now.Millisecond + counter++, (float)(Math.Sin(counter / 10.0) * 10.0 + 40.0),
                "SecondDemoSensor",
                " °C"));
             temp1.Add(
-               new ChartItem(counter, (float)(Math.Sin(counter / 10.0) * 10.0 + 60.0),
+               new ChartItem(DateTime.Now.Millisecond + counter++, (float)(Math.Sin(counter / 10.0) * 10.0 + 60.0),
                "ThirdDemoSensor",
                " °C"));
         }

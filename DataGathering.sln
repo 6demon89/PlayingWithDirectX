@@ -1,7 +1,7 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.14.36408.4
+# Visual Studio Version 18
+VisualStudioVersion = 18.0.11217.181
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering", "DataGathering\DataGathering.csproj", "{2AE355ED-F19C-489A-973A-30FBE470659C}"
 EndProject
@@ -12,6 +12,16 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.WPF", "DataGathering.WPF\DataGathering.WPF.csproj", "{1EF00B7D-9036-477B-AF26-35AF43605D6B}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.Common", "DataGathering.Common\DataGathering.Common.csproj", "{E165F447-9D77-4DD4-BED8-9F067353162E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UARTLib", "..\DView\UARTLib\UARTLib.csproj", "{69F8092B-AF7A-4380-89D9-CFB2E4921040}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "WEBStuff", "WEBStuff", "{431B24EF-C795-48E8-8835-85B142B30D26}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TestingConsole", "TestingConsole\TestingConsole.csproj", "{9CB2CBDC-950F-41A5-922A-C2BFECEB544A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.Pipes", "DataGathering.Pipes\DataGathering.Pipes.csproj", "{3312BEE2-E739-4030-849D-1FDE65D387C9}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.API", "DataGathering.API\DataGathering.API.csproj", "{BBFB3D06-F315-4D98-8C5F-8DD39A1C1C77}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -41,9 +51,28 @@ Global
 		{E165F447-9D77-4DD4-BED8-9F067353162E}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E165F447-9D77-4DD4-BED8-9F067353162E}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E165F447-9D77-4DD4-BED8-9F067353162E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{69F8092B-AF7A-4380-89D9-CFB2E4921040}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{69F8092B-AF7A-4380-89D9-CFB2E4921040}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{69F8092B-AF7A-4380-89D9-CFB2E4921040}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{69F8092B-AF7A-4380-89D9-CFB2E4921040}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9CB2CBDC-950F-41A5-922A-C2BFECEB544A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9CB2CBDC-950F-41A5-922A-C2BFECEB544A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9CB2CBDC-950F-41A5-922A-C2BFECEB544A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9CB2CBDC-950F-41A5-922A-C2BFECEB544A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3312BEE2-E739-4030-849D-1FDE65D387C9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3312BEE2-E739-4030-849D-1FDE65D387C9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3312BEE2-E739-4030-849D-1FDE65D387C9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3312BEE2-E739-4030-849D-1FDE65D387C9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BBFB3D06-F315-4D98-8C5F-8DD39A1C1C77}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BBFB3D06-F315-4D98-8C5F-8DD39A1C1C77}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BBFB3D06-F315-4D98-8C5F-8DD39A1C1C77}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BBFB3D06-F315-4D98-8C5F-8DD39A1C1C77}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{BBFB3D06-F315-4D98-8C5F-8DD39A1C1C77} = {431B24EF-C795-48E8-8835-85B142B30D26}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {44416BD4-961B-4916-9767-401D921B4D7E}

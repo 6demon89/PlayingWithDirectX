@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:DataGathering.WPF"
+        xmlns:local="clr-namespace:DataGathering.WPF.Control"
         mc:Ignorable="d"
         Title="MainWindow" Height="450" Width="800">
     <Grid>
@@ -19,16 +19,21 @@
         </Grid.ColumnDefinitions>
         <TabControl  Grid.Row="1" Grid.ColumnSpan="2">
             <TabItem Header="Temperature">
-                <local:D3DLineChartHost 
+                <local:NewD3DChartHost 
                     ChartItemCollection="{Binding ChartItemsTemperature}"
+                    LineThickness="5"
                     RenderIndependantlyFromDataFlow="false"
-                    XValueDisplayFormat="{Binding XAxis}"
-                    YValueDisplayFormat="{Binding YAxis}"
+                    XValueDisplayFormat="{Binding XAxisTime}"
+                    YValueDisplayFormat="{Binding YAxisTemperature}"
                     />
             </TabItem>
-            <!--<TabItem Header="Humidity">
-                <local:D3DLineChartHost ChartItemCollection="{Binding ChartItemsHumidity}"/>
-            </TabItem>-->
+            <TabItem Header="Humidity">
+                <local:D3DLineChartHost 
+                    ChartItemCollection="{Binding ChartItemsHumidity}"
+                    RenderIndependantlyFromDataFlow="false"
+                    XValueDisplayFormat="{Binding XAxisTime}"
+                    YValueDisplayFormat="{Binding YAxisHumidity}"/>
+            </TabItem>
         </TabControl>
 
         <GridSplitter Grid.Row="2" Grid.ColumnSpan="2" HorizontalAlignment="Stretch"/>
@@ -57,7 +62,7 @@
             <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding TemperatureLow}" Margin="85 0 0 0"/>
             <TextBlock Grid.Row="2" Text="Hightes Templerature Today:"/>
             <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding TemperatureHigh}" Margin="85 0 0 0"/>
-            
+
             <TextBlock Grid.Row="3" Text="Average Humidity Today:"/>
             <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Humidity}" Margin="85 0 0 0"/>
             <TextBlock Grid.Row="4" Text="Lowest Humidity Today:"/>

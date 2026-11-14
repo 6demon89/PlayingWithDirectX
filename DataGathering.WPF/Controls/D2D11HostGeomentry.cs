@@ -1,4 +1,5 @@
-﻿using SharpGen.Runtime;
+﻿using DataGathering.WPF.Models;
+using SharpGen.Runtime;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Numerics;
@@ -13,11 +14,11 @@ using Vortice.DXGI;
 using Vortice.Mathematics;
 using static Vortice.Direct3D11.D3D11;
 
-namespace DataGathering.WPF;
+namespace DataGathering.WPF.Controls;
 
 public class D2D11HostGeomentry : HwndHost, IDisposable
 {
-    private IntPtr _hwndHost;
+    private nint _hwndHost;
     private const string HostWindowClass = "D2D11HostWindowClass";
 
     #region DXRelated
@@ -43,8 +44,8 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
     private IDWriteFactory _dwriteFactory;
     #endregion
 
-    System.Windows.Media.Color _anccentColor = System.Windows.SystemColors.AccentColor;
-    System.Windows.Media.Color _TextColor = App.Current.ThemeMode == ThemeMode.Dark ?
+    System.Windows.Media.Color _anccentColor = SystemColors.AccentColor;
+    System.Windows.Media.Color _TextColor = Application.Current.ThemeMode == ThemeMode.Dark ?
         System.Windows.Media.Colors.Black :
         System.Windows.Media.Colors.White;
 
@@ -81,7 +82,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
     public D2D11HostGeomentry()
     {
 
-        this.SizeChanged += OnSizeChanged;
+        SizeChanged += OnSizeChanged;
         // Render at vsync-ish rate (or CompositionTarget.Rendering could be used)
         _renderTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -101,7 +102,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
         return new HandleRef(this, _hwndHost);
     }
 
-    private void InitializeD3DAndD2D(IntPtr hwnd)
+    private void InitializeD3DAndD2D(nint hwnd)
     {
         var creationFlags = DeviceCreationFlags.BgraSupport;
 
@@ -118,21 +119,21 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
         {
             Width = 0,
             Height = 0,
-            Format = Vortice.DXGI.Format.B8G8R8A8_UNorm,
+            Format = Format.B8G8R8A8_UNorm,
             Stereo = false,
             SampleDescription = new SampleDescription(1, 0),
-            BufferUsage = Vortice.DXGI.Usage.RenderTargetOutput,
+            BufferUsage = Usage.RenderTargetOutput,
             BufferCount = 2,
             Scaling = Scaling.Stretch,
-            SwapEffect = Vortice.DXGI.SwapEffect.FlipSequential,
-            AlphaMode = Vortice.DXGI.AlphaMode.Ignore,
+            SwapEffect = SwapEffect.FlipSequential,
+            AlphaMode = AlphaMode.Ignore,
             Flags = SwapChainFlags.None // <-- Removed AllowModeSwitch here
         };
 
         _swapChain = factory2.CreateSwapChainForHwnd(_d3dDevice, hwnd, scDesc);
         factory2.MakeWindowAssociation(hwnd, WindowAssociationFlags.IgnoreAll);
 
-        Result factoryResult = D2D1.D2D1CreateFactory<ID2D1Factory3>(Vortice.Direct2D1.FactoryType.SingleThreaded, out _d2dFactory);
+        Result factoryResult = D2D1.D2D1CreateFactory(Vortice.Direct2D1.FactoryType.SingleThreaded, out _d2dFactory);
         if (!factoryResult.Success)
             throw new InvalidOperationException($"D2D factory creation failed: {factoryResult}");
 
@@ -158,7 +159,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
 
     private void ResizeSwapChainToWindow()
     {
-        if (_swapChain == null || _hwndHost == IntPtr.Zero)
+        if (_swapChain == null || _hwndHost == nint.Zero)
             return;
 
         // Preferred: WPF DIP size * DPI
@@ -205,7 +206,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
 
             // 3) Now it’s safe to resize
             var hr = _swapChain.ResizeBuffers(
-                0, (uint)width, (uint)height, Vortice.DXGI.Format.Unknown, SwapChainFlags.None);
+                0, (uint)width, (uint)height, Format.Unknown, SwapChainFlags.None);
 
             if (hr.Failure)
             {
@@ -264,7 +265,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
 
             // Use required bitmap options
             var bitmapProperties = new BitmapProperties1(
-                new Vortice.DCommon.PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore),
+                new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore),
                 dpiX: 96,
                 dpiY: 96,
                 BitmapOptions.Target | BitmapOptions.CannotDraw);
@@ -289,10 +290,10 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
         Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(ResizeSwapChainToWindow));
     }
 
-    private void GetDataBounds(out float minX, out float maxX, out float minY, out float maxY)
+    private void GetDataBounds(out double minX, out double maxX, out float minY, out float maxY)
     {
-        minX = float.MaxValue;
-        maxX = float.MinValue;
+        minX = double.MaxValue;
+        maxX = double.MinValue;
         minY = float.MaxValue;
         maxY = float.MinValue;
 
@@ -315,7 +316,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
     {
         if (_swapChain == null || _d2dContext == null || _d2dTargetBitmap == null)
             return;
-        if (_hwndHost == IntPtr.Zero)
+        if (_hwndHost == nint.Zero)
             return;
         if (ChartItemCollection == null || ChartItemCollection.Count == 0)
             return;
@@ -324,7 +325,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
             _d2dContext.BeginDraw();
             _d2dContext.Clear(new Color4(0.1f, 0.1f, 0.12f, 1f));
 
-            GetDataBounds(out float minX, out float maxX, out float minY, out float maxY);
+            GetDataBounds(out double minX, out double maxX, out float minY, out float maxY);
 
             var size = _d2dTargetBitmap.PixelSize;
             float width = size.Width;
@@ -347,7 +348,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
             for (int i = 0; i <= gridLines; i++)
             {
                 float norm = i / (float)gridLines;
-                float xVal = minX + norm * (maxX - minX);
+                double xVal = minX + norm * (maxX - minX);
                 float yVal = minY + norm * (maxY - minY);
 
                 float x = chartRect.Left + norm * (chartRect.Right - chartRect.Left);
@@ -378,9 +379,9 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
             {
                 var item = ChartItemCollection[i];
                 const float epsilon = 1e-6f;
-                float rangeX = Math.Max(maxX - minX, epsilon);
+                double rangeX = Math.Max(maxX - minX, epsilon);
                 float rangeY = Math.Max(maxY - minY, epsilon);
-                float normX = Math.Clamp((item.XValue - minX) / rangeX, 0f, 1f);
+                float normX = (float)Math.Clamp((item.XValue - minX) / rangeX, 0d, 1d);
                 float normY = Math.Clamp((item.YValue - minY) / rangeY, 0f, 1f);
 
                 float px = chartRect.Left + normX * chartRect.Width;
@@ -401,7 +402,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
             {
                 Console.WriteLine($"D2D EndDraw failed: {hr}");
             }
-            _swapChain.Present(1, Vortice.DXGI.PresentFlags.None);
+            _swapChain.Present(1, PresentFlags.None);
             path.Dispose();
         }
         catch (Exception ex)
@@ -413,7 +414,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
 
     #region Native interop
     [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+    private static extern bool GetClientRect(nint hWnd, out RECT lpRect);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT
@@ -421,7 +422,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
         public int Left, Top, Right, Bottom;
     }
 
-    private IntPtr CreateHostWindow(IntPtr parent)
+    private nint CreateHostWindow(nint parent)
     {
         // Calculate DPI scaling
         double dpiScaleX = 1.0;
@@ -451,7 +452,7 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
         var hwnd = CreateWindowEx(0, HostWindowClass, string.Empty,
             WS_CHILD | WS_VISIBLE,
             0, 0, width, height,
-            parent, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            parent, nint.Zero, nint.Zero, nint.Zero);
 
         return hwnd;
     }
@@ -488,13 +489,13 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
     private const int WS_VISIBLE = 0x10000000;
 
     [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-    private static extern IntPtr CreateWindowEx(int dwExStyle, string lpClassName, string lpWindowName,
-        int dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+    private static extern nint CreateWindowEx(int dwExStyle, string lpClassName, string lpWindowName,
+        int dwStyle, int x, int y, int nWidth, int nHeight, nint hWndParent, nint hMenu, nint hInstance, nint lpParam);
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool DestroyWindow(IntPtr hWnd);
+    private static extern bool DestroyWindow(nint hWnd);
 
-    private delegate IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private delegate nint WndProc(nint hWnd, uint msg, nint wParam, nint lParam);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WNDCLASS
@@ -503,10 +504,10 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
         public WndProc lpfnWndProc;
         public int cbClsExtra;
         public int cbWndExtra;
-        public IntPtr hInstance;
-        public IntPtr hIcon;
-        public IntPtr hCursor;
-        public IntPtr hbrBackground;
+        public nint hInstance;
+        public nint hIcon;
+        public nint hCursor;
+        public nint hbrBackground;
         [MarshalAs(UnmanagedType.LPWStr)]
         public string lpszMenuName;
         [MarshalAs(UnmanagedType.LPWStr)]
@@ -516,22 +517,22 @@ public class D2D11HostGeomentry : HwndHost, IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern short RegisterClass([In] ref WNDCLASS lpWndClass);
 
-    private static IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    private static nint DefWindowProc(nint hWnd, uint msg, nint wParam, nint lParam)
     {
         return DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
     [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
-    private static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static extern nint DefWindowProcW(nint hWnd, uint msg, nint wParam, nint lParam);
 
     protected override void DestroyWindowCore(HandleRef hwnd)
     {
         _renderTimer.Stop();
         CleanupResources();
-        if (_hwndHost != IntPtr.Zero)
+        if (_hwndHost != nint.Zero)
         {
             DestroyWindow(_hwndHost);
-            _hwndHost = IntPtr.Zero;
+            _hwndHost = nint.Zero;
         }
     }
     #endregion

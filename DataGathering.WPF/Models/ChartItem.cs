@@ -1,14 +1,14 @@
-﻿namespace DataGathering.WPF;
+﻿namespace DataGathering.WPF.Models;
 
 public readonly struct ChartItem
 {
-    public readonly float XValue { get; init; }
+    public readonly double XValue { get; init; }
     public readonly float YValue { get; init; }
 
     public readonly string SenderID { get; init; }
     public readonly string LabelXPostfix { get; init; }
 
-    public ChartItem(float xValue, float yValue, string id, string label)
+    public ChartItem(double xValue, float yValue, string id, string label)
     {
         XValue = xValue;
         YValue = yValue;

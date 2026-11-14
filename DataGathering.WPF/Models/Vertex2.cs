@@ -1,4 +1,4 @@
-﻿namespace DataGathering.WPF;
+﻿namespace DataGathering.WPF.Models;
 
 public readonly struct Vertex2
 {
