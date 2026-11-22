@@ -22,168 +22,281 @@ namespace DataGathering.WPF.Control;
 
 public class D3DLineChartHost : D3DHost
 {
-    readonly ScreenPixelMath _screenPixelMath = new ScreenPixelMath();
+    private const int VertexStrideBytes = sizeof(float) * 2;
+    private static readonly BitmapProperties1 TargetBitmapProperties = new(
+        new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore),
+        dpiX: 96,
+        dpiY: 96,
+        BitmapOptions.Target | BitmapOptions.CannotDraw);
+
+    private readonly ScreenPixelMath _screenPixelMath = new();
     private readonly DispatcherTimer _renderTimer;
 
     private ID3D11VertexShader? _gridVertexShader;
     private ID3D11PixelShader? _gridPixelShader;
-    protected Dictionary<string, (ID3D11Buffer Buffer, int Count)> _groupedVertexBuffers = new();
+    private ID2D1Bitmap1? _d2dTargetBitmap;
+
+    protected Dictionary<string, (ID3D11Buffer Buffer, int Count)> _groupedVertexBuffers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _groupedVertexBufferCapacities = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<ChartItem>> _pendingChartAppends = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<ChartItem>> _groupingScratch = new(StringComparer.Ordinal);
+
+    // Reusable 1-element arrays to avoid per-frame allocations on D3D11 bindings
+    protected readonly ID3D11Buffer[] _singleVertexBuffer = new ID3D11Buffer[1];
+    protected readonly uint[] _singleStride = [VertexStrideBytes];
+    protected readonly uint[] _singleOffset = [0u];
+    protected readonly ID3D11Buffer[] _singleConstBuffer = new ID3D11Buffer[1];
+    private readonly Vortice.Mathematics.Viewport[] _singleViewport = new Vortice.Mathematics.Viewport[1];
+    private readonly RawRect[] _singleScissorRect = new RawRect[1];
+
     private bool _chartDataNeedsFullUpload = true;
+    private bool _hasCachedBounds;
+    private Vector2 _cachedDataMin = Vector2.Zero;
+    private Vector2 _cachedDataMax = Vector2.One;
+
     protected double _chartXOrigin;
-    private Memory<string> _chartLabels = new string[0];
+    private Memory<string> _chartLabels = Array.Empty<string>();
     private readonly HashSet<string> _chartLabelSet = new(StringComparer.Ordinal);
-    private Dictionary<BrushesEnum, ID2D1SolidColorBrush> _brushesCache = new();
+    private readonly Dictionary<BrushesEnum, ID2D1SolidColorBrush> _brushesCache = new();
+    private ID2D1SolidColorBrush[]? _seriesBrushes;
+
+    private ObservableCollection<ChartItem>? _subscribedCollection;
 
     protected Rect GetPlotRect()
     {
-        var L = _chartPadding.Left;
-        var T = _chartPadding.Top;
-        var W = Math.Max(1f, _backbufferWidth - _chartPadding.Left - _chartPadding.Right);
-        var H = Math.Max(1f, _backbufferHeight - _chartPadding.Top - _chartPadding.Bottom);
-        return new Rect((float)L, (float)T, (float)W, (float)H);
+        double left = _chartPadding.Left;
+        double top = _chartPadding.Top;
+        double width = Math.Max(1d, _backbufferWidth - _chartPadding.Left - _chartPadding.Right);
+        double height = Math.Max(1d, _backbufferHeight - _chartPadding.Top - _chartPadding.Bottom);
+        return new Rect(left, top, width, height);
     }
 
     #region DependencyProperty
-    public ObservableCollection<ChartItem> ChartItemCollection
+    public ObservableCollection<ChartItem>? ChartItemCollection
     {
-        get => (ObservableCollection<ChartItem>)GetValue(ChartItemCollectionProperty);
+        get => (ObservableCollection<ChartItem>?)GetValue(ChartItemCollectionProperty);
         set => SetValue(ChartItemCollectionProperty, value);
     }
 
     public static readonly DependencyProperty ChartItemCollectionProperty =
-        DependencyProperty.Register(nameof(ChartItemCollection), typeof(ObservableCollection<ChartItem>),
+        DependencyProperty.Register(
+            nameof(ChartItemCollection),
+            typeof(ObservableCollection<ChartItem>),
             typeof(D3DLineChartHost),
-            new PropertyMetadata(new ObservableCollection<ChartItem>(), OnChartItemsChanged));
+            new PropertyMetadata(null, OnChartItemsChanged));
 
     private static void OnChartItemsChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is D3DLineChartHost host)
+            host.AttachCollection(e.NewValue as ObservableCollection<ChartItem>);
+    }
+
+    private void AttachCollection(ObservableCollection<ChartItem>? newCollection)
+    {
+        DetachCollection();
+
+        _chartLabelSet.Clear();
+        if (newCollection is not null)
         {
-            if (e.OldValue is ObservableCollection<ChartItem> oldC)
-                oldC.CollectionChanged -= host.OnCollectionChanged;
-            host._chartLabelSet.Clear();
-            if (e.NewValue is ObservableCollection<ChartItem> newC)
-            {
-                newC.CollectionChanged += host.OnCollectionChanged;
-                host._chartLabelSet.UnionWith(newC.Select(i => i.SenderID));
-                host._chartLabels = host._chartLabelSet.ToArray();
-            }
+            _subscribedCollection = newCollection;
+            if (newCollection is BatchObservableCollection<ChartItem> batch)
+                batch.BatchChanged += OnBatchCollectionChanged;
             else
-            {
-                host._chartLabels = Array.Empty<string>();
-            }
-            host._hoveredIndex = null;
-            host._pendingChartAppends.Clear();
-            host._chartDataNeedsFullUpload = true;
-            host._chartDirty = true;
+                newCollection.CollectionChanged += OnCollectionChanged;
+
+            for (int i = 0; i < newCollection.Count; i++)
+                _chartLabelSet.Add(newCollection[i].SenderID ?? string.Empty);
+
+            _chartLabels = _chartLabelSet.Count > 0 ? _chartLabelSet.ToArray() : Array.Empty<string>();
+        }
+        else
+        {
+            _chartLabels = Array.Empty<string>();
+        }
+
+        _hoveredIndex = null;
+        _pendingChartAppends.Clear();
+        _hasCachedBounds = false;
+        _chartDataNeedsFullUpload = true;
+        _chartDirty = true;
+        _needsRender = true;
+    }
+
+    private void DetachCollection()
+    {
+        if (_subscribedCollection is null)
+            return;
+
+        if (_subscribedCollection is BatchObservableCollection<ChartItem> batch)
+            batch.BatchChanged -= OnBatchCollectionChanged;
+        else
+            _subscribedCollection.CollectionChanged -= OnCollectionChanged;
+
+        _subscribedCollection = null;
+    }
+
+    private void OnBatchCollectionChanged(object? sender, BatchCollectionChangedEventArgs<ChartItem> e)
+    {
+        if (e.Kind == BatchCollectionChangeKind.Appended && e.AddedItems.Count > 0)
+        {
+            HandleItemsAppended(e.AddedItems);
+        }
+        else
+        {
+            HandleCollectionReset();
         }
     }
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        _chartDirty = true;
-        if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is not null)
+        if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is not null && e.NewItems.Count > 0)
         {
-            bool labelsChanged = false;
+            var added = new List<ChartItem>(e.NewItems.Count);
             foreach (ChartItem item in e.NewItems)
-            {
-                labelsChanged |= _chartLabelSet.Add(item.SenderID);
-                if (item.XValue < _chartXOrigin)
-                {
-                    _chartDataNeedsFullUpload = true;
-                    _pendingChartAppends.Clear();
-                }
-                if (!_chartDataNeedsFullUpload)
-                {
-                    if (!_pendingChartAppends.TryGetValue(item.SenderID, out var pending))
-                    {
-                        pending = new List<ChartItem>();
-                        _pendingChartAppends.Add(item.SenderID, pending);
-                    }
-                    pending.Add(item);
-                }
-            }
-
-            if (labelsChanged)
-                _chartLabels = _chartLabelSet.ToArray();
+                added.Add(item);
+            HandleItemsAppended(added);
         }
         else
         {
-            _chartLabelSet.Clear();
-            _chartLabelSet.UnionWith(ChartItemCollection.Select(i => i.SenderID));
-            _chartLabels = _chartLabelSet.ToArray();
-            _pendingChartAppends.Clear();
-            _chartDataNeedsFullUpload = true;
+            HandleCollectionReset();
+        }
+    }
+
+    private void HandleItemsAppended(IReadOnlyList<ChartItem> addedItems)
+    {
+        _chartDirty = true;
+        _needsRender = true;
+
+        bool labelsChanged = false;
+        for (int i = 0; i < addedItems.Count; i++)
+        {
+            ChartItem item = addedItems[i];
+            string senderId = item.SenderID ?? string.Empty;
+            labelsChanged |= _chartLabelSet.Add(senderId);
+
+            if (!_hasCachedBounds || item.XValue < _chartXOrigin)
+            {
+                _chartDataNeedsFullUpload = true;
+                _hasCachedBounds = false;
+                _pendingChartAppends.Clear();
+            }
+
+            if (!_chartDataNeedsFullUpload)
+            {
+                if (!_pendingChartAppends.TryGetValue(senderId, out var pending))
+                {
+                    pending = new List<ChartItem>();
+                    _pendingChartAppends.Add(senderId, pending);
+                }
+                pending.Add(item);
+            }
         }
 
-        if (ChartItemCollection.Count == 0)
+        if (labelsChanged)
+            _chartLabels = _chartLabelSet.ToArray();
+
+        if (ChartItemCollection is null || ChartItemCollection.Count == 0)
             _hoveredIndex = null;
     }
 
+    private void HandleCollectionReset()
+    {
+        _chartDirty = true;
+        _needsRender = true;
+        _chartLabelSet.Clear();
 
+        var collection = ChartItemCollection;
+        if (collection is not null && collection.Count > 0)
+        {
+            for (int i = 0; i < collection.Count; i++)
+                _chartLabelSet.Add(collection[i].SenderID ?? string.Empty);
+
+            _chartLabels = _chartLabelSet.ToArray();
+        }
+        else
+        {
+            _chartLabels = Array.Empty<string>();
+            _hoveredIndex = null;
+        }
+
+        _pendingChartAppends.Clear();
+        _hasCachedBounds = false;
+        _chartDataNeedsFullUpload = true;
+    }
 
     public bool RenderIndependantlyFromDataFlow
     {
-        get { return (bool)GetValue(RenderIndependantlyFromDataFlowProperty); }
-        set { SetValue(RenderIndependantlyFromDataFlowProperty, value); }
+        get => (bool)GetValue(RenderIndependantlyFromDataFlowProperty);
+        set => SetValue(RenderIndependantlyFromDataFlowProperty, value);
     }
 
-    // Using a DependencyProperty as the backing store for RenderIndependantlyFromDataFlow.  This enables animation, styling, binding, etc...
     public static readonly DependencyProperty RenderIndependantlyFromDataFlowProperty =
-        DependencyProperty.Register("RenderIndependantlyFromDataFlow", typeof(bool), typeof(D3DLineChartHost), new PropertyMetadata(false, new PropertyChangedCallback((o, e) =>
-        {
-            if (o is D3DLineChartHost host)
-                host._ignoreDirty = (bool)e.NewValue;
-        })));
+        DependencyProperty.Register(
+            nameof(RenderIndependantlyFromDataFlow),
+            typeof(bool),
+            typeof(D3DLineChartHost),
+            new PropertyMetadata(false, (o, e) =>
+            {
+                if (o is D3DLineChartHost host)
+                {
+                    host._ignoreDirty = (bool)e.NewValue;
+                    host._needsRender = true;
+                }
+            }));
 
-
-
-
-    public IAxisPreprocessor XValueDisplayFormat
+    public IAxisPreprocessor? XValueDisplayFormat
     {
-        get { return (IAxisPreprocessor)GetValue(XValueDisplayFormatProperty); }
-        set { SetValue(XValueDisplayFormatProperty, value); }
+        get => (IAxisPreprocessor?)GetValue(XValueDisplayFormatProperty);
+        set => SetValue(XValueDisplayFormatProperty, value);
     }
 
-    // Using a DependencyProperty as the backing store for XValueDisplayFormat.  This enables animation, styling, binding, etc...
     public static readonly DependencyProperty XValueDisplayFormatProperty =
-        DependencyProperty.Register("XValueDisplayFormat", typeof(IAxisPreprocessor), typeof(D3DLineChartHost), new PropertyMetadata(null));
+        DependencyProperty.Register(
+            nameof(XValueDisplayFormat),
+            typeof(IAxisPreprocessor),
+            typeof(D3DLineChartHost),
+            new PropertyMetadata(null, OnAxisFormatChanged));
 
-
-
-
-    public IAxisPreprocessor YValueDisplayFormat
+    public IAxisPreprocessor? YValueDisplayFormat
     {
-        get { return (IAxisPreprocessor)GetValue(YValueDisplayFormatProperty); }
-        set { SetValue(YValueDisplayFormatProperty, value); }
+        get => (IAxisPreprocessor?)GetValue(YValueDisplayFormatProperty);
+        set => SetValue(YValueDisplayFormatProperty, value);
     }
 
-    // Using a DependencyProperty as the backing store for YValueDisplayFormat.  This enables animation, styling, binding, etc...
     public static readonly DependencyProperty YValueDisplayFormatProperty =
-        DependencyProperty.Register("YValueDisplayFormat", typeof(IAxisPreprocessor), typeof(D3DLineChartHost), new PropertyMetadata(null));
+        DependencyProperty.Register(
+            nameof(YValueDisplayFormat),
+            typeof(IAxisPreprocessor),
+            typeof(D3DLineChartHost),
+            new PropertyMetadata(null, OnAxisFormatChanged));
 
-
-
+    private static void OnAxisFormatChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is D3DLineChartHost host)
+            host._needsRender = true;
+    }
     #endregion
 
-    private Thickness _chartPadding { get; set; } = new Thickness(40, 40, 40, 40);
+    private Thickness _chartPadding { get; set; } = new(40, 40, 40, 40);
     private int _gridLines { get; init; } = 12;
 
     private Point _lastMousePosition;
     private int? _hoveredIndex;
     private float _zoomFactor = 1.0f;
+
     public float ZoomFactor
     {
         get => _zoomFactor;
         set
         {
-            _zoomFactor = Math.Clamp(value, 0.1f, 10f);
-            _chartDirty = true; // trigger vertex buffer rebuild
+            float clamped = Math.Clamp(value, 0.1f, 10f);
+            if (_zoomFactor != clamped)
+            {
+                _zoomFactor = clamped;
+                _needsRender = true;
+            }
         }
     }
-
 
     protected virtual void HandleMouseWheel(int delta, int x, int y)
     {
@@ -203,37 +316,62 @@ public class D3DLineChartHost : D3DHost
 
     private void UpdateHoveredIndex()
     {
-        _hoveredIndex = null;
-        if (ChartItemCollection == null || ChartItemCollection.Count == 0)
-            return;
-        GetDataBounds(out var dataMin, out var dataMax);
-        GetViewBounds(dataMin, dataMax, out var min, out var max);
-        Rect plot = GetPlotRect();
+        int? previousHovered = _hoveredIndex;
+        int? nextHovered = null;
 
-        // Only consider hits inside the plot area
-        if (!plot.Contains(_lastMousePosition))
-            return;
-
-        // Radius in pixels (optionally scale by DPI if you have it)
-        float radiusPx = 10f;
-        float bestDistSq = radiusPx * radiusPx;
-        int bestIdx = -1;
-
-        for (int i = 0; i < ChartItemCollection.Count; i++)
+        var collection = ChartItemCollection;
+        if (collection is not null && collection.Count > 0)
         {
-            var p = _screenPixelMath.DataToPixel(ChartItemCollection[i].XValue - _chartXOrigin, ChartItemCollection[i].YValue, min, max, plot);
-            var dx = p.X - _lastMousePosition.X;
-            var dy = p.Y - _lastMousePosition.Y;
-            var d2 = dx * dx + dy * dy;
-
-            if (d2 <= bestDistSq)
+            Rect plot = GetPlotRect();
+            if (plot.Contains(_lastMousePosition) && plot.Width > 0 && plot.Height > 0)
             {
-                bestDistSq = (float)d2;
-                bestIdx = i;
+                GetDataBounds(out var dataMin, out var dataMax);
+                GetViewBounds(dataMin, dataMax, out var min, out var max);
+
+                double rangeX = max.X - min.X;
+                double rangeY = max.Y - min.Y;
+                if (rangeX > 0 && rangeY > 0)
+                {
+                    double scaleX = plot.Width / rangeX;
+                    double scaleY = plot.Height / rangeY;
+                    double mouseX = _lastMousePosition.X;
+                    double mouseY = _lastMousePosition.Y;
+
+                    const double radiusPx = 10d;
+                    double bestDistSq = radiusPx * radiusPx;
+                    int bestIdx = -1;
+
+                    for (int i = 0; i < collection.Count; i++)
+                    {
+                        ChartItem item = collection[i];
+                        double px = ((item.XValue - _chartXOrigin) - min.X) * scaleX + plot.Left;
+                        if (px < plot.Left || px > plot.Right)
+                            continue;
+                        double dx = px - mouseX;
+                        if (Math.Abs(dx) > radiusPx)
+                            continue;
+
+                        double py = plot.Bottom - (item.YValue - min.Y) * scaleY;
+                        if (py < plot.Top || py > plot.Bottom)
+                            continue;
+                        double dy = py - mouseY;
+                        double d2 = dx * dx + dy * dy;
+                        if (d2 <= bestDistSq)
+                        {
+                            bestDistSq = d2;
+                            bestIdx = i;
+                        }
+                    }
+
+                    if (bestIdx >= 0)
+                        nextHovered = bestIdx;
+                }
             }
         }
 
-        _hoveredIndex = bestIdx >= 0 ? bestIdx : null;
+        _hoveredIndex = nextHovered;
+        if (previousHovered != nextHovered)
+            _needsRender = true;
     }
 
     public D3DLineChartHost()
@@ -242,26 +380,32 @@ public class D3DLineChartHost : D3DHost
         {
             Interval = TimeSpan.FromMilliseconds(16)
         };
-        SizeChanged += (obj, arg) => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(ResizeSwapChain));
+        SizeChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(ResizeSwapChain));
         MouseMove += (x, y) =>
         {
             _lastMousePosition = new Point(x, y);
             UpdateHoveredIndex();
         };
+        PaintRequested += () => _needsRender = true;
         WindowReady += () =>
         {
             InitializeD3D(_hwndHost);
             ResizeSwapChain();
+            _chartDataNeedsFullUpload = true;
+            _hasCachedBounds = false;
+            _chartDirty = true;
+            _gridDirty = true;
+            _needsRender = true;
             _renderTimer.Start();
         };
         MouseWheelAt += HandleMouseWheel;
-        _renderTimer.Tick += (obj, arg) => RenderFrame();
+        _renderTimer.Tick += (_, _) => RenderFrame();
     }
 
     private void InitializeD3D(nint hwnd)
     {
         var flags = DeviceCreationFlags.BgraSupport; // WPF interop-friendly
-        Vortice.Direct3D.FeatureLevel[] requested = { Vortice.Direct3D.FeatureLevel.Level_11_1, Vortice.Direct3D.FeatureLevel.Level_11_0 };
+        Vortice.Direct3D.FeatureLevel[] requested = [Vortice.Direct3D.FeatureLevel.Level_11_1, Vortice.Direct3D.FeatureLevel.Level_11_0];
 
         _device = D3D11CreateDevice(DriverType.Hardware, flags, requested);
         _context = _device.ImmediateContext;
@@ -286,11 +430,9 @@ public class D3DLineChartHost : D3DHost
         _swapChain = factory.CreateSwapChainForHwnd(_device, hwnd, scDesc);
         factory.MakeWindowAssociation(hwnd, WindowAssociationFlags.IgnoreAll);
 
-
         _d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory1>();
         using var d2dDevice = _d2dFactory.CreateDevice(dxgiDevice);
         _d2dContext = d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
-        // DWrite for text
         _dwriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>();
 
         CreateBackbufferResources();
@@ -308,14 +450,15 @@ public class D3DLineChartHost : D3DHost
     {
         if (_dwriteFactory is null || _context is null || _d2dFactory is null)
             return;
-        // Create text formats
-        //Need to adjust to user settings
-        _d2dFactory.GetDesktopDpi(out float dpiX, out float dpiY);
 
-        float baseFontSize = 14f; // in DIPs at 96 DPI
-        float scaleFactor = dpiX / 96f;// same for X and Y in most cases
+        _labelFormat?.Dispose();
+        _tooltipLabelFormat?.Dispose();
+
+        _d2dFactory.GetDesktopDpi(out float dpiX, out _);
+
+        const float baseFontSize = 14f;
+        float scaleFactor = dpiX / 96f;
         float adjustedFontSize = baseFontSize * scaleFactor;
-
 
         _labelFormat = _dwriteFactory.CreateTextFormat("Segoe UI", 12.0f + scaleFactor);
         _tooltipLabelFormat = _dwriteFactory.CreateTextFormat(
@@ -328,16 +471,30 @@ public class D3DLineChartHost : D3DHost
 
     private void CreateBackbufferResources()
     {
+        if (_d2dContext is not null)
+            _d2dContext.Target = null;
+        _d2dTargetBitmap?.Dispose();
+        _d2dTargetBitmap = null;
+
         _renderTargetView?.Dispose();
+        _renderTargetView = null;
+
         if (_d2dFactory is null || _swapChain is null || _device is null || _context is null)
             return;
-        using var bb = _swapChain.GetBuffer<ID3D11Texture2D>(0);
-        _renderTargetView = _device.CreateRenderTargetView(bb);
-        _backbufferWidth = (int)bb.Description.Width;
-        _backbufferHeight = (int)bb.Description.Height;
 
-        var viewport = new Vortice.Mathematics.Viewport(0, 0, _backbufferWidth, _backbufferHeight, 0, 1);
-        _context.RSSetViewports(new[] { viewport });
+        using var backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0);
+        _renderTargetView = _device.CreateRenderTargetView(backBuffer);
+        _backbufferWidth = (int)backBuffer.Description.Width;
+        _backbufferHeight = (int)backBuffer.Description.Height;
+
+        if (_d2dContext is not null)
+        {
+            using var surface = backBuffer.QueryInterface<IDXGISurface>();
+            _d2dTargetBitmap = _d2dContext.CreateBitmapFromDxgiSurface(surface, TargetBitmapProperties);
+        }
+
+        _singleViewport[0] = new Vortice.Mathematics.Viewport(0, 0, _backbufferWidth, _backbufferHeight, 0, 1);
+        _context.RSSetViewports(_singleViewport);
         CreateTextResources();
     }
 
@@ -350,43 +507,43 @@ public class D3DLineChartHost : D3DHost
 
     protected virtual void CreatePipeline()
     {
-        // Compile shaders
         ReadOnlyMemory<byte> vsCode = CompileBytecode("VsSource2.hlsl", "main", "vs_5_0");
         ReadOnlyMemory<byte> psCode = CompileBytecode("PsSource.hlsl", "main", "ps_5_0");
-        ReadOnlyMemory<byte> psgCode = CompileBytecode("PsSource.hlsl", "main", "ps_5_0");
         ReadOnlyMemory<byte> vsgCode = CompileBytecode("VsGridSource.hlsl", "main", "vs_5_0");
 
         if (_device is null)
             return;
-        _vertexShader = _device.CreateVertexShader(vsCode.ToArray());
-        _pixelShader = _device.CreatePixelShader(psCode.ToArray());
+
+        byte[] vsBytes = vsCode.ToArray();
+        byte[] psBytes = psCode.ToArray();
+
+        _vertexShader = _device.CreateVertexShader(vsBytes);
+        _pixelShader = _device.CreatePixelShader(psBytes);
         _gridVertexShader = _device.CreateVertexShader(vsgCode.ToArray());
-        _gridPixelShader = _device.CreatePixelShader(psgCode.ToArray());
+        _gridPixelShader = _device.CreatePixelShader(psBytes);
 
         var elems = new[]
         {
             new Vortice.Direct3D11.InputElementDescription("POSITION", 0, Format.R32G32_Float, 0, 0)
         };
-        _inputLayout = _device.CreateInputLayout(elems, vsCode.ToArray());
+        _inputLayout = _device.CreateInputLayout(elems, vsBytes);
 
         // Constant buffer (ChartCB)
-        // DataMin(2)+DataMax(2)+ChartRectPx(4)+TargetSize(2)+pad(2)+LineColor(4)+GridColor(4)=20 → round to 24
         const int CBFloatCount = 24;
         _constBuffer = _device.CreateBuffer(new BufferDescription(
             CBFloatCount * sizeof(float),
             BindFlags.ConstantBuffer,
             ResourceUsage.Dynamic,
             CpuAccessFlags.Write));
+        _singleConstBuffer[0] = _constBuffer;
 
-        // Rasterizer
         var rsDesc = RasterizerDescription.CullNone;
         rsDesc.FillMode = Vortice.Direct3D11.FillMode.Solid;
+        rsDesc.ScissorEnable = true;
         rsDesc.MultisampleEnable = true;
-        rsDesc.AntialiasedLineEnable = true; // Enable anti-aliased lines
-
+        rsDesc.AntialiasedLineEnable = true;
         _rasterizerState = _device.CreateRasterizerState(rsDesc);
 
-        // Blend (alpha)
         var renderTarget = new RenderTargetBlendDescription
         {
             BlendEnable = true,
@@ -407,11 +564,13 @@ public class D3DLineChartHost : D3DHost
     {
         base.OnWindowPositionChanged(rcBoundingBox);
         ResizeSwapChain();
+        _needsRender = true;
     }
 
     private void ResizeSwapChain()
     {
-        if (_swapChain is null || _hwndHost == nint.Zero || _context is null) return;
+        if (_swapChain is null || _hwndHost == nint.Zero || _context is null)
+            return;
 
         int width = 1, height = 1;
         if (GetClientRect(_hwndHost, out var rc))
@@ -420,15 +579,24 @@ public class D3DLineChartHost : D3DHost
             height = Math.Max(1, rc.Bottom - rc.Top);
         }
 
-        if (width == _backbufferWidth && height == _backbufferHeight) return;
+        if (width == _backbufferWidth && height == _backbufferHeight)
+            return;
+
+        if (_d2dContext is not null)
+            _d2dContext.Target = null;
+        _d2dTargetBitmap?.Dispose();
+        _d2dTargetBitmap = null;
 
         _context.ClearState();
         _renderTargetView?.Dispose();
+        _renderTargetView = null;
+        _context.Flush();
 
         _swapChain.ResizeBuffers(0, (uint)width, (uint)height, Format.Unknown, SwapChainFlags.None);
         CreateBackbufferResources();
 
-        _gridDirty = true; // grid depends on pixel size
+        _gridDirty = true;
+        _needsRender = true;
     }
 
     private void EnsureVertexBuffers()
@@ -455,26 +623,27 @@ public class D3DLineChartHost : D3DHost
         }
     }
 
-    private int GetVertexBufferCapacity(int count) =>
+    private static int GetVertexBufferCapacity(int count) =>
         Math.Max(256, count > int.MaxValue / 2 ? count : count * 2);
 
     private ID3D11Buffer CreateVertexBuffer(int capacity)
     {
         return _device!.CreateBuffer(new BufferDescription(
-            checked((uint)(capacity * sizeof(float) * 2)),
+            checked((uint)(capacity * VertexStrideBytes)),
             BindFlags.VertexBuffer,
             ResourceUsage.Dynamic,
             CpuAccessFlags.Write));
     }
 
-    private void WriteChartItems(ID3D11Buffer buffer, IEnumerable<ChartItem> items, MapMode mapMode, int startIndex = 0)
+    private void WriteChartItems(ID3D11Buffer buffer, IReadOnlyList<ChartItem> items, MapMode mapMode, int startIndex = 0)
     {
         var mapped = _context!.Map(buffer, 0, mapMode, Vortice.Direct3D11.MapFlags.None);
         unsafe
         {
             float* dst = (float*)mapped.DataPointer + startIndex * 2;
-            foreach (var item in items)
+            for (int i = 0; i < items.Count; i++)
             {
+                ChartItem item = items[i];
                 *dst++ = (float)(item.XValue - _chartXOrigin);
                 *dst++ = item.YValue;
             }
@@ -484,30 +653,72 @@ public class D3DLineChartHost : D3DHost
 
     private void UploadChartToVb()
     {
-        if (ChartItemCollection is null || _context is null || _device is null)
+        var collection = ChartItemCollection;
+        if (_context is null || _device is null)
             return;
-
-        double oldOrigin = _chartXOrigin;
-        _chartXOrigin = ChartItemCollection.Count == 0 ? 0d : ChartItemCollection.Min(item => item.XValue);
-        OnChartXOriginChanged(oldOrigin, _chartXOrigin);
-
-        var groups = ChartItemCollection
-            .GroupBy(item => item.SenderID)
-            .ToDictionary(group => group.Key, group => group.ToList());
 
         foreach (var (buffer, _) in _groupedVertexBuffers.Values)
             buffer.Dispose();
         _groupedVertexBuffers.Clear();
         _groupedVertexBufferCapacities.Clear();
 
-        foreach (var (senderId, items) in groups)
+        if (collection is null || collection.Count == 0)
+        {
+            double prevOrigin = _chartXOrigin;
+            _chartXOrigin = 0d;
+            OnChartXOriginChanged(prevOrigin, 0d);
+            _cachedDataMin = Vector2.Zero;
+            _cachedDataMax = Vector2.One;
+            _hasCachedBounds = true;
+            return;
+        }
+
+        double minAbsX = double.MaxValue;
+        double maxAbsX = double.MinValue;
+        float minY = float.MaxValue;
+        float maxY = float.MinValue;
+
+        foreach (var list in _groupingScratch.Values)
+            list.Clear();
+
+        for (int i = 0; i < collection.Count; i++)
+        {
+            ChartItem item = collection[i];
+            if (item.XValue < minAbsX) minAbsX = item.XValue;
+            if (item.XValue > maxAbsX) maxAbsX = item.XValue;
+            if (item.YValue < minY) minY = item.YValue;
+            if (item.YValue > maxY) maxY = item.YValue;
+
+            string senderId = item.SenderID ?? string.Empty;
+            if (!_groupingScratch.TryGetValue(senderId, out var groupList))
+            {
+                groupList = new List<ChartItem>();
+                _groupingScratch.Add(senderId, groupList);
+            }
+            groupList.Add(item);
+        }
+
+        double oldOrigin = _chartXOrigin;
+        _chartXOrigin = minAbsX;
+        OnChartXOriginChanged(oldOrigin, _chartXOrigin);
+
+        float relMaxX = (float)(maxAbsX - _chartXOrigin);
+        _cachedDataMin = new Vector2(0f, minY);
+        _cachedDataMax = new Vector2(relMaxX == 0f ? 1f : relMaxX, minY == maxY ? minY + 1f : maxY);
+        _hasCachedBounds = true;
+
+        foreach (var (senderId, items) in _groupingScratch)
         {
             int count = items.Count;
+            if (count == 0)
+                continue;
+
             int capacity = GetVertexBufferCapacity(count);
             var buffer = CreateVertexBuffer(capacity);
             WriteChartItems(buffer, items, MapMode.WriteDiscard);
             _groupedVertexBuffers.Add(senderId, (buffer, count));
             _groupedVertexBufferCapacities.Add(senderId, capacity);
+            items.Clear();
         }
     }
 
@@ -517,11 +728,26 @@ public class D3DLineChartHost : D3DHost
 
     private void UploadChartAppends()
     {
-        if (ChartItemCollection is null || _context is null || _device is null)
+        var collection = ChartItemCollection;
+        if (collection is null || _context is null || _device is null)
             return;
+
+        Vector2 min = _cachedDataMin;
+        Vector2 max = _cachedDataMax;
 
         foreach (var (senderId, appendedItems) in _pendingChartAppends)
         {
+            for (int i = 0; i < appendedItems.Count; i++)
+            {
+                ChartItem item = appendedItems[i];
+                float rx = (float)(item.XValue - _chartXOrigin);
+                float y = item.YValue;
+                if (rx < min.X) min.X = rx;
+                if (rx > max.X) max.X = rx;
+                if (y < min.Y) min.Y = y;
+                if (y > max.Y) max.Y = y;
+            }
+
             if (!_groupedVertexBuffers.TryGetValue(senderId, out var group))
             {
                 int capacity = GetVertexBufferCapacity(appendedItems.Count);
@@ -541,19 +767,34 @@ public class D3DLineChartHost : D3DHost
                 continue;
             }
 
-            var allItems = ChartItemCollection.Where(item => item.SenderID == senderId).ToArray();
-            int newCapacity = GetVertexBufferCapacity(allItems.Length);
+            var allItems = new List<ChartItem>(requiredCount);
+            for (int i = 0; i < collection.Count; i++)
+            {
+                ChartItem item = collection[i];
+                if (string.Equals(item.SenderID ?? string.Empty, senderId, StringComparison.Ordinal))
+                    allItems.Add(item);
+            }
+
+            int newCapacity = GetVertexBufferCapacity(allItems.Count);
             var expandedBuffer = CreateVertexBuffer(newCapacity);
             WriteChartItems(expandedBuffer, allItems, MapMode.WriteDiscard);
             group.Buffer.Dispose();
-            _groupedVertexBuffers[senderId] = (expandedBuffer, allItems.Length);
+            _groupedVertexBuffers[senderId] = (expandedBuffer, allItems.Count);
             _groupedVertexBufferCapacities[senderId] = newCapacity;
         }
+
+        if (min.X == max.X) max.X = min.X + 1f;
+        if (min.Y == max.Y) max.Y = min.Y + 1f;
+        _cachedDataMin = min;
+        _cachedDataMax = max;
+        _hasCachedBounds = true;
     }
 
     private void UploadGridToVb()
     {
-        // Build grid in pixel coordinates (the VSGrid maps px -> NDC)
+        if (_device is null || _context is null)
+            return;
+
         var pad = _chartPadding;
         float L = (float)pad.Left;
         float T = (float)pad.Top;
@@ -568,31 +809,30 @@ public class D3DLineChartHost : D3DHost
         }
 
         int n = Math.Max(1, _gridLines);
-        // (n+1) vertical + (n+1) horizontal lines, each 2 vertices
         int lines = (n + 1) * 2;
         int verts = lines * 2;
 
-        int sizeBytes = verts * sizeof(float) * 2;
-        if (_gridVisualBuffer == null || _gridVisualBuffer.Description.ByteWidth < sizeBytes)
+        int sizeBytes = verts * VertexStrideBytes;
+        if (_gridVisualBuffer is null || _gridVisualBuffer.Description.ByteWidth < sizeBytes)
         {
             _gridVisualBuffer?.Dispose();
             _gridVisualBuffer = _device.CreateBuffer(new BufferDescription(
-                (uint)sizeBytes, BindFlags.VertexBuffer,
-                ResourceUsage.Dynamic, CpuAccessFlags.Write));
+                (uint)sizeBytes,
+                BindFlags.VertexBuffer,
+                ResourceUsage.Dynamic,
+                CpuAccessFlags.Write));
         }
 
         var box = _context.Map(_gridVisualBuffer, 0, MapMode.WriteDiscard, Vortice.Direct3D11.MapFlags.None);
         unsafe
         {
             float* v = (float*)box.DataPointer;
-            // vertical
             for (int i = 0; i <= n; i++)
             {
                 float x = L + i * (R - L) / n;
                 *v++ = x; *v++ = T;
                 *v++ = x; *v++ = B;
             }
-            // horizontal
             for (int i = 0; i <= n; i++)
             {
                 float y = T + i * (B - T) / n;
@@ -605,9 +845,9 @@ public class D3DLineChartHost : D3DHost
 
     protected void UpdateConstants(Vector2 dataMin, Vector2 dataMax, Vector4 lineColor)
     {
-        if (_constBuffer is null)
+        if (_constBuffer is null || _context is null)
             return;
-        // Pack constants into the CB exactly as HLSL expects
+
         GetViewBounds(dataMin, dataMax, out var zoomedMin, out var zoomedMax);
 
         var pad = _chartPadding;
@@ -620,24 +860,17 @@ public class D3DLineChartHost : D3DHost
         unsafe
         {
             float* f = (float*)map.DataPointer;
-            // DataMin (2), DataMax (2)
-            //*f++ = dataMin.X; *f++ = dataMin.Y;
-            //*f++ = dataMax.X; *f++ = dataMax.Y;
-
             *f++ = zoomedMin.X; *f++ = zoomedMin.Y;
             *f++ = zoomedMax.X; *f++ = zoomedMax.Y;
 
-
-            // ChartRectPx (4)
             *f++ = L; *f++ = T; *f++ = W; *f++ = H;
-            // TargetSize (2) + pad(2)
             *f++ = _backbufferWidth; *f++ = _backbufferHeight;
-            *f++ = 0; *f++ = 0;
-            // LineColor (4)
-            *f++ = lineColor.X; *f++ = lineColor.Y; *f++ = lineColor.Z; *f++ = lineColor.W;
-            // GridColor (4)
-            *f++ = RenderResource.Instance.GridColor.X; *f++ = RenderResource.Instance.GridColor.Y; *f++ = RenderResource.Instance.GridColor.Z; *f++ = RenderResource.Instance.GridColor.W;
+            *f++ = 0f; *f++ = 0f;
 
+            *f++ = lineColor.X; *f++ = lineColor.Y; *f++ = lineColor.Z; *f++ = lineColor.W;
+
+            Vector4 gridColor = RenderResource.Instance.GridColor;
+            *f++ = gridColor.X; *f++ = gridColor.Y; *f++ = gridColor.Z; *f++ = gridColor.W;
 
             *f++ = GetLineThickness();
             *f++ = 0f; *f++ = 0f; *f++ = 0f;
@@ -647,28 +880,43 @@ public class D3DLineChartHost : D3DHost
 
     protected void GetDataBounds(out Vector2 min, out Vector2 max)
     {
-        min = new Vector2(float.MaxValue, float.MaxValue);
-        max = new Vector2(float.MinValue, float.MinValue);
-
-        var list = ChartItemCollection;
-        if (list == null || list.Count == 0)
+        if (_hasCachedBounds)
         {
-            min = new Vector2(0, 0);
-            max = new Vector2(1, 1);
+            min = _cachedDataMin;
+            max = _cachedDataMax;
             return;
         }
+
+        var list = ChartItemCollection;
+        if (list is null || list.Count == 0)
+        {
+            min = Vector2.Zero;
+            max = Vector2.One;
+            _cachedDataMin = min;
+            _cachedDataMax = max;
+            _hasCachedBounds = true;
+            return;
+        }
+
+        min = new Vector2(float.MaxValue, float.MaxValue);
+        max = new Vector2(float.MinValue, float.MinValue);
 
         for (int i = 0; i < list.Count; i++)
         {
             float x = (float)(list[i].XValue - _chartXOrigin);
-            var y = list[i].YValue;
+            float y = list[i].YValue;
             if (x < min.X) min.X = x;
             if (y < min.Y) min.Y = y;
             if (x > max.X) max.X = x;
             if (y > max.Y) max.Y = y;
         }
-        if (min.X == max.X) max.X = min.X + 1;
-        if (min.Y == max.Y) max.Y = min.Y + 1;
+
+        if (min.X == max.X) max.X = min.X + 1f;
+        if (min.Y == max.Y) max.Y = min.Y + 1f;
+
+        _cachedDataMin = min;
+        _cachedDataMax = max;
+        _hasCachedBounds = true;
     }
 
     protected virtual float GetLineThickness() => 1f;
@@ -678,21 +926,22 @@ public class D3DLineChartHost : D3DHost
         if (_context is null || _constBuffer is null)
             return;
 
-        int stride = sizeof(float) * 2;
         int colorIndex = 0;
+        var lineColors = RenderResource.Instance.LineColors;
         foreach (var (_, (vb, count)) in _groupedVertexBuffers)
         {
             if (count == 0)
                 continue;
 
-            var color = RenderResource.Instance.LineColors[colorIndex % RenderResource.Instance.LineColors.Length];
+            var color = lineColors[colorIndex % lineColors.Length];
             UpdateConstants(min, max, color);
-            _context.IASetVertexBuffers(0, [vb], [(uint)stride], [0]);
+            _singleVertexBuffer[0] = vb;
+            _context.IASetVertexBuffers(0, _singleVertexBuffer, _singleStride, _singleOffset);
             _context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
             _context.VSSetShader(_vertexShader);
             _context.PSSetShader(_pixelShader);
-            _context.VSSetConstantBuffers(0, [_constBuffer]);
-            _context.PSSetConstantBuffers(0, [_constBuffer]);
+            _context.VSSetConstantBuffers(0, _singleConstBuffer);
+            _context.PSSetConstantBuffers(0, _singleConstBuffer);
             _context.Draw((uint)count, 0);
             colorIndex++;
         }
@@ -700,149 +949,162 @@ public class D3DLineChartHost : D3DHost
 
     protected virtual void RenderFrame()
     {
-        if (_swapChain == null || _renderTargetView == null || _context is null) return;
-        if (_ignoreDirty && !_chartDirty && !_gridDirty)
-        {
-            // Still need to render for tooltip updates
-            if (_hoveredIndex is null)
-                return;
-        }
-        else if ((ChartItemCollection == null || ChartItemCollection.Count == 0) && !_chartDirty)
+        if (_swapChain is null || _renderTargetView is null || _context is null)
+            return;
+
+        bool hasPendingWork = _chartDirty || _gridDirty || _needsRender;
+        if (!_ignoreDirty && !hasPendingWork)
             return;
 
         EnsureVertexBuffers();
         GetDataBounds(out var min, out var max);
         UpdateConstants(min, max, RenderResource.Instance.LineColors[0]);
 
-        // Clear
         _context.OMSetRenderTargets(_renderTargetView);
-        _context.ClearRenderTargetView(_renderTargetView, new Vortice.Mathematics.Color4(RenderResource.Instance.ClearColor.X, RenderResource.Instance.ClearColor.Y, RenderResource.Instance.ClearColor.Z, RenderResource.Instance.ClearColor.W));
+        Vector4 clear = RenderResource.Instance.ClearColor;
+        _context.ClearRenderTargetView(_renderTargetView, new Vortice.Mathematics.Color4(clear.X, clear.Y, clear.Z, clear.W));
 
         _context.RSSetState(_rasterizerState);
         _context.OMSetBlendState(_blend);
         if (_constBuffer is null)
             return;
-        int stride = sizeof(float) * 2;
-        // Draw grid
+
         if (_gridVisualBuffer is not null)
         {
-            int offset = 0;
+            _singleScissorRect[0] = new RawRect(0, 0, _backbufferWidth, _backbufferHeight);
+            _context.RSSetScissorRects(_singleScissorRect);
+
             _context.IASetInputLayout(_inputLayout);
-            _context.IASetVertexBuffers(0, [_gridVisualBuffer], [(uint)stride], new[] { (uint)offset });
+            _singleVertexBuffer[0] = _gridVisualBuffer;
+            _context.IASetVertexBuffers(0, _singleVertexBuffer, _singleStride, _singleOffset);
             _context.IASetPrimitiveTopology(PrimitiveTopology.LineList);
             _context.VSSetShader(_gridVertexShader);
             _context.PSSetShader(_gridPixelShader);
-            _context.VSSetConstantBuffers(0, [_constBuffer]);
-            _context.PSSetConstantBuffers(0, [_constBuffer]);
+            _context.VSSetConstantBuffers(0, _singleConstBuffer);
+            _context.PSSetConstantBuffers(0, _singleConstBuffer);
 
             int gridLineCount = (Math.Max(1, _gridLines) + 1) * 2;
             int vertexCount = gridLineCount * 2;
             _context.Draw((uint)vertexCount, 0);
         }
 
+        int clipLeft = Math.Clamp((int)Math.Floor(_chartPadding.Left), 0, _backbufferWidth);
+        int clipTop = Math.Clamp((int)Math.Floor(_chartPadding.Top), 0, _backbufferHeight);
+        int clipRight = Math.Clamp((int)Math.Ceiling(_backbufferWidth - _chartPadding.Right), clipLeft, _backbufferWidth);
+        int clipBottom = Math.Clamp((int)Math.Ceiling(_backbufferHeight - _chartPadding.Bottom), clipTop, _backbufferHeight);
 
-        DrawChartLines(min, max);
-
-        // --- D2D overlay for labels ---
-        using (var surface = _swapChain.GetBuffer<IDXGISurface>(0))
+        if (clipRight > clipLeft && clipBottom > clipTop)
         {
-            RenderOvberlayWithLabels(ref stride, ref min, ref max, surface);
+            _singleScissorRect[0] = new RawRect(clipLeft, clipTop, clipRight, clipBottom);
+            _context.RSSetScissorRects(_singleScissorRect);
+            DrawChartLines(min, max);
+        }
+
+        if (_d2dContext is not null && _d2dTargetBitmap is not null)
+        {
+            _d2dContext.Target = _d2dTargetBitmap;
+            _d2dContext.BeginDraw();
+
             GetViewBounds(min, max, out var viewMin, out var viewMax);
-            //Tooltip
-            if (_hoveredIndex is not null && ChartItemCollection[_hoveredIndex.Value] is ChartItem hoveritem)
-                RenderToolTip(ref viewMin, ref viewMax, ref hoveritem);
+            RenderOverlayWithLabels(viewMin, viewMax);
+
+            var collection = ChartItemCollection;
+            if (_hoveredIndex is int hoveredIdx && collection is not null && hoveredIdx >= 0 && hoveredIdx < collection.Count)
+            {
+                ChartItem hoverItem = collection[hoveredIdx];
+                RenderToolTip(viewMin, viewMax, in hoverItem);
+            }
 
             _d2dContext.EndDraw();
-            _d2dContext.Target = null; // detach
+            _d2dContext.Target = null;
         }
 
-        // --- Present ---
         _swapChain.Present(1, PresentFlags.None);
+        _needsRender = false;
     }
 
-    private void RenderOvberlayWithLabels(ref int stride, ref Vector2 min, ref Vector2 max, IDXGISurface surface)
+    private ID2D1SolidColorBrush GetOrCreateThemeTextBrush(BrushesEnum key)
     {
-        // Wrap backbuffer into a D2D bitmap target
-        var bmpProps = new BitmapProperties1(
-            new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Ignore),
-            dpiX: 96,
-            dpiY: 96,
-            BitmapOptions.Target | BitmapOptions.CannotDraw);
+        if (!_brushesCache.TryGetValue(key, out var brush))
+        {
+            var currentTheme = Application.Current?.ThemeMode == ThemeMode.Dark
+                ? System.Windows.Media.Colors.Black
+                : System.Windows.Media.Colors.White;
+            brush = _d2dContext!.CreateSolidColorBrush(
+                new Vortice.Mathematics.Color4(currentTheme.R / 255f, currentTheme.G / 255f, currentTheme.B / 255f, 1f));
+            _brushesCache[key] = brush;
+        }
+        return brush;
+    }
 
-        if (_d2dContext is null)
+    private ID2D1SolidColorBrush[] GetOrCreateSeriesBrushes()
+    {
+        if (_seriesBrushes is not null)
+            return _seriesBrushes;
+
+        var colors = RenderResource.Instance.LineColors;
+        _seriesBrushes = new ID2D1SolidColorBrush[colors.Length];
+        for (int i = 0; i < colors.Length; i++)
+        {
+            Vector4 c = colors[i];
+            _seriesBrushes[i] = _d2dContext!.CreateSolidColorBrush(new Vortice.Mathematics.Color4(c.X, c.Y, c.Z, c.W));
+        }
+        return _seriesBrushes;
+    }
+
+    private void RenderOverlayWithLabels(Vector2 viewMin, Vector2 viewMax)
+    {
+        if (_d2dContext is null || _d2dTargetBitmap is null)
             return;
 
-        using var d2dTarget = _d2dContext.CreateBitmapFromDxgiSurface(surface, bmpProps);
-        _d2dContext.Target = d2dTarget;
-
-        _d2dContext.BeginDraw();
-
-        float minX = float.MaxValue;
-        float maxX = float.MinValue;
-        float minY = float.MaxValue;
-        float maxY = float.MinValue;
-
-        foreach (var item in ChartItemCollection)
-        {
-            float relativeX = (float)(item.XValue - _chartXOrigin);
-            if (relativeX < minX) minX = relativeX;
-            if (relativeX > maxX) maxX = relativeX;
-            if (item.YValue < minY) minY = item.YValue;
-            if (item.YValue > maxY) maxY = item.YValue;
-        }
-
-        // Avoid zero range
-        if (minX == maxX) maxX += 1;
-        if (minY == maxY) maxY += 1;
-        GetViewBounds(new Vector2(minX, minY), new Vector2(maxX, maxY), out var viewMin, out var viewMax);
-        minX = viewMin.X;
-        maxX = viewMax.X;
-        minY = viewMin.Y;
-        maxY = viewMax.Y;
-
-        var size = d2dTarget.PixelSize;
+        var size = _d2dTargetBitmap.PixelSize;
         float width = size.Width;
         float height = size.Height;
-        var chartRect = new Vortice.Mathematics.Rect(40, 40, width - 80, height - 80);
+        var chartRect = new Vortice.Mathematics.Rect(40, 40, Math.Max(1f, width - 80), Math.Max(1f, height - 80));
 
-        _brushesCache.TryGetValue(BrushesEnum.Text, out var _brushText);
+        var brushText = GetOrCreateThemeTextBrush(BrushesEnum.Text);
 
-        if (_brushText is null)
+        var xFormat = XValueDisplayFormat;
+        var yFormat = YValueDisplayFormat;
+        if (_labelFormat is not null && xFormat is not null && yFormat is not null)
         {
-            var currentTheme = Application.Current.ThemeMode == ThemeMode.Dark ? System.Windows.Media.Colors.Black : System.Windows.Media.Colors.White;
-            _brushText = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(currentTheme.R, currentTheme.G, currentTheme.B, 1f));
-            _brushesCache[BrushesEnum.Text] = _brushText;
+            const int labelSteps = VertexStrideBytes;
+            float minX = viewMin.X;
+            float maxX = viewMax.X;
+            float minY = viewMin.Y;
+            float maxY = viewMax.Y;
+
+            for (int i = 0; i <= labelSteps; i++)
+            {
+                float norm = i / (float)labelSteps;
+                float xVal = minX + norm * (maxX - minX);
+                float yVal = minY + norm * (maxY - minY);
+
+                float x = chartRect.Left + norm * (chartRect.Right - chartRect.Left);
+                float y = chartRect.Bottom - norm * (chartRect.Bottom - chartRect.Top);
+
+                string xLabel = xFormat.DataToText(_chartXOrigin + xVal);
+                string yLabel = yFormat.DataToText(yVal);
+
+                _d2dContext.DrawText(
+                    xLabel,
+                    _labelFormat,
+                    new Vortice.Mathematics.Rect(x - 20, chartRect.Bottom + 5, x + 20, chartRect.Bottom + 25),
+                    brushText);
+
+                _d2dContext.DrawText(
+                    yLabel,
+                    _labelFormat,
+                    new Vortice.Mathematics.Rect(chartRect.Left - 40, y - 10, chartRect.Left + 55, y + 10),
+                    brushText);
+            }
         }
 
-        for (int i = 0; i <= stride; i++)
+        if (_chartLabels.Length == 0 || _tooltipLabelFormat is null)
+            return;
+
+        if (!_brushesCache.TryGetValue(BrushesEnum.Background, out var legendBg))
         {
-            float norm = i / (float)stride;
-            float xVal = minX + norm * (maxX - minX);
-            float yVal = minY + norm * (maxY - minY);
-
-            float x = chartRect.Left + norm * (chartRect.Right - chartRect.Left);
-            float y = chartRect.Bottom - norm * (chartRect.Bottom - chartRect.Top);
-
-            string xLabel = XValueDisplayFormat.DataToText(_chartXOrigin + xVal);
-            var yLabel = YValueDisplayFormat.DataToText(yVal);
-
-            if (_labelFormat is null || _brushText is null)
-                return;
-
-            _d2dContext.DrawText(xLabel, _labelFormat,
-                new Vortice.Mathematics.Rect(x - 20, chartRect.Bottom + 5, x + 20, chartRect.Bottom + 25),
-                _brushText);
-
-            _d2dContext.DrawText(yLabel, _labelFormat,
-                new Vortice.Mathematics.Rect(chartRect.Left - 40, y - 10, chartRect.Left + 55, y + 10),
-                _brushText);
-        }
-
-        //Add Legend to the chart on the right bottom side
-        _brushesCache.TryGetValue(BrushesEnum.Background, out var legendBg);
-        if (legendBg is null)
-        {
-            var currentTheme = Application.Current.ThemeMode == ThemeMode.Dark ? System.Windows.Media.Colors.Black : System.Windows.Media.Colors.White;
             legendBg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(0.3f, 0.3f, 0.3f, 0.8f));
             _brushesCache[BrushesEnum.Background] = legendBg;
         }
@@ -854,58 +1116,64 @@ public class D3DLineChartHost : D3DHost
             chartRect.Bottom - 60);
 
         _d2dContext.FillRectangle(legendRect, legendBg);
-        if (_tooltipLabelFormat is null || _brushText is null)
-            return;
-        int legendIndex = 0;
-        for (int i = 0; i < _chartLabels.Length; i++)
-        {
-            var color = RenderResource.Instance.LineColors[legendIndex % RenderResource.Instance.LineColors.Length];
-            using var legendBrush = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(color.X, color.Y, color.Z, color.W));
-            var legendTextRect = new RawRectF(legendRect.Left + 5, legendRect.Top + 5 + legendIndex * 20, legendRect.Right + 5, legendRect.Top + legendIndex * 20);
-            _d2dContext.FillRectangle(new RawRectF(legendTextRect.Left, legendTextRect.Top, legendTextRect.Left + 15, legendTextRect.Top + 15), legendBrush);
-            _d2dContext.DrawText("\t" + _chartLabels.Span[i], _tooltipLabelFormat, legendTextRect, _brushText);
-            legendIndex++;
-        }
 
+        var seriesBrushes = GetOrCreateSeriesBrushes();
+        var labelsSpan = _chartLabels.Span;
+        for (int i = 0; i < labelsSpan.Length; i++)
+        {
+            var legendBrush = seriesBrushes[i % seriesBrushes.Length];
+            var legendTextRect = new RawRectF(
+                legendRect.Left + 5,
+                legendRect.Top + 5 + i * 20,
+                legendRect.Right + 5,
+                legendRect.Top + i * 20);
+            _d2dContext.FillRectangle(
+                new RawRectF(legendTextRect.Left, legendTextRect.Top, legendTextRect.Left + 15, legendTextRect.Top + 15),
+                legendBrush);
+            _d2dContext.DrawText("\t" + labelsSpan[i], _tooltipLabelFormat, legendTextRect, brushText);
+        }
     }
 
-    private void RenderToolTip(ref Vector2 min, ref Vector2 max, ref ChartItem item)
+    private void RenderToolTip(Vector2 min, Vector2 max, in ChartItem item)
     {
         if (_d2dContext is null || _tooltipLabelFormat is null)
             return;
-        _brushesCache.TryGetValue(BrushesEnum.TooltipBackground, out var brush);
-        if (brush is null)
-        {
-            var currentTheme = Application.Current.ThemeMode == ThemeMode.Dark ? System.Windows.Media.Colors.Black : System.Windows.Media.Colors.White;
-            brush = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(currentTheme.R, currentTheme.G, currentTheme.B, 1f));
-            _brushesCache[BrushesEnum.TooltipBackground] = brush;
-        }
-        _brushesCache.TryGetValue(BrushesEnum.MarkerFill, out var markerBrush);
-        if (markerBrush is null)
+
+        var xFormat = XValueDisplayFormat;
+        var yFormat = YValueDisplayFormat;
+        if (xFormat is null || yFormat is null)
+            return;
+
+        var textBrush = GetOrCreateThemeTextBrush(BrushesEnum.TooltipBackground);
+
+        if (!_brushesCache.TryGetValue(BrushesEnum.MarkerFill, out var markerBrush))
         {
             markerBrush = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(1f, 0.5f, 0f, 1f));
-            _brushesCache[BrushesEnum.MarkerFill] = brush;
+            _brushesCache[BrushesEnum.MarkerFill] = markerBrush;
         }
+
+        if (!_brushesCache.TryGetValue(BrushesEnum.TooltipFill, out var tooltipBg))
+        {
+            tooltipBg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(0f, 0f, 0f, 1f));
+            _brushesCache[BrushesEnum.TooltipFill] = tooltipBg;
+        }
+
         Rect plot = GetPlotRect();
-        var hp = _screenPixelMath.DataToPixel(item.XValue - _chartXOrigin, item.YValue, min, max, plot);
+        Point hp = _screenPixelMath.DataToPixel(item.XValue - _chartXOrigin, item.YValue, min, max, plot);
+        if (!plot.Contains(hp))
+            return;
 
-        // Marker
         _d2dContext.FillEllipse(new Ellipse(new Vector2((float)hp.X, (float)hp.Y), 8f, 8f), markerBrush);
-        string xLabel = XValueDisplayFormat.DataToText(item.XValue);
-        string yLabel = YValueDisplayFormat.DataToText(item.YValue);
-        // Tooltip rect
-        string tip = $"{XValueDisplayFormat.Label}: {xLabel}\n{YValueDisplayFormat.Label}: {yLabel}\nSender:{item.SenderID}";
-        RawRectF tipRect;
-        //Move to left side
-        if (hp.X + 250 > _backbufferWidth)
-            tipRect = new RawRectF((float)hp.X - 200, (float)hp.Y - 32, (float)hp.X - 8, (float)hp.Y + 28);
-        else
-            tipRect = new RawRectF((float)hp.X + 8, (float)hp.Y - 32, (float)hp.X + 190, (float)hp.Y + 28);
+        string xLabel = xFormat.DataToText(item.XValue);
+        string yLabel = yFormat.DataToText(item.YValue);
+        string tip = $"{xFormat.Label}: {xLabel}\n{yFormat.Label}: {yLabel}\nSender:{item.SenderID}";
 
-        using var bg = _d2dContext.CreateSolidColorBrush(new Vortice.Mathematics.Color4(0f, 0f, 0f, 1f));
+        RawRectF tipRect = hp.X + 250 > _backbufferWidth
+            ? new RawRectF((float)hp.X - 200, (float)hp.Y - 32, (float)hp.X - 8, (float)hp.Y + 28)
+            : new RawRectF((float)hp.X + 8, (float)hp.Y - 32, (float)hp.X + 190, (float)hp.Y + 28);
 
-        _d2dContext.FillRectangle(tipRect, bg);
-        _d2dContext.DrawText(tip, _tooltipLabelFormat, tipRect, brush);
+        _d2dContext.FillRectangle(tipRect, tooltipBg);
+        _d2dContext.DrawText(tip, _tooltipLabelFormat, tipRect, textBrush);
     }
 
     protected override void DestroyWindowCore(HandleRef hwnd)
@@ -914,9 +1182,19 @@ public class D3DLineChartHost : D3DHost
         base.DestroyWindowCore(hwnd);
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            DetachCollection();
+
+        base.Dispose(disposing);
+    }
+
     protected override void Cleanup()
     {
         _renderTimer.Stop();
+        if (_d2dContext is not null)
+            _d2dContext.Target = null;
         _context?.ClearState();
 
         foreach (var (buffer, _) in _groupedVertexBuffers.Values)
@@ -940,6 +1218,15 @@ public class D3DLineChartHost : D3DHost
         foreach (var brush in _brushesCache.Values)
             brush.Dispose();
         _brushesCache.Clear();
+
+        if (_seriesBrushes is not null)
+        {
+            for (int i = 0; i < _seriesBrushes.Length; i++)
+                _seriesBrushes[i]?.Dispose();
+            _seriesBrushes = null;
+        }
+
+        _d2dTargetBitmap?.Dispose();
         _tooltipLabelFormat?.Dispose();
         _labelFormat?.Dispose();
         _d2dContext?.Dispose();
@@ -950,6 +1237,7 @@ public class D3DLineChartHost : D3DHost
         _context?.Dispose();
         _device?.Dispose();
 
+        _d2dTargetBitmap = null;
         _gridVisualBuffer = null;
         _constBuffer = null;
         _renderTargetView = null;
@@ -968,5 +1256,7 @@ public class D3DLineChartHost : D3DHost
         _swapChain = null;
         _context = null;
         _device = null;
+        _singleVertexBuffer[0] = null!;
+        _singleConstBuffer[0] = null!;
     }
 }

@@ -1,6 +1,5 @@
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Resources;
-using System.Collections.ObjectModel;
 using System.Numerics;
 using System.Windows;
 using Vortice.Direct3D;
@@ -46,12 +45,11 @@ public sealed class NewD3DChartHost : D3DLineChartHost
     private static void OnLineThicknessChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs args)
     {
         if (dependencyObject is NewD3DChartHost host)
-            host._chartDirty = true;
+            host._needsRender = true;
     }
 
     public NewD3DChartHost()
     {
-        ChartItemCollection = new ObservableCollection<ChartItem>();
         WindowReady += AttachSharedMemory;
         MouseLeftButtonDownAt += (x, y) => _panStart = new Point(x, y);
         MouseLeftButtonUpAt += (x, y) => _panStart = null;
@@ -79,19 +77,19 @@ public sealed class NewD3DChartHost : D3DLineChartHost
         if (_device is null)
             return;
 
-        var vertexShader = CompileBytecode("NewLineVertex.hlsl", "main", "vs_5_0");
+        byte[] vertexShaderBytes = CompileBytecode("NewLineVertex.hlsl", "main", "vs_5_0").ToArray();
         _vertexShader?.Dispose();
-        _vertexShader = _device.CreateVertexShader(vertexShader.ToArray());
+        _vertexShader = _device.CreateVertexShader(vertexShaderBytes);
 
         var elements = new[]
         {
             new InputElementDescription("POSITION", 0, Format.R32G32_Float, 0, 0)
         };
         _inputLayout?.Dispose();
-        _inputLayout = _device.CreateInputLayout(elements, vertexShader.ToArray());
+        _inputLayout = _device.CreateInputLayout(elements, vertexShaderBytes);
 
-        var geometryShader = CompileBytecode("NewLineGeometry.hlsl", "main", "gs_5_0");
-        _lineGeometryShader = _device.CreateGeometryShader(geometryShader.ToArray());
+        byte[] geometryShaderBytes = CompileBytecode("NewLineGeometry.hlsl", "main", "gs_5_0").ToArray();
+        _lineGeometryShader = _device.CreateGeometryShader(geometryShaderBytes);
     }
 
     protected override float GetLineThickness() => LineThickness;
@@ -137,7 +135,7 @@ public sealed class NewD3DChartHost : D3DLineChartHost
             Math.Clamp(center.X, dataMin.X + halfRange.X, dataMax.X - halfRange.X),
             Math.Clamp(center.Y, dataMin.Y + halfRange.Y, dataMax.Y - halfRange.Y));
         _panStart = new Point(x, y);
-        _chartDirty = true;
+        _needsRender = true;
     }
 
     protected override void HandleMouseWheel(int delta, int x, int y)
@@ -168,7 +166,7 @@ public sealed class NewD3DChartHost : D3DLineChartHost
         }
 
         ZoomFactor = nextZoom;
-        GetViewBounds(dataMin, dataMax, out _, out _);
+        _needsRender = true;
     }
 
     protected override void DrawChartLines(Vector2 min, Vector2 max)
@@ -176,27 +174,28 @@ public sealed class NewD3DChartHost : D3DLineChartHost
         if (_context is null || _constBuffer is null || _lineGeometryShader is null)
             return;
 
-        const int stride = sizeof(float) * 2;
         int colorIndex = 0;
+        var lineColors = RenderResource.Instance.LineColors;
         foreach (var (_, (buffer, count)) in _groupedVertexBuffers)
         {
             if (count == 0)
                 continue;
 
-            var color = RenderResource.Instance.LineColors[colorIndex % RenderResource.Instance.LineColors.Length];
+            var color = lineColors[colorIndex % lineColors.Length];
             colorIndex++;
             if (count < 2)
                 continue;
 
             UpdateConstants(min, max, color);
-            _context.IASetVertexBuffers(0, [buffer], [(uint)stride], [0]);
+            _singleVertexBuffer[0] = buffer;
+            _context.IASetVertexBuffers(0, _singleVertexBuffer, _singleStride, _singleOffset);
             _context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
             _context.VSSetShader(_vertexShader);
             _context.GSSetShader(_lineGeometryShader);
             _context.PSSetShader(_pixelShader);
-            _context.VSSetConstantBuffers(0, [_constBuffer]);
-            _context.GSSetConstantBuffers(0, [_constBuffer]);
-            _context.PSSetConstantBuffers(0, [_constBuffer]);
+            _context.VSSetConstantBuffers(0, _singleConstBuffer);
+            _context.GSSetConstantBuffers(0, _singleConstBuffer);
+            _context.PSSetConstantBuffers(0, _singleConstBuffer);
             _context.Draw((uint)count, 0);
         }
 
@@ -207,9 +206,22 @@ public sealed class NewD3DChartHost : D3DLineChartHost
     {
         if (_sharedChartDataReader?.TryReadSnapshot(out var items) == true)
         {
-            ChartItemCollection.Clear();
-            foreach (var item in items)
-                ChartItemCollection.Add(item);
+            if (ChartItemCollection is null)
+            {
+                var batch = new BatchObservableCollection<ChartItem>();
+                batch.ReplaceAll(items);
+                ChartItemCollection = batch;
+            }
+            else if (ChartItemCollection is BatchObservableCollection<ChartItem> batch)
+            {
+                batch.ReplaceAll(items);
+            }
+            else
+            {
+                ChartItemCollection.Clear();
+                foreach (var item in items)
+                    ChartItemCollection.Add(item);
+            }
         }
 
         base.RenderFrame();

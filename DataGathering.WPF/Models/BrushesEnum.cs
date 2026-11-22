@@ -6,4 +6,5 @@ public enum BrushesEnum : byte
     Background = 1,
     TooltipBackground = 2,
     MarkerFill = 3,
+    TooltipFill = 4,
 }

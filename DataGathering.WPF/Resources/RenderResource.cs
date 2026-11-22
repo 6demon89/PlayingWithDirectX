@@ -30,7 +30,7 @@ public class RenderResource
             .Select(color => new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f))
             .ToArray();
 
-        var t = Application.Current.ThemeMode == ThemeMode.Dark ?
+        var t = Application.Current?.ThemeMode == ThemeMode.Dark ?
         System.Windows.Media.Colors.Black :
         System.Windows.Media.Colors.White;
         GridColor = new Vector4(t.R / 255f, t.G / 255f, t.B / 255f, 1f);

@@ -14,6 +14,7 @@ public class D3DHost : HwndHost, IDisposable
 
     private const int WS_CHILD = 0x40000000;
     private const int WS_VISIBLE = 0x10000000;
+    private const int WM_PAINT = 0x000F;
     private const int WM_MOUSEMOVE = 0x0200;
     private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_LBUTTONUP = 0x0202;
@@ -60,10 +61,12 @@ public class D3DHost : HwndHost, IDisposable
     public event Action<int, int>? MouseLeftButtonDownAt;
     public event Action<int, int>? MouseLeftButtonUpAt;
     public event Action? WindowReady;
+    public event Action? PaintRequested;
 
 
     protected bool _chartDirty = true;
     protected bool _gridDirty = true;
+    protected bool _needsRender = true;
     protected bool _ignoreDirty = false;
 
     protected override void Dispose(bool disposing)
@@ -113,33 +116,38 @@ public class D3DHost : HwndHost, IDisposable
 
     private static readonly WndProc s_WndProc = CustomWndProc;
 
+    private static D3DHost? GetHostInstance(nint hWnd)
+    {
+        nint userData = GetWindowLongPtr(hWnd, GWLP_USERDATA);
+        if (userData == nint.Zero)
+            return null;
+
+        var gcHandle = GCHandle.FromIntPtr(userData);
+        return gcHandle.IsAllocated ? gcHandle.Target as D3DHost : null;
+    }
+
     private static nint CustomWndProc(nint hWnd, uint msg, nint wParam, nint lParam)
     {
         switch (msg)
         {
+            case WM_PAINT:
+                GetHostInstance(hWnd)?.PaintRequested?.Invoke();
+                break;
             case WM_MOUSEMOVE:
                 int x = (short)(lParam.ToInt32() & 0xFFFF);
                 int y = (short)(lParam.ToInt32() >> 16 & 0xFFFF);
-
-                // Retrieve the instance from window userdata
-                var gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
-                if (gcHandle.Target is D3DHost host)
-                    host.OnHostMouseMove(x, y);
+                GetHostInstance(hWnd)?.OnHostMouseMove(x, y);
                 break;
             case WM_LBUTTONDOWN:
                 SetCapture(hWnd);
                 x = (short)(lParam.ToInt32() & 0xFFFF);
                 y = (short)(lParam.ToInt32() >> 16 & 0xFFFF);
-                gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
-                if (gcHandle.Target is D3DHost hostDown)
-                    hostDown.MouseLeftButtonDownAt?.Invoke(x, y);
+                GetHostInstance(hWnd)?.MouseLeftButtonDownAt?.Invoke(x, y);
                 break;
             case WM_LBUTTONUP:
                 x = (short)(lParam.ToInt32() & 0xFFFF);
                 y = (short)(lParam.ToInt32() >> 16 & 0xFFFF);
-                gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
-                if (gcHandle.Target is D3DHost hostUp)
-                    hostUp.MouseLeftButtonUpAt?.Invoke(x, y);
+                GetHostInstance(hWnd)?.MouseLeftButtonUpAt?.Invoke(x, y);
                 if (GetCapture() == hWnd)
                     ReleaseCapture();
                 break;
@@ -152,9 +160,7 @@ public class D3DHost : HwndHost, IDisposable
                 };
                 int screenY = point.Y;
                 bool converted = ScreenToClient(hWnd, ref point);
-                gcHandle = (GCHandle)GetWindowLongPtr(hWnd, GWLP_USERDATA);
-                if (gcHandle.Target is D3DHost host2)
-                    host2.OnHostMouseWheel(delta, point.X, point.Y, screenY, converted);
+                GetHostInstance(hWnd)?.OnHostMouseWheel(delta, point.X, point.Y, screenY, converted);
                 break;
             case WM_KEYDOWN:
                 // Handle key down if needed
