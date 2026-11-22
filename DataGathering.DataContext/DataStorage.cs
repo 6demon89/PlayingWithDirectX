@@ -50,15 +50,24 @@ public class DataStorage: DbContext
         return true;
     }
 
-    public DataStorage()
+    public DataStorage(string? databasePath = null)
     {
-        string pathForSystem = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        if (!System.IO.Directory.Exists(System.IO.Path.Combine(pathForSystem, "DataGathering")))
+        if (!string.IsNullOrWhiteSpace(databasePath))
         {
-            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(pathForSystem, "DataGathering"));
+            string? directory = System.IO.Path.GetDirectoryName(databasePath);
+            if (!string.IsNullOrEmpty(directory) && !System.IO.Directory.Exists(directory))
+                System.IO.Directory.CreateDirectory(directory);
+            Path = databasePath;
         }
-        var dbPath = System.IO.Path.Combine(pathForSystem, "DataGathering", "products.db");
-        Path = dbPath;
+        else
+        {
+            string pathForSystem = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string dataDirectory = System.IO.Path.Combine(pathForSystem, "DataGathering");
+            if (!System.IO.Directory.Exists(dataDirectory))
+                System.IO.Directory.CreateDirectory(dataDirectory);
+            Path = System.IO.Path.Combine(dataDirectory, "products.db");
+        }
+
         Database.EnsureCreated();
     }
 
