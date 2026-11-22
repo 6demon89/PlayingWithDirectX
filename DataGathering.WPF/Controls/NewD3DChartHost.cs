@@ -12,8 +12,6 @@ public sealed class NewD3DChartHost : D3DLineChartHost
 {
     private ID3D11GeometryShader? _lineGeometryShader;
     private SharedChartDataReader? _sharedChartDataReader;
-    private Vector2? _zoomCenter;
-    private Point? _panStart;
 
     public static readonly DependencyProperty SharedMemoryNameProperty =
         DependencyProperty.Register(
@@ -45,15 +43,15 @@ public sealed class NewD3DChartHost : D3DLineChartHost
     private static void OnLineThicknessChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs args)
     {
         if (dependencyObject is NewD3DChartHost host)
-            host._needsRender = true;
+        {
+            host._sceneDirty = true;
+            host._overlayDirty = true;
+        }
     }
 
     public NewD3DChartHost()
     {
         WindowReady += AttachSharedMemory;
-        MouseLeftButtonDownAt += (x, y) => _panStart = new Point(x, y);
-        MouseLeftButtonUpAt += (x, y) => _panStart = null;
-        MouseMove += PanChart;
     }
 
     private static void OnSharedMemoryNameChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs args)
@@ -94,100 +92,40 @@ public sealed class NewD3DChartHost : D3DLineChartHost
 
     protected override float GetLineThickness() => LineThickness;
 
-    protected override Vector2 GetZoomCenter(Vector2 dataMin, Vector2 dataMax)
-    {
-        if (_zoomCenter is not Vector2 center)
-            return base.GetZoomCenter(dataMin, dataMax);
-
-        Vector2 halfRange = (dataMax - dataMin) * (0.5f / ZoomFactor);
-        return new Vector2(
-            Math.Clamp(center.X, dataMin.X + halfRange.X, dataMax.X - halfRange.X),
-            Math.Clamp(center.Y, dataMin.Y + halfRange.Y, dataMax.Y - halfRange.Y));
-    }
-
-    protected override void OnChartXOriginChanged(double oldOrigin, double newOrigin)
-    {
-        if (_zoomCenter is Vector2 center)
-            _zoomCenter = new Vector2((float)(center.X + oldOrigin - newOrigin), center.Y);
-    }
-
-    private void PanChart(int x, int y)
-    {
-        if (_panStart is not Point previous)
-            return;
-        if (ZoomFactor <= 1f)
-        {
-            _panStart = new Point(x, y);
-            return;
-        }
-
-        GetDataBounds(out var dataMin, out var dataMax);
-        GetViewBounds(dataMin, dataMax, out var viewMin, out var viewMax);
-        Rect plot = GetPlotRect();
-        float deltaX = (float)(x - previous.X);
-        float deltaY = (float)(y - previous.Y);
-        Vector2 center = GetZoomCenter(dataMin, dataMax);
-        center.X -= deltaX * (viewMax.X - viewMin.X) / (float)plot.Width;
-        center.Y -= deltaY * (viewMax.Y - viewMin.Y) / (float)plot.Height;
-
-        Vector2 halfRange = (dataMax - dataMin) * (0.5f / ZoomFactor);
-        _zoomCenter = new Vector2(
-            Math.Clamp(center.X, dataMin.X + halfRange.X, dataMax.X - halfRange.X),
-            Math.Clamp(center.Y, dataMin.Y + halfRange.Y, dataMax.Y - halfRange.Y));
-        _panStart = new Point(x, y);
-        _needsRender = true;
-    }
-
-    protected override void HandleMouseWheel(int delta, int x, int y)
-    {
-        if (delta == 0)
-            return;
-
-        GetDataBounds(out var dataMin, out var dataMax);
-        Rect plot = GetPlotRect();
-        float xFraction = Math.Clamp((float)((x - plot.Left) / plot.Width), 0f, 1f);
-        float yFraction = Math.Clamp((float)((y - plot.Top) / plot.Height), 0f, 1f);
-        GetViewBounds(dataMin, dataMax, out var viewMin, out var viewMax);
-
-        float nextZoom = Math.Clamp(ZoomFactor * (delta > 0 ? 1.1f : 0.9f), 1f, 10f);
-        if (nextZoom == 1f)
-        {
-            _zoomCenter = null;
-        }
-        else
-        {
-            float anchorX = viewMin.X + xFraction * (viewMax.X - viewMin.X);
-            float anchorY = viewMax.Y - yFraction * (viewMax.Y - viewMin.Y);
-            float nextWidth = (dataMax.X - dataMin.X) / nextZoom;
-            float nextHeight = (dataMax.Y - dataMin.Y) / nextZoom;
-            _zoomCenter = new Vector2(
-                anchorX + (0.5f - xFraction) * nextWidth,
-                anchorY + (yFraction - 0.5f) * nextHeight);
-        }
-
-        ZoomFactor = nextZoom;
-        _needsRender = true;
-    }
-
     protected override void DrawChartLines(Vector2 min, Vector2 max)
     {
-        if (_context is null || _constBuffer is null || _lineGeometryShader is null)
+        if (_context is null || _constBuffer is null)
             return;
 
-        int colorIndex = 0;
-        var lineColors = RenderResource.Instance.LineColors;
-        foreach (var (_, (buffer, count)) in _groupedVertexBuffers)
+        bool useThickGeometry = LineThickness > 1.05f && _lineGeometryShader is not null;
+        if (!useThickGeometry)
         {
-            if (count == 0)
+            _context.GSSetShader(null);
+            base.DrawChartLines(min, max);
+            return;
+        }
+
+        GetViewBounds(min, max, out var viewMin, out var viewMax);
+        Rect plot = GetPlotRect();
+        var lineColors = RenderResource.Instance.LineColors;
+
+        for (int colorIndex = 0; colorIndex < _seriesDrawOrder.Count; colorIndex++)
+        {
+            string senderId = _seriesDrawOrder[colorIndex];
+            if (IsSeriesHidden(senderId))
                 continue;
 
-            var color = lineColors[colorIndex % lineColors.Length];
-            colorIndex++;
+            if (!_seriesGpuData.TryGetValue(senderId, out var series) || series.RawCount < 2)
+                continue;
+
+            series.SelectDrawRange(viewMin.X, viewMax.X, plot.Width, out var buffer, out int startVertex, out int count);
             if (count < 2)
                 continue;
 
+            var color = lineColors[colorIndex % lineColors.Length];
             UpdateConstants(min, max, color);
             _singleVertexBuffer[0] = buffer;
+            _context.IASetInputLayout(_inputLayout);
             _context.IASetVertexBuffers(0, _singleVertexBuffer, _singleStride, _singleOffset);
             _context.IASetPrimitiveTopology(PrimitiveTopology.LineStrip);
             _context.VSSetShader(_vertexShader);
@@ -196,7 +134,7 @@ public sealed class NewD3DChartHost : D3DLineChartHost
             _context.VSSetConstantBuffers(0, _singleConstBuffer);
             _context.GSSetConstantBuffers(0, _singleConstBuffer);
             _context.PSSetConstantBuffers(0, _singleConstBuffer);
-            _context.Draw((uint)count, 0);
+            _context.Draw((uint)count, (uint)startVertex);
         }
 
         _context.GSSetShader(null);

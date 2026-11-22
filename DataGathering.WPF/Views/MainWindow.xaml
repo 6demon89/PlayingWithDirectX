@@ -4,102 +4,69 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:i="http://schemas.microsoft.com/xaml/behaviors"
-        xmlns:controls="clr-namespace:DataGathering.WPF.Control"
+        xmlns:views="clr-namespace:DataGathering.WPF.Views"
         xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}"
-        Title="DataGathering" Height="450" Width="800">
+        Title="DataGathering — BLE Sensor Telemetry"
+        Width="1240"
+        Height="780"
+        MinWidth="920"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen">
+
     <i:Interaction.Triggers>
         <i:EventTrigger EventName="Loaded">
             <i:InvokeCommandAction Command="{Binding InitializeCommand}" />
         </i:EventTrigger>
     </i:Interaction.Triggers>
 
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="5" />
-            <RowDefinition />
-            <RowDefinition Height="5" />
-            <RowDefinition Height="120" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition />
-            <ColumnDefinition />
+            <ColumnDefinition Width="232" />
+            <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <TabControl Grid.Row="1" Grid.ColumnSpan="2">
-            <TabItem Header="Temperature">
-                <controls:NewD3DChartHost
-                    ChartItemCollection="{Binding ChartItemsTemperature, Mode=OneWay}"
-                    LineThickness="5"
-                    RenderIndependantlyFromDataFlow="False"
-                    XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
-                    YValueDisplayFormat="{Binding YAxisTemperature, Mode=OneWay}" />
-            </TabItem>
-            <TabItem Header="Humidity">
-                <controls:D3DLineChartHost
-                    ChartItemCollection="{Binding ChartItemsHumidity, Mode=OneWay}"
-                    RenderIndependantlyFromDataFlow="False"
-                    XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
-                    YValueDisplayFormat="{Binding YAxisHumidity, Mode=OneWay}" />
-            </TabItem>
-        </TabControl>
+        <!-- Left Navigation Sidebar -->
+        <views:NavigationSidebarView Grid.Column="0" DataContext="{Binding}" />
 
-        <GridSplitter Grid.Row="2" Grid.ColumnSpan="2" HorizontalAlignment="Stretch" />
-
-        <DataGrid
-            Grid.Row="3"
-            Grid.Column="0"
-            IsReadOnly="True"
-            CanUserAddRows="False"
-            CanUserDeleteRows="False"
-            EnableRowVirtualization="True"
-            VirtualizingPanel.IsVirtualizing="True"
-            VirtualizingPanel.VirtualizationMode="Recycling"
-            ItemsSource="{Binding DecodedSelectedTelegram, Mode=OneWay}" />
-
-        <Grid Grid.Row="3" Grid.Column="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition />
-                <ColumnDefinition />
-            </Grid.ColumnDefinitions>
+        <!-- Right Main Telemetry Workspace -->
+        <Grid Grid.Column="1" Margin="14">
             <Grid.RowDefinitions>
-                <RowDefinition />
-                <RowDefinition />
-                <RowDefinition />
-                <RowDefinition />
-                <RowDefinition />
-                <RowDefinition />
-                <RowDefinition />
-                <RowDefinition />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="10" />
+                <RowDefinition Height="*" MinHeight="240" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="190" MinHeight="38">
+                    <RowDefinition.Style>
+                        <Style TargetType="RowDefinition">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding TelegramInspector.IsExpanded}" Value="False">
+                                    <Setter Property="MaxHeight" Value="38" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </RowDefinition.Style>
+                </RowDefinition>
             </Grid.RowDefinitions>
 
-            <TextBlock Grid.Row="0" Text="Average Temperature:" />
-            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Temperature, Mode=OneWay}" Margin="85,0,0,0" />
-            <TextBlock Grid.Row="1" Text="Lowest Temperature:" />
-            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding TemperatureLow, Mode=OneWay}" Margin="85,0,0,0" />
-            <TextBlock Grid.Row="2" Text="Highest Temperature:" />
-            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding TemperatureHigh, Mode=OneWay}" Margin="85,0,0,0" />
+            <!-- Top KPI Cards -->
+            <views:TelemetrySummaryView Grid.Row="0" DataContext="{Binding Summary}" />
 
-            <TextBlock Grid.Row="3" Text="Average Humidity:" />
-            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Humidity, Mode=OneWay}" Margin="85,0,0,0" />
-            <TextBlock Grid.Row="4" Text="Lowest Humidity:" />
-            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding HumidityLow, Mode=OneWay}" Margin="85,0,0,0" />
-            <TextBlock Grid.Row="5" Text="Highest Humidity:" />
-            <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding HumidityHigh, Mode=OneWay}" Margin="85,0,0,0" />
+            <!-- Primary Charts Workspace -->
+            <views:ChartWorkspaceView Grid.Row="2" DataContext="{Binding Chart}" />
 
-            <TextBlock Grid.Row="6" Text="Last update:" />
-            <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding LastUpdateTime, Mode=OneWay}" Margin="85,0,0,0" />
-            <TextBlock Grid.Row="7" Text="DB Path:" />
-            <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding DbPath, Mode=OneWay}" Margin="85,0,0,0" />
+            <!-- Resizable Divider -->
+            <GridSplitter Grid.Row="3"
+                          Height="8"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Center"
+                          Background="Transparent"
+                          ShowsPreview="True"
+                          Visibility="{Binding TelegramInspector.IsExpanded, Converter={StaticResource BoolToVis}}" />
+
+            <!-- Collapsible Bottom Telegram Inspector -->
+            <views:TelegramInspectorView Grid.Row="4" DataContext="{Binding TelegramInspector}" />
         </Grid>
-
-        <DockPanel Grid.Row="4" Grid.ColumnSpan="2" LastChildFill="False">
-            <Button Content="Today" Command="{Binding TodayCommand}" Margin="5" />
-            <Button Content="This Week" Command="{Binding WeekCommand}" Margin="5" />
-            <Button Content="All Data" Command="{Binding AllDataCommand}" Margin="5" />
-        </DockPanel>
     </Grid>
 </Window>
-

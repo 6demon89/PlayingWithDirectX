@@ -1,8 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using DataGathering.Common;
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 
 namespace DataGathering.WPF.ViewModels;
@@ -21,6 +21,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly SemaphoreSlim _dataLock = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly object _loadCtsSync = new();
+    private readonly Dictionary<string, SensorSeriesViewModel> _sensorLookup = new(StringComparer.Ordinal);
     private CancellationTokenSource? _activeLoadCts;
 
     private DateTime? _loadedRangeStart;
@@ -33,7 +34,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private SensorStatistics _temperatureStats = SensorStatistics.Empty;
     private SensorStatistics _humidityStats = SensorStatistics.Empty;
 
+    public TelemetrySummaryViewModel Summary { get; } = new();
+    public ChartWorkspaceViewModel Chart { get; }
+    public TelegramInspectorViewModel TelegramInspector { get; }
+    public ObservableCollection<SensorSeriesViewModel> Sensors { get; } = new();
+
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTodaySelected))]
+    [NotifyPropertyChangedFor(nameof(IsWeekSelected))]
+    [NotifyPropertyChangedFor(nameof(IsAllDataSelected))]
     private DataRange _selectedRange = DataRange.Today;
 
     [ObservableProperty]
@@ -43,33 +52,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private string _dbPath;
 
     [ObservableProperty]
-    private string _lastUpdateTime = string.Empty;
+    private string _statusText = "Ready";
 
-    [ObservableProperty]
-    private string _temperature = string.Empty;
-
-    [ObservableProperty]
-    private string _temperatureLow = string.Empty;
-
-    [ObservableProperty]
-    private string _temperatureHigh = string.Empty;
-
-    [ObservableProperty]
-    private string _humidity = string.Empty;
-
-    [ObservableProperty]
-    private string _humidityLow = string.Empty;
-
-    [ObservableProperty]
-    private string _humidityHigh = string.Empty;
-
-    public IAxisPreprocessor XAxisTime { get; }
-    public IAxisPreprocessor YAxisTemperature { get; }
-    public IAxisPreprocessor YAxisHumidity { get; }
-
-    public BatchObservableCollection<TelegramDescriptor> DecodedSelectedTelegram { get; } = new();
-    public BatchObservableCollection<ChartItem> ChartItemsTemperature { get; } = new();
-    public BatchObservableCollection<ChartItem> ChartItemsHumidity { get; } = new();
+    public bool IsTodaySelected => SelectedRange == DataRange.Today;
+    public bool IsWeekSelected => SelectedRange == DataRange.ThisWeek;
+    public bool IsAllDataSelected => SelectedRange == DataRange.All;
 
     public MainViewModel(
         IBleDataRepository repository,
@@ -97,9 +84,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
         _pollInterval = pollInterval ?? DefaultPollInterval;
 
-        XAxisTime = xAxisTime;
-        YAxisTemperature = yAxisTemperature;
-        YAxisHumidity = yAxisHumidity;
+        Chart = new ChartWorkspaceViewModel(xAxisTime, yAxisTemperature, yAxisHumidity);
+        TelegramInspector = new TelegramInspectorViewModel(dispatcher);
         _dbPath = _repository.DatabasePath;
     }
 
@@ -126,6 +112,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task AllDataAsync() => LoadDataAsync(DataRange.All);
 
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task RefreshAsync() => LoadDataAsync(SelectedRange);
+
+    [RelayCommand]
+    private void ShowAllSensors()
+    {
+        for (int i = 0; i < Sensors.Count; i++)
+            Sensors[i].IsVisible = true;
+        Chart.ClearHiddenSeries();
+    }
+
     public async Task LoadDataAsync(DataRange range)
     {
         if (Volatile.Read(ref _disposed) != 0)
@@ -144,6 +141,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 SelectedRange = range;
                 IsLoading = true;
+                StatusText = $"Loading {FormatRangeLabel(range)}...";
             }, cancellationToken).ConfigureAwait(false);
 
             await LoadDataCoreAsync(range, cancellationToken).ConfigureAwait(false);
@@ -157,6 +155,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             Trace.TraceError("Failed to load BLE data for range {0}: {1}", range, ex);
+            try
+            {
+                await _dispatcher.InvokeAsync(() => StatusText = "Load failed — check trace log").ConfigureAwait(false);
+            }
+            catch
+            {
+            }
         }
         finally
         {
@@ -232,13 +237,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             await _dispatcher.InvokeAsync(() =>
             {
-                DecodedSelectedTelegram.AddRange(decoded.Telegrams);
-                ChartItemsTemperature.AddRange(decoded.Temperatures);
-                ChartItemsHumidity.AddRange(decoded.Humidities);
+                TelegramInspector.AppendRange(decoded.Telegrams);
+                Chart.ChartItemsTemperature.AddRange(decoded.Temperatures);
+                Chart.ChartItemsHumidity.AddRange(decoded.Humidities);
+                Chart.NotifyDataCountsChanged();
+
+                RegisterSensors(decoded.Sensors);
 
                 _temperatureStats = _temperatureStats.Merge(decoded.TemperatureStats);
                 _humidityStats = _humidityStats.Merge(decoded.HumidityStats);
-                ApplyStatistics(updateTimestamp);
+                Summary.Update(
+                    _temperatureStats,
+                    _humidityStats,
+                    Chart.ChartItemsTemperature.Count,
+                    Chart.ChartItemsHumidity.Count,
+                    Sensors.Count,
+                    updateTimestamp);
+
+                StatusText = $"Synced +{newAdvertisements.Count:N0} packets";
             }, token).ConfigureAwait(false);
 
             _lastSeenId = watermark;
@@ -264,6 +280,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task LoadDataCoreAsync(DataRange range, CancellationToken cancellationToken)
     {
+        var sw = Stopwatch.StartNew();
         (DateTime? startInclusive, DateTime? endExclusive) = GetRangeBounds(range);
         int watermark = await _repository.GetMaxAdvertisementIdAsync(cancellationToken).ConfigureAwait(false);
 
@@ -278,18 +295,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : DecodedSensorBatch.Empty;
 
         cancellationToken.ThrowIfCancellationRequested();
+        sw.Stop();
 
         DateTime updateTimestamp = _timeProvider.GetLocalNow().DateTime;
 
         await _dispatcher.InvokeAsync(() =>
         {
-            DecodedSelectedTelegram.ReplaceAll(decoded.Telegrams);
-            ChartItemsTemperature.ReplaceAll(decoded.Temperatures);
-            ChartItemsHumidity.ReplaceAll(decoded.Humidities);
+            TelegramInspector.ReplaceAll(decoded.Telegrams);
+            Chart.ChartItemsTemperature.ReplaceAll(decoded.Temperatures);
+            Chart.ChartItemsHumidity.ReplaceAll(decoded.Humidities);
+            Chart.NotifyDataCountsChanged();
+
+            ReplaceSensors(decoded.Sensors);
 
             _temperatureStats = decoded.TemperatureStats;
             _humidityStats = decoded.HumidityStats;
-            ApplyStatistics(updateTimestamp);
+            Summary.Update(
+                _temperatureStats,
+                _humidityStats,
+                Chart.ChartItemsTemperature.Count,
+                Chart.ChartItemsHumidity.Count,
+                Sensors.Count,
+                updateTimestamp);
+
+            StatusText = $"{FormatRangeLabel(range)} · {advertisements.Count:N0} packets ({sw.ElapsedMilliseconds} ms)";
         }, cancellationToken).ConfigureAwait(false);
 
         _loadedRangeStart = startInclusive;
@@ -297,36 +326,38 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _lastSeenId = watermark;
     }
 
-    private void ApplyStatistics(DateTime updateTimestamp)
+    private void ReplaceSensors(IReadOnlyList<string> discoveredSensors)
     {
-        if (_temperatureStats.HasData)
-        {
-            Temperature = $"{_temperatureStats.Average:0.00} °C";
-            TemperatureLow = $"{_temperatureStats.Min:0.00} °C";
-            TemperatureHigh = $"{_temperatureStats.Max:0.00} °C";
-        }
-        else
-        {
-            Temperature = string.Empty;
-            TemperatureLow = string.Empty;
-            TemperatureHigh = string.Empty;
-        }
-
-        if (_humidityStats.HasData)
-        {
-            Humidity = $"{_humidityStats.Average:0.00} % r.h.";
-            HumidityLow = $"{_humidityStats.Min:0.00} % r.h.";
-            HumidityHigh = $"{_humidityStats.Max:0.00} % r.h.";
-        }
-        else
-        {
-            Humidity = string.Empty;
-            HumidityLow = string.Empty;
-            HumidityHigh = string.Empty;
-        }
-
-        LastUpdateTime = updateTimestamp.ToString("HH:mm:ss:ff dd.MM.yyyy");
+        Sensors.Clear();
+        _sensorLookup.Clear();
+        Chart.ClearHiddenSeries();
+        RegisterSensors(discoveredSensors);
     }
+
+    private void RegisterSensors(IReadOnlyList<string> discoveredSensors)
+    {
+        for (int i = 0; i < discoveredSensors.Count; i++)
+        {
+            string address = discoveredSensors[i];
+            if (_sensorLookup.ContainsKey(address))
+                continue;
+
+            var sensorVm = new SensorSeriesViewModel(
+                address,
+                Sensors.Count,
+                (vm, visible) => Chart.SetSeriesVisibility(vm.DeviceAddress, visible));
+            _sensorLookup.Add(address, sensorVm);
+            Sensors.Add(sensorVm);
+        }
+    }
+
+    private static string FormatRangeLabel(DataRange range) => range switch
+    {
+        DataRange.Today => "Today",
+        DataRange.ThisWeek => "This Week",
+        DataRange.All => "All Data",
+        _ => range.ToString()
+    };
 
     private (DateTime? Start, DateTime? End) GetRangeBounds(DataRange range)
     {
@@ -385,6 +416,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         _timerService.Dispose();
+        TelegramInspector.Dispose();
         _disposeCts.Cancel();
 
         CancellationTokenSource? activeLoad;
@@ -407,4 +439,3 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _dataLock.Dispose();
     }
 }
-

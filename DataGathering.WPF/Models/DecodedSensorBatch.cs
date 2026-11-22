@@ -8,12 +8,14 @@ public sealed class DecodedSensorBatch
         Array.Empty<TelegramDescriptor>(),
         Array.Empty<ChartItem>(),
         Array.Empty<ChartItem>(),
+        Array.Empty<string>(),
         SensorStatistics.Empty,
         SensorStatistics.Empty);
 
     public IReadOnlyList<TelegramDescriptor> Telegrams { get; }
     public IReadOnlyList<ChartItem> Temperatures { get; }
     public IReadOnlyList<ChartItem> Humidities { get; }
+    public IReadOnlyList<string> Sensors { get; }
     public SensorStatistics TemperatureStats { get; }
     public SensorStatistics HumidityStats { get; }
 
@@ -21,14 +23,15 @@ public sealed class DecodedSensorBatch
         IReadOnlyList<TelegramDescriptor> telegrams,
         IReadOnlyList<ChartItem> temperatures,
         IReadOnlyList<ChartItem> humidities,
+        IReadOnlyList<string> sensors,
         SensorStatistics temperatureStats,
         SensorStatistics humidityStats)
     {
         Telegrams = telegrams;
         Temperatures = temperatures;
         Humidities = humidities;
+        Sensors = sensors;
         TemperatureStats = temperatureStats;
         HumidityStats = humidityStats;
     }
 }
-
