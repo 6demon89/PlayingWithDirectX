@@ -3,136 +3,184 @@ using System.Text;
 
 namespace DataGathering.Pipes;
 
-public class PipeClient : IPipeClient
+public class PipeClient : IPipeClient, IDisposable
 {
+    private const int BufferSize = 65536;
     private readonly NamedPipeClientStream _pipeClient;
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private volatile bool _stopping;
+    private bool _disposed;
 
-    public event EventHandler<MessageReceivedEventArgs> MessageReceivedEvent;
-    private const int BufferSize = 2048;
+    public event EventHandler<MessageReceivedEventArgs>? MessageReceivedEvent;
+    public event EventHandler? DisconnectedEvent;
+
+    public bool IsConnected => !_stopping && !_disposed && _pipeClient.IsConnected;
 
     public PipeClient(string serverId) => _pipeClient =
-        new NamedPipeClientStream(".", serverId,
+        new NamedPipeClientStream(
+            ".",
+            serverId,
             PipeDirection.InOut,
             PipeOptions.Asynchronous,
             System.Security.Principal.TokenImpersonationLevel.Identification,
-            System.IO.HandleInheritability.Inheritable);
+            HandleInheritability.None);
 
-
-    private class Info
+    private sealed class ReadState
     {
-        public readonly byte[] Buffer;
-        public readonly StringBuilder StringBuilder;
-
-        public Info()
-        {
-            Buffer = new byte[BufferSize];
-            StringBuilder = new StringBuilder();
-        }
+        public readonly byte[] Buffer = new byte[BufferSize];
+        public readonly MemoryStream Accumulator = new();
     }
 
-    public void Start()
+    public void Start() => Start(5 * 60 * 1000);
+
+    public void Start(int timeoutMs)
     {
-        // 5 minutes
-        //_pipeClient.TransmissionMode = PipeTransmissionMode.Message;
-        const int tryConnectTimeout = 5 * 60 * 1000;
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_pipeClient.IsConnected)
-            _pipeClient.Connect(tryConnectTimeout);
+            _pipeClient.Connect(timeoutMs);
         _pipeClient.ReadMode = PipeTransmissionMode.Message;
-        BeginRead(new Info());
+        BeginRead(new ReadState());
     }
-    private void BeginRead(Info info)
+
+    public async Task ConnectAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_pipeClient.IsConnected)
+            await _pipeClient.ConnectAsync((int)timeout.TotalMilliseconds, cancellationToken).ConfigureAwait(false);
+        _pipeClient.ReadMode = PipeTransmissionMode.Message;
+        BeginRead(new ReadState());
+    }
+
+    private void BeginRead(ReadState state)
+    {
+        if (_stopping || _disposed) return;
+
         try
         {
-            _pipeClient.BeginRead(info.Buffer, 0, BufferSize, EndReadCallBack, info);
+            _pipeClient.BeginRead(state.Buffer, 0, state.Buffer.Length, EndReadCallBack, state);
         }
-        catch (Exception ex)
+        catch (ObjectDisposedException) { }
+        catch (IOException)
         {
-            //Logger.Error(ex);
-            //throw;
+            NotifyDisconnected();
+        }
+        catch
+        {
+            NotifyDisconnected();
         }
     }
 
     private void EndReadCallBack(IAsyncResult result)
     {
-        var readBytes = _pipeClient.EndRead(result);
+        if (_stopping || _disposed) return;
+
+        int readBytes;
+        try
+        {
+            readBytes = _pipeClient.EndRead(result);
+        }
+        catch
+        {
+            if (result.AsyncState is ReadState s) s.Accumulator.Dispose();
+            NotifyDisconnected();
+            return;
+        }
+
         if (readBytes > 0)
         {
-            var info = (Info)result.AsyncState;
+            var state = (ReadState)result.AsyncState!;
+            state.Accumulator.Write(state.Buffer, 0, readBytes);
 
-            // Get the read bytes and append them
-            info.StringBuilder.Append(Encoding.UTF8.GetString(info.Buffer, 0, readBytes));
-
-            if (!_pipeClient.IsMessageComplete) // Message is not complete, continue reading
+            bool complete;
+            try
             {
-                BeginRead(info);
+                complete = _pipeClient.IsMessageComplete;
             }
-            else // Message is completed
+            catch
             {
-                // Finalize the received string and fire MessageReceivedEvent
-                var message = info.StringBuilder.ToString().TrimEnd('\0');
+                state.Accumulator.Dispose();
+                NotifyDisconnected();
+                return;
+            }
+
+            if (!complete)
+            {
+                BeginRead(state);
+            }
+            else
+            {
+                string message = Encoding.UTF8.GetString(state.Accumulator.GetBuffer(), 0, (int)state.Accumulator.Length)
+                    .TrimEnd('\0');
+                state.Accumulator.Dispose();
 
                 OnMessageReceived(message);
-
-                // Begin a new reading operation
-                BeginRead(new Info());
+                BeginRead(new ReadState());
             }
         }
+        else
+        {
+            if (result.AsyncState is ReadState s) s.Accumulator.Dispose();
+            NotifyDisconnected();
+        }
+    }
+
+    private void NotifyDisconnected()
+    {
+        if (_stopping) return;
+        _stopping = true;
+        DisconnectedEvent?.Invoke(this, EventArgs.Empty);
     }
 
     public void Stop()
     {
+        _stopping = true;
         try
         {
-            _pipeClient.WaitForPipeDrain();
+            if (_pipeClient.IsConnected)
+                _pipeClient.WaitForPipeDrain();
+        }
+        catch { }
+        finally
+        {
+            try { _pipeClient.Close(); } catch { }
+            try { _pipeClient.Dispose(); } catch { }
+        }
+    }
+
+    public async Task<TaskResult> SendMessage(string message)
+    {
+        if (!IsConnected)
+            throw new IOException("Pipe is not connected.");
+
+        await _writeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!IsConnected)
+                throw new IOException("Pipe is not connected.");
+
+            byte[] buffer = Encoding.UTF8.GetBytes(message);
+            await _pipeClient.WriteAsync(buffer).ConfigureAwait(false);
+            await _pipeClient.FlushAsync().ConfigureAwait(false);
+            return new TaskResult { IsSuccess = true };
         }
         finally
         {
-            _pipeClient.Close();
-            _pipeClient.Dispose();
-        }
-    }
-
-    public Task<TaskResult> SendMessage(string message)
-    {
-        var taskCompletionSource = new TaskCompletionSource<TaskResult>();
-
-        if (_pipeClient.IsConnected)
-        {
-            var buffer = Encoding.UTF8.GetBytes(message);
-            _pipeClient.BeginWrite(buffer, 0, buffer.Length, asyncResult =>
+            if (!_disposed)
             {
-                try
-                {
-                    taskCompletionSource.SetResult(EndWriteCallBack(asyncResult));
-                }
-                catch (Exception ex)
-                {
-                    taskCompletionSource.SetException(ex);
-                }
-            }, null);
+                try { _writeLock.Release(); } catch (ObjectDisposedException) { }
+            }
         }
-        else
-        {
-            throw new IOException("pipe is not connected");
-        }
-
-        return taskCompletionSource.Task;
     }
 
-    /// <summary>
-    /// This callback is called when the BeginWrite operation is completed.
-    /// It can be called whether the connection is valid or not.
-    /// </summary>
-    /// <param name="asyncResult">Async Operation result</param>
-    /// <returns>Task result</returns>
-    private TaskResult EndWriteCallBack(IAsyncResult asyncResult)
+    private void OnMessageReceived(string message) =>
+        MessageReceivedEvent?.Invoke(this, new MessageReceivedEventArgs { Message = message });
+
+    public void Dispose()
     {
-        _pipeClient.EndWrite(asyncResult);
-        _pipeClient.Flush();
-
-        return new TaskResult { IsSuccess = true };
+        if (_disposed) return;
+        _disposed = true;
+        Stop();
+        _writeLock.Dispose();
+        GC.SuppressFinalize(this);
     }
-
-    private void OnMessageReceived(string message) => MessageReceivedEvent?.Invoke(this, new MessageReceivedEventArgs { Message = message });
 }

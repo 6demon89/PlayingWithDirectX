@@ -3,8 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DataGathering.DataContext;
 
-
-public class DataStorage: DbContext
+public class DataStorage : DbContext
 {
     public string Path { get; private set; } = string.Empty;
 
@@ -12,42 +11,119 @@ public class DataStorage: DbContext
     public DbSet<UartData> UartDatas { get; set; }
     public DbSet<FTDIDevice> FTDIDevices { get; set; }
 
-    public async Task<int> AddFTDIDevice
-        (
+    public async Task<int> AddFTDIDevice(
         string deviceSerialNumber,
         string appName,
         string appVer,
         string frequency,
-        string eurID
-        )
+        string eurID,
+        CancellationToken cancellationToken = default)
     {
-        var device = await FTDIDevices.FirstOrDefaultAsync(x => x.SerialNumber == deviceSerialNumber);
-        if (device is null)
+        var existing = await FTDIDevices
+            .AsTracking()
+            .FirstOrDefaultAsync(x => x.SerialNumber == deviceSerialNumber, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (existing is null)
         {
-            device = new FTDIDevice() { SerialNumber = deviceSerialNumber };
-            var result = await FTDIDevices.AddAsync(new() 
-            { 
+            var entity = new FTDIDevice
+            {
                 SerialNumber = deviceSerialNumber,
-                AppName = appName,
-                AppVersion = appVer,
-                Frequency = frequency,
-                EurID = eurID,
+                AppName = appName ?? string.Empty,
+                AppVersion = appVer ?? string.Empty,
+                Frequency = frequency ?? string.Empty,
+                EurID = eurID ?? string.Empty,
                 Data = new()
-            });
-            await SaveChangesAsync();
+            };
+            await FTDIDevices.AddAsync(entity, cancellationToken).ConfigureAwait(false);
+            await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return entity.Id;
         }
-        return device.Id;
+
+        bool changed = false;
+        if (!string.IsNullOrEmpty(appName) && existing.AppName != appName) { existing.AppName = appName; changed = true; }
+        if (!string.IsNullOrEmpty(appVer) && existing.AppVersion != appVer) { existing.AppVersion = appVer; changed = true; }
+        if (!string.IsNullOrEmpty(frequency) && existing.Frequency != frequency) { existing.Frequency = frequency; changed = true; }
+        if (!string.IsNullOrEmpty(eurID) && existing.EurID != eurID) { existing.EurID = eurID; changed = true; }
+
+        if (changed)
+            await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        return existing.Id;
     }
 
-    public async Task<bool> AddUartData(byte[] data,string ftdiSeril,DateTime dateTime)
+    public async Task<bool> AddUartData(byte[] data, string ftdiSerial, DateTime dateTime, CancellationToken cancellationToken = default)
     {
-        var device = await FTDIDevices.FirstOrDefaultAsync(x => x.SerialNumber == ftdiSeril);
+        var device = await FTDIDevices
+            .FirstOrDefaultAsync(x => x.SerialNumber == ftdiSerial, cancellationToken)
+            .ConfigureAwait(false);
         if (device is null)
             return false;
-        await UartDatas.AddAsync(new UartData() { RawData = data, RecievedAt = dateTime ,FTDIDeviceId = device.Id});
-        //device.Data.Add(new UartData() { RawData = data, RecievedAt = dateTime });
-        await SaveChangesAsync();
+
+        await UartDatas.AddAsync(new UartData
+        {
+            RawData = data,
+            RecievedAt = dateTime,
+            FTDIDeviceId = device.Id
+        }, cancellationToken).ConfigureAwait(false);
+
+        await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>
+    /// High-throughput batched insert of UART packets in a single SQLite transaction.
+    /// </summary>
+    public async Task<int> AddUartDataBatchAsync(
+        IReadOnlyList<(int DeviceId, byte[] RawData, DateTime ReceivedAt)> records,
+        CancellationToken cancellationToken = default)
+    {
+        if (records.Count == 0)
+            return 0;
+
+        var entities = new List<UartData>(records.Count);
+        for (int i = 0; i < records.Count; i++)
+        {
+            var (deviceId, rawData, receivedAt) = records[i];
+            entities.Add(new UartData
+            {
+                FTDIDeviceId = deviceId,
+                RawData = rawData,
+                RecievedAt = receivedAt
+            });
+        }
+
+        await UartDatas.AddRangeAsync(entities, cancellationToken).ConfigureAwait(false);
+        await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        ChangeTracker.Clear();
+        return entities.Count;
+    }
+
+    /// <summary>
+    /// Queries stored UART frames with optional serial number and time range filters.
+    /// </summary>
+    public async Task<List<UartData>> QueryUartDataAsync(
+        string? serialNumber = null,
+        DateTime? fromUtc = null,
+        DateTime? toUtc = null,
+        int limit = 500,
+        CancellationToken cancellationToken = default)
+    {
+        IQueryable<UartData> query = UartDatas.Include(u => u.FTDIDevice);
+
+        if (!string.IsNullOrWhiteSpace(serialNumber))
+            query = query.Where(u => u.FTDIDevice.SerialNumber == serialNumber);
+        if (fromUtc.HasValue)
+            query = query.Where(u => u.RecievedAt >= fromUtc.Value);
+        if (toUtc.HasValue)
+            query = query.Where(u => u.RecievedAt <= toUtc.Value);
+
+        int boundedLimit = Math.Clamp(limit, 1, 10_000);
+        return await query
+            .OrderByDescending(u => u.Id)
+            .Take(boundedLimit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public DataStorage(string? databasePath = null)
@@ -73,12 +149,13 @@ public class DataStorage: DbContext
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        var connection = new SqliteConnection($"Data Source={Path}");
-        connection.Open();
-
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = "PRAGMA journal_mode=WAL;";
-        cmd.ExecuteNonQuery();
+        using (var connection = new SqliteConnection($"Data Source={Path}"))
+        {
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
+            cmd.ExecuteNonQuery();
+        }
 
         optionsBuilder.UseSqlite($"Data Source={Path}");
         optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);

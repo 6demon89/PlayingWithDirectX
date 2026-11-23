@@ -1,4 +1,4 @@
-﻿using DataGathering.DataContext;
+﻿using DataGathering.Pipes;
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 using DataGathering.WPF.ViewModels;
@@ -10,17 +10,20 @@ namespace DataGathering.WPF;
 
 public partial class App : Application
 {
-    private DataStorage? _syncStorage;
-    private HttpSyncServer? _syncServer;
+    private CoreServicePipeClient? _coreServiceClient;
     private MainViewModel? _mainViewModel;
+
+    /// <summary>
+    /// Shared NamedPipe client connected to DataGathering.CoreService for multi-dongle FTDI/ESP3 control and streaming.
+    /// Android HTTP synchronization now runs inside DataGathering.CoreService.
+    /// </summary>
+    public ICoreServiceClient? CoreServiceClient => _coreServiceClient;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        _syncStorage = new DataStorage();
-        _syncServer = new HttpSyncServer(_syncStorage);
-        _ = StartSyncServerAsync(_syncServer);
+        _coreServiceClient = new CoreServicePipeClient(PipeServerNames.PipeName);
 
         IBleDataRepository repository = new SqliteBleDataRepository();
         IBleTelegramDecoder decoder = new Stm550bTelegramDecoder();
@@ -36,23 +39,12 @@ public partial class App : Application
             new TimeAxis(),
             new TemperaturAxis(),
             new HumidityAxis(),
-            shellService);
+            shellService,
+            coreServiceClient: _coreServiceClient);
 
         var mainWindow = new MainWindow(_mainViewModel);
         MainWindow = mainWindow;
         mainWindow.Show();
-    }
-
-    private static async Task StartSyncServerAsync(HttpSyncServer syncServer)
-    {
-        try
-        {
-            await Task.Run(() => syncServer.StartAsync()).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            Trace.TraceError("HTTP sync server terminated with error: {0}", ex);
-        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -60,11 +52,8 @@ public partial class App : Application
         _mainViewModel?.Dispose();
         _mainViewModel = null;
 
-        _syncServer?.Dispose();
-        _syncServer = null;
-
-        _syncStorage?.Dispose();
-        _syncStorage = null;
+        _coreServiceClient?.Dispose();
+        _coreServiceClient = null;
 
         base.OnExit(e);
     }

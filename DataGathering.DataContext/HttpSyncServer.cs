@@ -6,52 +6,174 @@ using System.Text.Json;
 
 namespace DataGathering.DataContext;
 
+public sealed record AndroidSyncResult(bool IsValid, IReadOnlyList<long> VerifiedIds, int InsertedCount, string? Error = null);
+
 public sealed class HttpSyncServer : IDisposable
 {
-    public const int HttpPort = 5000;
-    public const int DiscoveryPort = 8888;
+    public const int DefaultHttpPort = 5000;
+    public const int DefaultDiscoveryPort = 8888;
+    public const int HttpPort = DefaultHttpPort;
+    public const int DiscoveryPort = DefaultDiscoveryPort;
 
     private readonly HttpListener _listener = new();
-    private readonly DataStorage _storage;
+    private readonly Func<DataStorage> _storageFactory;
+    private readonly DataStorage? _ownedStorage;
+    private readonly SemaphoreSlim _dbLock = new(1, 1);
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly int _httpPort;
+    private readonly int _discoveryPort;
+    private readonly string _databasePath;
     private Task? _udpTask;
+    private long _totalSyncedTelegrams;
+    private bool _disposed;
 
-    public HttpSyncServer(DataStorage storage)
+    public int ConfiguredHttpPort => _httpPort;
+    public int ConfiguredDiscoveryPort => _discoveryPort;
+    public bool IsListening => _listener.IsListening;
+    public long TotalSyncedTelegrams => Interlocked.Read(ref _totalSyncedTelegrams);
+    public DateTime? LastSyncUtc { get; private set; }
+    public string? LastError { get; private set; }
+
+    public event Action<int, DateTime>? TelegramsSynced;
+
+    public HttpSyncServer(
+        DataStorage storage,
+        int httpPort = DefaultHttpPort,
+        int discoveryPort = DefaultDiscoveryPort,
+        string? listenHost = "+")
     {
-        _storage = storage;
-        _listener.Prefixes.Add($"http://+:{HttpPort}/api/sync/");
+        ArgumentNullException.ThrowIfNull(storage);
+        _ownedStorage = storage;
+        _databasePath = storage.Path;
+        _storageFactory = () => storage;
+        _httpPort = httpPort;
+        _discoveryPort = discoveryPort;
+        _listener.Prefixes.Add($"http://{listenHost}:{httpPort}/api/sync/");
     }
 
-    public async Task StartAsync()
+    public HttpSyncServer(
+        Func<DataStorage> storageFactory,
+        string databasePath,
+        int httpPort = DefaultHttpPort,
+        int discoveryPort = DefaultDiscoveryPort,
+        string? listenHost = "+")
     {
-        _listener.Start();
-        _udpTask = Task.Run(() => RunDiscoveryBeacon(_shutdown.Token));
+        _storageFactory = storageFactory ?? throw new ArgumentNullException(nameof(storageFactory));
+        _databasePath = databasePath;
+        _httpPort = httpPort;
+        _discoveryPort = discoveryPort;
+        _listener.Prefixes.Add($"http://{listenHost}:{httpPort}/api/sync/");
+    }
 
-        Console.WriteLine($"[HTTP Sync] Listening on http://+:{HttpPort}/api/sync/");
-        Console.WriteLine($"[HTTP Sync] Database: {_storage.Path}");
+    public Task StartAsync() => StartAsync(CancellationToken.None);
 
-        while (!_shutdown.IsCancellationRequested)
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, cancellationToken);
+        using var stopReg = linked.Token.Register(() =>
         {
             try
             {
-                HttpListenerContext context = await _listener.GetContextAsync();
-                _ = Task.Run(() => ProcessRequestAsync(context));
+                if (_listener.IsListening)
+                    _listener.Stop();
             }
-            catch (HttpListenerException) when (_shutdown.IsCancellationRequested)
+            catch { }
+        });
+
+        _listener.Start();
+        if (_discoveryPort > 0)
+            _udpTask = Task.Run(() => RunDiscoveryBeacon(_httpPort, _discoveryPort, linked.Token), linked.Token);
+
+        Console.WriteLine($"[HTTP Sync] Listening on http://+:{_httpPort}/api/sync/");
+        Console.WriteLine($"[HTTP Sync] Database: {_databasePath}");
+
+        while (!linked.Token.IsCancellationRequested)
+        {
+            try
+            {
+                HttpListenerContext context = await _listener.GetContextAsync().ConfigureAwait(false);
+                _ = Task.Run(() => ProcessRequestAsync(context, linked.Token), linked.Token);
+            }
+            catch (HttpListenerException) when (linked.Token.IsCancellationRequested)
             {
                 break;
             }
-            catch (ObjectDisposedException) when (_shutdown.IsCancellationRequested)
+            catch (ObjectDisposedException) when (linked.Token.IsCancellationRequested)
             {
                 break;
             }
         }
     }
 
-    private async Task ProcessRequestAsync(HttpListenerContext context)
+    /// <summary>
+    /// Parses an Android BLE sync JSON payload and persists new advertisements into SQLite safely.
+    /// </summary>
+    public async Task<AndroidSyncResult> ProcessSyncPayloadAsync(string jsonBody, CancellationToken cancellationToken = default)
     {
         var verifiedIds = new List<long>();
+        int insertedCount = 0;
 
+        using JsonDocument document = JsonDocument.Parse(jsonBody);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+            return new AndroidSyncResult(false, verifiedIds, 0, "Expected JSON array.");
+
+        await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            DataStorage storage = _storageFactory();
+            bool disposeStorage = !ReferenceEquals(storage, _ownedStorage);
+            try
+            {
+                foreach (JsonElement item in document.RootElement.EnumerateArray())
+                {
+                    BleAdvertisement telegram = MapTelegram(item);
+
+                    if (TryGetInt32(item, new[] { "id", "Id", "ID" }, out int remoteId))
+                    {
+                        BleAdvertisement? existing = await storage.BLEDataSet
+                            .FindAsync(new object[] { remoteId }, cancellationToken)
+                            .ConfigureAwait(false);
+                        if (existing is not null)
+                        {
+                            verifiedIds.Add(remoteId);
+                            continue;
+                        }
+
+                        telegram.Id = remoteId;
+                    }
+
+                    await storage.BLEDataSet.AddAsync(telegram, cancellationToken).ConfigureAwait(false);
+                    await storage.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                    storage.ChangeTracker.Clear();
+                    verifiedIds.Add(telegram.Id);
+                    insertedCount++;
+                }
+            }
+            finally
+            {
+                if (disposeStorage)
+                    storage.Dispose();
+            }
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
+
+        if (insertedCount > 0)
+        {
+            Interlocked.Add(ref _totalSyncedTelegrams, insertedCount);
+            DateTime now = DateTime.UtcNow;
+            LastSyncUtc = now;
+            LastError = null;
+            TelegramsSynced?.Invoke(insertedCount, now);
+        }
+
+        return new AndroidSyncResult(true, verifiedIds, insertedCount);
+    }
+
+    private async Task ProcessRequestAsync(HttpListenerContext context, CancellationToken cancellationToken)
+    {
         try
         {
             HttpListenerRequest request = context.Request;
@@ -62,49 +184,28 @@ public sealed class HttpSyncServer : IDisposable
             }
 
             using StreamReader reader = new(request.InputStream, request.ContentEncoding);
-            string jsonBody = await reader.ReadToEndAsync();
-            using JsonDocument document = JsonDocument.Parse(jsonBody);
+            string jsonBody = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
 
-            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            var result = await ProcessSyncPayloadAsync(jsonBody, cancellationToken).ConfigureAwait(false);
+            if (!result.IsValid)
             {
                 context.Response.StatusCode = (int)HttpStatusCode.BadRequest;
-                await WriteJsonAsync(context, new { status = "invalid", verified_ids = verifiedIds });
+                await WriteJsonAsync(context, new { status = "invalid", verified_ids = result.VerifiedIds }).ConfigureAwait(false);
                 return;
             }
 
-            foreach (JsonElement item in document.RootElement.EnumerateArray())
-            {
-                BleAdvertisement telegram = MapTelegram(item);
-
-                if (TryGetInt32(item, new[] { "id", "Id", "ID" }, out int remoteId))
-                {
-                    BleAdvertisement? existing = await _storage.BLEDataSet
-                        .FindAsync(remoteId);
-                    if (existing is not null)
-                    {
-                        verifiedIds.Add(remoteId);
-                        continue;
-                    }
-
-                    telegram.Id = remoteId;
-                }
-
-                await _storage.BLEDataSet.AddAsync(telegram);
-                await _storage.SaveChangesAsync();
-                verifiedIds.Add(telegram.Id);
-            }
-
-            await WriteJsonAsync(context, new { status = "verified", verified_ids = verifiedIds });
+            await WriteJsonAsync(context, new { status = "verified", verified_ids = result.VerifiedIds }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
+            LastError = ex.Message;
             Console.WriteLine($"[HTTP Sync Error] {ex.Message}");
             context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-            await WriteJsonAsync(context, new { status = "error", error = ex.Message, verified_ids = verifiedIds });
+            await WriteJsonAsync(context, new { status = "error", error = ex.Message, verified_ids = Array.Empty<long>() }).ConfigureAwait(false);
         }
         finally
         {
-            context.Response.Close();
+            try { context.Response.Close(); } catch { }
         }
     }
 
@@ -226,17 +327,17 @@ public sealed class HttpSyncServer : IDisposable
         byte[] bytes = Encoding.UTF8.GetBytes(json);
         context.Response.ContentType = "application/json";
         context.Response.ContentLength64 = bytes.Length;
-        await context.Response.OutputStream.WriteAsync(bytes);
+        await context.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
     }
 
-    private static void RunDiscoveryBeacon(CancellationToken cancellationToken)
+    private static void RunDiscoveryBeacon(int httpPort, int discoveryPort, CancellationToken cancellationToken)
     {
         using UdpClient udpClient = new();
         udpClient.EnableBroadcast = true;
-        var endPoint = new IPEndPoint(IPAddress.Broadcast, DiscoveryPort);
-        byte[] beaconData = Encoding.UTF8.GetBytes($"ENOCEAN_PC_SERVER:{HttpPort}");
+        var endPoint = new IPEndPoint(IPAddress.Broadcast, discoveryPort);
+        byte[] beaconData = Encoding.UTF8.GetBytes($"ENOCEAN_PC_SERVER:{httpPort}");
 
-        Console.WriteLine($"[UDP Beacon] Broadcasting on port {DiscoveryPort}");
+        Console.WriteLine($"[UDP Beacon] Broadcasting on port {discoveryPort}");
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -254,10 +355,17 @@ public sealed class HttpSyncServer : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _shutdown.Cancel();
-        if (_listener.IsListening)
-            _listener.Stop();
-        _listener.Close();
+        try
+        {
+            if (_listener.IsListening)
+                _listener.Stop();
+        }
+        catch { }
+        try { _listener.Close(); } catch { }
         _shutdown.Dispose();
+        _dbLock.Dispose();
     }
 }

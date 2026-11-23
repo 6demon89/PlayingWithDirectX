@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DataGathering.Pipes;
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 using System.Collections.ObjectModel;
@@ -39,7 +40,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public TelemetrySummaryViewModel Summary { get; } = new();
     public ChartWorkspaceViewModel Chart { get; }
     public TelegramInspectorViewModel TelegramInspector { get; }
+    public EnOceanWorkbenchViewModel EnOcean { get; }
     public ObservableCollection<SensorSeriesViewModel> Sensors { get; } = new();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBleWorkspaceSelected))]
+    [NotifyPropertyChangedFor(nameof(IsEnOceanWorkspaceSelected))]
+    private int _selectedWorkspaceIndex;
+
+    public bool IsBleWorkspaceSelected => SelectedWorkspaceIndex == 0;
+    public bool IsEnOceanWorkspaceSelected => SelectedWorkspaceIndex == 1;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsTodaySelected))]
@@ -76,7 +86,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IAxisPreprocessor yAxisHumidity,
         IShellService? shellService = null,
         TimeProvider? timeProvider = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        ICoreServiceClient? coreServiceClient = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(decoder);
@@ -94,6 +105,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
         _pollInterval = pollInterval ?? DefaultPollInterval;
 
+        EnOcean = new EnOceanWorkbenchViewModel(coreServiceClient, dispatcher);
         TelegramInspector = new TelegramInspectorViewModel(dispatcher);
         Chart = new ChartWorkspaceViewModel(
             xAxisTime,
@@ -128,10 +140,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         await LoadDataAsync(SelectedRange).ConfigureAwait(false);
+        _ = EnOcean.ConnectAndRefreshAsync();
 
         if (Volatile.Read(ref _disposed) == 0)
             _timerService.Start(_pollInterval, PollForNewDataAsync);
     }
+
+    [RelayCommand]
+    private void SelectBleWorkspace() => SelectedWorkspaceIndex = 0;
+
+    [RelayCommand]
+    private void SelectEnOceanWorkspace() => SelectedWorkspaceIndex = 1;
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task TodayAsync() => LoadDataAsync(DataRange.Today);
@@ -506,6 +525,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         _timerService.Dispose();
+        EnOcean.Dispose();
         TelegramInspector.Dispose();
         _disposeCts.Cancel();
 

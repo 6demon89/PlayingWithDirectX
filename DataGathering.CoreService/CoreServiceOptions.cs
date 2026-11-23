@@ -1,0 +1,22 @@
+using DataGathering.DataContext;
+using DataGathering.Pipes;
+
+namespace DataGathering.CoreService;
+
+public sealed class CoreServiceOptions
+{
+    public const string SectionName = "CoreService";
+
+    public string PipeName { get; set; } = PipeServerNames.PipeName;
+    public string? DatabasePath { get; set; }
+    public bool EnableAndroidSync { get; set; } = true;
+    public int AndroidSyncHttpPort { get; set; } = HttpSyncServer.DefaultHttpPort;
+    public int AndroidSyncDiscoveryPort { get; set; } = HttpSyncServer.DefaultDiscoveryPort;
+    public string AndroidSyncListenHost { get; set; } = "+";
+    public int StorageBatchSize { get; set; } = 100;
+    public int StorageFlushIntervalMs { get; set; } = 200;
+    public int StorageChannelCapacity { get; set; } = 20_000;
+    public bool AutoStartDevices { get; set; } = true;
+    public bool EnableHotPlugMonitoring { get; set; } = true;
+}
+

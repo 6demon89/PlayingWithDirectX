@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>dotnet-DataGathering.CoreService-7a91c34e-2e5a-4b11-94b0-f5a608378f12</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DataGathering.Common\DataGathering.Common.csproj" />
+    <ProjectReference Include="..\DataGathering.DataContext\DataGathering.DataContext.csproj" />
+    <ProjectReference Include="..\DataGathering.Pipes\DataGathering.Pipes.csproj" />
+    <ProjectReference Include="..\UARTLib\UARTLib.csproj" />
+  </ItemGroup>
+
+</Project>
+

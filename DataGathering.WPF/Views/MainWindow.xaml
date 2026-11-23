@@ -8,7 +8,7 @@
         xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}"
-        Title="DataGathering — EnOcean BLE Telemetry Workbench"
+        Title="DataGathering — EnOcean BLE &amp; ERP/ESP3 Telemetry Workbench"
         Width="1360"
         Height="820"
         MinWidth="960"
@@ -30,42 +30,49 @@
         <!-- Left Unified Sensor Sidebar & Legend -->
         <views:NavigationSidebarView Grid.Column="0" DataContext="{Binding}" />
 
-        <!-- Right High-Density Telemetry Workbench (zero heavy chrome borders) -->
+        <!-- Right High-Density Telemetry Workbench (BLE Vortice D3D11 + EnOcean DolphinView Live) -->
         <Grid Grid.Column="1">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="44" />
-                <RowDefinition Height="*" MinHeight="260" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="190" MinHeight="34">
-                    <RowDefinition.Style>
-                        <Style TargetType="RowDefinition">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding TelegramInspector.IsExpanded}" Value="False">
-                                    <Setter Property="MaxHeight" Value="34" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </RowDefinition.Style>
-                </RowDefinition>
-            </Grid.RowDefinitions>
+            <!-- Workspace 0: Hardware-Accelerated BLE Telemetry & Charts -->
+            <Grid Visibility="{Binding IsBleWorkspaceSelected, Converter={StaticResource BoolToVis}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="44" />
+                    <RowDefinition Height="*" MinHeight="260" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="190" MinHeight="34">
+                        <RowDefinition.Style>
+                            <Style TargetType="RowDefinition">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding TelegramInspector.IsExpanded}" Value="False">
+                                        <Setter Property="MaxHeight" Value="34" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RowDefinition.Style>
+                    </RowDefinition>
+                </Grid.RowDefinitions>
 
-            <!-- Compact 44px Top KPI Summary Strip -->
-            <views:TelemetrySummaryView Grid.Row="0" DataContext="{Binding Summary}" />
+                <!-- Compact 44px Top KPI Summary Strip -->
+                <views:TelemetrySummaryView Grid.Row="0" DataContext="{Binding Summary}" />
 
-            <!-- Unified 40px Header + Hardware-Accelerated Vortice Chart Viewport -->
-            <views:ChartWorkspaceView Grid.Row="1" DataContext="{Binding Chart}" />
+                <!-- Unified 40px Header + Hardware-Accelerated Vortice Chart Viewport -->
+                <views:ChartWorkspaceView Grid.Row="1" DataContext="{Binding Chart}" />
 
-            <!-- Resizable Divider -->
-            <GridSplitter Grid.Row="2"
-                          Height="4"
-                          HorizontalAlignment="Stretch"
-                          VerticalAlignment="Center"
-                          Background="Transparent"
-                          ShowsPreview="True"
-                          Visibility="{Binding TelegramInspector.IsExpanded, Converter={StaticResource BoolToVis}}" />
+                <!-- Resizable Divider -->
+                <GridSplitter Grid.Row="2"
+                              Height="4"
+                              HorizontalAlignment="Stretch"
+                              VerticalAlignment="Center"
+                              Background="Transparent"
+                              ShowsPreview="True"
+                              Visibility="{Binding TelegramInspector.IsExpanded, Converter={StaticResource BoolToVis}}" />
 
-            <!-- Collapsible Bottom Telegram Inspector Drawer -->
-            <views:TelegramInspectorView Grid.Row="3" DataContext="{Binding TelegramInspector}" />
+                <!-- Collapsible Bottom Telegram Inspector Drawer -->
+                <views:TelegramInspectorView Grid.Row="3" DataContext="{Binding TelegramInspector}" />
+            </Grid>
+
+            <!-- Workspace 1: Modern Fluent DolphinView Multi-Dongle EnOcean Workbench -->
+            <views:EnOceanWorkbenchView DataContext="{Binding EnOcean}"
+                                        Visibility="{Binding IsEnOceanWorkspaceSelected, Converter={StaticResource BoolToVis}}" />
         </Grid>
     </Grid>
 </Window>

@@ -1,5 +1,4 @@
 using DataGathering.DataContext;
-using DView.Common;
 using UARTLib;
 
 namespace DataGatheringBLeBackgroundService;
@@ -54,13 +53,18 @@ public class UARTObserver
         monitor.OnDeviceConnected += serial =>
         {
             _logger.LogInformation($"FTDI device connected: {serial}");
-            _ftdiManager.StartDeviceCommunication(serial);
-            _ftdiManager.AddDevice(serial);
+            var enOceanDevice = _ftdiManager.AddDevice(serial);
+            if (enOceanDevice != null)
+            {
+                _connectedDevices[serial] = enOceanDevice;
+                _ftdiManager.StartDeviceCommunication(serial);
+            }
         };
 
         monitor.OnDeviceDisconnected += serial =>
         {
             _logger.LogInformation($"FTDI device disconnected: {serial}");
+            _connectedDevices.Remove(serial);
             _ftdiManager.RemoveDevice(serial);
         };
 

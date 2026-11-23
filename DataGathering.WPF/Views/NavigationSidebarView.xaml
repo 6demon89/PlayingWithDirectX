@@ -13,6 +13,7 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="44" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
@@ -51,8 +52,36 @@
                 </DockPanel>
             </Border>
 
+            <!-- Workspace Mode Switcher (BLE Charts vs EnOcean DolphinView Live) -->
+            <Border Grid.Row="1"
+                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="10,7">
+                <UniformGrid Columns="2">
+                    <RadioButton Content="BLE Charts"
+                                 GroupName="PrimaryWorkspace"
+                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 IsChecked="{Binding IsBleWorkspaceSelected, Mode=OneWay}"
+                                 Command="{Binding SelectBleWorkspaceCommand}" />
+                    <RadioButton GroupName="PrimaryWorkspace"
+                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 IsChecked="{Binding IsEnOceanWorkspaceSelected, Mode=OneWay}"
+                                 Command="{Binding SelectEnOceanWorkspaceCommand}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="EnOcean" VerticalAlignment="Center" />
+                            <Border CornerRadius="8" Padding="5,0" Margin="5,0,0,0"
+                                    Background="{DynamicResource ControlFillColorDefaultBrush}">
+                                <TextBlock Text="{Binding EnOcean.Dongles.Count, Mode=OneWay}"
+                                           FontSize="10" Typography.NumeralAlignment="Tabular"
+                                           Foreground="{StaticResource LiveSyncDotBrush}" />
+                            </Border>
+                        </StackPanel>
+                    </RadioButton>
+                </UniformGrid>
+            </Border>
+
             <!-- Unified Sensor Sidebar & Legend (no heavy GroupBox borders; stepped proximity spacing) -->
-            <Grid Grid.Row="1" Margin="10,12,10,8">
+            <Grid Grid.Row="2" Margin="10,12,10,8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -178,7 +207,7 @@
             </Grid>
 
             <!-- Clean Sidebar Footer: Live sync status + compact DB folder-open button (path in tooltip) -->
-            <Border Grid.Row="2"
+            <Border Grid.Row="3"
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,1,0,0"
                     Padding="12,8">

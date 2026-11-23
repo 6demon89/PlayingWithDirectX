@@ -14,6 +14,8 @@
 	<ItemGroup>
 		<ProjectReference Include="..\DataGathering.Common\DataGathering.Common.csproj" />
 		<ProjectReference Include="..\DataGathering.DataContext\DataGathering.DataContext.csproj" />
+		<ProjectReference Include="..\DataGathering.Pipes\DataGathering.Pipes.csproj" />
+		<ProjectReference Include="..\UARTLib\UARTLib.csproj" />
 	</ItemGroup>
 	<ItemGroup>
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
