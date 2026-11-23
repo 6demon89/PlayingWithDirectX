@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using DataGathering.WPF.Models;
 using DataGathering.WPF.Resources;
 using System.Windows.Media;
 
@@ -6,7 +7,17 @@ namespace DataGathering.WPF.ViewModels;
 
 public sealed partial class SensorSeriesViewModel : ObservableObject
 {
+    private static readonly SolidColorBrush AuthenticatedBrush = CreateFrozenBrush(Color.FromRgb(0x34, 0xD3, 0x99));
+    private static readonly SolidColorBrush MissingKeyBrush = CreateFrozenBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
+    private static readonly SolidColorBrush UnencryptedBrush = CreateFrozenBrush(Color.FromRgb(0x8E, 0x95, 0x9E));
+
+    // Shield-check (Authenticated), Key-warning (MissingKey), Lock-open (Unencrypted)
+    private const string AuthenticatedGlyph = "M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1M10,17L6,13L7.41,11.59L10,14.17L16.59,7.58L18,9L10,17Z";
+    private const string MissingKeyGlyph = "M7,14A2,2 0 0,1 5,12A2,2 0 0,1 7,10A2,2 0 0,1 9,12A2,2 0 0,1 7,14M12.65,10C11.83,7.67 9.61,6 7,6A6,6 0 0,0 1,12A6,6 0 0,0 7,18C9.61,18 11.83,16.33 12.65,14H17V18H21V14H23V10H12.65Z";
+    private const string UnencryptedGlyph = "M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6C4.89,22 4,21.1 4,20V10A2,2 0 0,1 6,8H15V6A3,3 0 0,0 12,3A3,3 0 0,0 9,6H7A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,17A2,2 0 0,0 14,15A2,2 0 0,0 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17Z";
+
     private readonly Action<SensorSeriesViewModel, bool> _onVisibilityChanged;
+    private DateTime _lastSeenAt;
 
     public string DeviceAddress { get; }
     public string DisplayName { get; }
@@ -15,20 +26,106 @@ public sealed partial class SensorSeriesViewModel : ObservableObject
     [ObservableProperty]
     private bool _isVisible = true;
 
+    [ObservableProperty]
+    private string _deviceProfile = "STM 550B";
+
+    [ObservableProperty]
+    private int _lastRssi;
+
+    [ObservableProperty]
+    private string _rssiDisplay = "— dBm";
+
+    [ObservableProperty]
+    private string _lastPacketAgeDisplay = "—";
+
+    [ObservableProperty]
+    private SensorAuthStatus _authStatus = SensorAuthStatus.Unencrypted;
+
+    [ObservableProperty]
+    private string _authGlyphData = UnencryptedGlyph;
+
+    [ObservableProperty]
+    private SolidColorBrush _authBadgeBrush = UnencryptedBrush;
+
+    [ObservableProperty]
+    private string _authTooltip = "Unencrypted BLE telegram";
+
     public SensorSeriesViewModel(
-        string deviceAddress,
+        SensorSummaryInfo info,
         int colorIndex,
+        DateTime now,
         Action<SensorSeriesViewModel, bool> onVisibilityChanged)
     {
-        DeviceAddress = deviceAddress;
-        DisplayName = string.IsNullOrEmpty(deviceAddress) ? "Unknown Sensor" : deviceAddress;
+        DeviceAddress = info.DeviceAddress;
+        DisplayName = FormatShortId(info.DeviceAddress);
         _onVisibilityChanged = onVisibilityChanged;
 
-        var brush = new SolidColorBrush(RenderResource.Instance.GetSeriesMediaColor(colorIndex));
-        brush.Freeze();
-        SeriesBrush = brush;
+        SeriesBrush = CreateFrozenBrush(RenderResource.Instance.GetSeriesMediaColor(colorIndex));
+        UpdateTelemetry(info, now);
+    }
+
+    public void UpdateTelemetry(SensorSummaryInfo info, DateTime now)
+    {
+        DeviceProfile = info.DeviceProfile;
+        LastRssi = info.LastRssi;
+        RssiDisplay = info.LastRssi != 0 ? $"{info.LastRssi} dBm" : "— dBm";
+        _lastSeenAt = info.LastSeenAt;
+        AuthStatus = info.AuthStatus;
+
+        (AuthGlyphData, AuthBadgeBrush, AuthTooltip) = info.AuthStatus switch
+        {
+            SensorAuthStatus.Authenticated => (
+                AuthenticatedGlyph,
+                AuthenticatedBrush,
+                "AES-128-CCM authenticated"),
+            SensorAuthStatus.MissingKey => (
+                MissingKeyGlyph,
+                MissingKeyBrush,
+                "AES-128-CCM signature present · security key not provisioned"),
+            _ => (
+                UnencryptedGlyph,
+                UnencryptedBrush,
+                "Unencrypted BLE advertisement")
+        };
+
+        RefreshRelativeTime(now);
+    }
+
+    public void RefreshRelativeTime(DateTime now)
+    {
+        if (_lastSeenAt == default)
+        {
+            LastPacketAgeDisplay = "—";
+            return;
+        }
+
+        TimeSpan elapsed = now - _lastSeenAt;
+        if (elapsed < TimeSpan.Zero)
+            elapsed = TimeSpan.Zero;
+
+        if (elapsed.TotalSeconds < 60)
+            LastPacketAgeDisplay = $"{(int)elapsed.TotalSeconds}s";
+        else if (elapsed.TotalMinutes < 60)
+            LastPacketAgeDisplay = $"{(int)elapsed.TotalMinutes}m";
+        else if (elapsed.TotalHours < 24)
+            LastPacketAgeDisplay = $"{(int)elapsed.TotalHours}h";
+        else
+            LastPacketAgeDisplay = $"{(int)elapsed.TotalDays}d";
     }
 
     partial void OnIsVisibleChanged(bool value) => _onVisibilityChanged(this, value);
-}
 
+    private static string FormatShortId(string address)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+            return "Unknown";
+        return address.Trim();
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+}

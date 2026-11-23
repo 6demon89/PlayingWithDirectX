@@ -71,6 +71,7 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
                     item.Id,
                     item.RecievedAt,
                     item.DeviceAddress,
+                    item.Rssi,
                     item.AdvertisementData))
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);

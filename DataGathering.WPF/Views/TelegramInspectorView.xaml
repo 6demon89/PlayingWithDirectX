@@ -7,21 +7,25 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:TelegramInspectorViewModel, IsDesignTimeCreatable=False}">
 
-    <Border Style="{StaticResource PanelCardBorderStyle}">
+    <Border Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="0,1,0,0">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="36" />
+                <RowDefinition Height="34" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Inspector Header -->
-            <DockPanel Grid.Row="0" Margin="8,0" LastChildFill="False">
+            <!-- Compact Inspector Header -->
+            <DockPanel Grid.Row="0" Margin="10,0" LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Command="{Binding ToggleExpandedCommand}"
-                            Width="24" Height="24" Padding="0"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Width="22" Height="22" Padding="0"
                             Margin="0,0,6,0"
                             ToolTip="Collapse / Expand Telegram Inspector">
-                        <TextBlock FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{StaticResource MutedLabelBrush}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Text" Value="▾" />
@@ -35,49 +39,40 @@
                         </TextBlock>
                     </Button>
 
-                    <TextBlock Text="Decoded Telegrams"
-                               FontSize="12.5"
-                               FontWeight="SemiBold"
-                               VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <TextBlock Text="TELEGRAM INSPECTOR"
+                               Style="{StaticResource SectionHeaderTextStyle}"
+                               Margin="0,0,8,0" />
 
-                    <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
-                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="8,1"
-                            Margin="8,0,0,0"
-                            VerticalAlignment="Center">
-                        <TextBlock FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
-                            <Run Text="{Binding DisplayedCount, Mode=OneWay, StringFormat={}{0:N0}}" />
-                            <Run Text=" rows" />
-                        </TextBlock>
-                    </Border>
+                    <TextBlock Style="{StaticResource MutedLabelTextStyle}"
+                               Typography.NumeralAlignment="Tabular"
+                               FontSize="11">
+                        <Run Text="{Binding DisplayedCount, Mode=OneWay, StringFormat={}{0:N0}}" Foreground="{StaticResource LiveValueBrush}" />
+                        <Run Text=" rows" />
+                    </TextBlock>
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Right"
                             Orientation="Horizontal"
                             VerticalAlignment="Center"
                             Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Filter:"
-                               FontSize="12"
-                               VerticalAlignment="Center"
-                               Margin="0,0,6,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <TextBox Width="210"
-                             Height="26"
-                             FontSize="12"
+                    <TextBlock Text="Filter"
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               FontSize="11"
+                               Margin="0,0,4,0" />
+                    <TextBox Width="200"
+                             Height="24"
+                             FontSize="11.5"
+                             Padding="6,0"
                              VerticalContentAlignment="Center"
                              Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="Filter by property or value (debounced background search)" />
                     <Button Content="Clear"
-                            Height="26"
-                            Padding="8,0"
+                            Height="24"
                             Margin="4,0,0,0"
-                            FontSize="11.5"
+                            FontSize="11"
                             Command="{Binding ClearFilterCommand}">
                         <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                            <Style TargetType="Button" BasedOn="{StaticResource CompactToolbarButtonStyle}">
                                 <Setter Property="Visibility" Value="Visible" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding FilterText}" Value="">
@@ -105,6 +100,8 @@
                       VirtualizingPanel.IsVirtualizing="True"
                       VirtualizingPanel.VirtualizationMode="Recycling"
                       ScrollViewer.IsDeferredScrollingEnabled="True"
+                      FontSize="12"
+                      Typography.NumeralAlignment="Tabular"
                       Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}"
                       ItemsSource="{Binding DisplayedTelegrams, Mode=OneWay}">
                 <DataGrid.Columns>
@@ -115,4 +112,3 @@
         </Grid>
     </Border>
 </UserControl>
-

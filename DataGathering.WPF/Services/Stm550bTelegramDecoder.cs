@@ -49,8 +49,8 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
         var decodedTelegrams = new List<TelegramDescriptor>(length * 4);
         var temperatureItems = new List<ChartItem>(length);
         var humidityItems = new List<ChartItem>(length);
-        var sensors = new HashSet<string>(StringComparer.Ordinal);
-        var orderedSensors = new List<string>();
+        var sensorIndices = new Dictionary<string, int>(StringComparer.Ordinal);
+        var orderedSensors = new List<SensorSummaryInfo>();
 
         SensorStatistics temperatureStats = SensorStatistics.Empty;
         SensorStatistics humidityStats = SensorStatistics.Empty;
@@ -64,9 +64,8 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
 
             double unixTimestamp = (item.ReceivedAt.ToUniversalTime() - DateTime.UnixEpoch).TotalSeconds;
             string deviceAddress = item.DeviceAddress ?? string.Empty;
-
-            if (sensors.Add(deviceAddress))
-                orderedSensors.Add(deviceAddress);
+            SensorAuthStatus authStatus = InferAuthStatus(item.AdvertisementData);
+            bool hasMultiSensorDescriptor = false;
 
             foreach (TelegramDescriptor telegram in _encoder.Encode(item.AdvertisementData))
             {
@@ -74,6 +73,7 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
 
                 if (string.Equals(telegram.Property, TemperatureProperty, StringComparison.Ordinal))
                 {
+                    hasMultiSensorDescriptor = true;
                     if (TryParseSensorValue(telegram.Value, TemperatureUnit, out float temperature))
                     {
                         temperatureItems.Add(new ChartItem(
@@ -86,6 +86,7 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                 }
                 else if (string.Equals(telegram.Property, HumidityProperty, StringComparison.Ordinal))
                 {
+                    hasMultiSensorDescriptor = true;
                     if (TryParseSensorValue(telegram.Value, HumidityUnit, out float humidity))
                     {
                         humidityItems.Add(new ChartItem(
@@ -96,6 +97,29 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                         humidityStats = humidityStats.Add(humidity);
                     }
                 }
+                else if (telegram.Property is "ILLUMINATION_CELL" or "ILLUMINATION_SENSOR" or "ACCELERATION" or "MAGNET" or "ENERGY_LEVEL" or "VOLTAGE")
+                {
+                    hasMultiSensorDescriptor = true;
+                }
+            }
+
+            string profile = hasMultiSensorDescriptor ? "STM 550B" : "EnOcean 0x03DA";
+            var summary = new SensorSummaryInfo(
+                deviceAddress,
+                profile,
+                item.Rssi,
+                item.ReceivedAt,
+                authStatus);
+
+            if (sensorIndices.TryGetValue(deviceAddress, out int existingIdx))
+            {
+                if (item.ReceivedAt >= orderedSensors[existingIdx].LastSeenAt)
+                    orderedSensors[existingIdx] = summary;
+            }
+            else
+            {
+                sensorIndices.Add(deviceAddress, orderedSensors.Count);
+                orderedSensors.Add(summary);
             }
         }
 
@@ -106,6 +130,17 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
             orderedSensors,
             temperatureStats,
             humidityStats);
+    }
+
+    private static SensorAuthStatus InferAuthStatus(byte[] payload)
+    {
+        // EnOcean BLE 0x03DA frames end with a 4-byte AES-128-CCM security signature (MIC).
+        if (payload.Length < 8)
+            return SensorAuthStatus.Unencrypted;
+
+        int sigStart = payload.Length - 4;
+        bool hasNonZeroMic = (payload[sigStart] | payload[sigStart + 1] | payload[sigStart + 2] | payload[sigStart + 3]) != 0;
+        return hasNonZeroMic ? SensorAuthStatus.MissingKey : SensorAuthStatus.Unencrypted;
     }
 
     private static DecodedSensorBatch MergeChunks(DecodedSensorBatch[] chunks)
@@ -123,8 +158,8 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
         var telegrams = new List<TelegramDescriptor>(totalTelegrams);
         var temperatures = new List<ChartItem>(totalTemps);
         var humidities = new List<ChartItem>(totalHums);
-        var sensorSet = new HashSet<string>(StringComparer.Ordinal);
-        var sensors = new List<string>();
+        var sensorIndices = new Dictionary<string, int>(StringComparer.Ordinal);
+        var sensors = new List<SensorSummaryInfo>();
         SensorStatistics tempStats = SensorStatistics.Empty;
         SensorStatistics humStats = SensorStatistics.Empty;
 
@@ -139,8 +174,17 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
 
             for (int s = 0; s < chunk.Sensors.Count; s++)
             {
-                if (sensorSet.Add(chunk.Sensors[s]))
-                    sensors.Add(chunk.Sensors[s]);
+                SensorSummaryInfo info = chunk.Sensors[s];
+                if (sensorIndices.TryGetValue(info.DeviceAddress, out int existingIdx))
+                {
+                    if (info.LastSeenAt >= sensors[existingIdx].LastSeenAt)
+                        sensors[existingIdx] = info;
+                }
+                else
+                {
+                    sensorIndices.Add(info.DeviceAddress, sensors.Count);
+                    sensors.Add(info);
+                }
             }
         }
 

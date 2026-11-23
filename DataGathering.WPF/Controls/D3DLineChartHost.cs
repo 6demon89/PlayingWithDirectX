@@ -289,7 +289,7 @@ public class D3DLineChartHost : D3DHost
             nameof(ShowLegend),
             typeof(bool),
             typeof(D3DLineChartHost),
-            new PropertyMetadata(true, OnOverlayOptionChanged));
+            new PropertyMetadata(false, OnOverlayOptionChanged));
 
     public IReadOnlySet<string>? HiddenSeriesKeys
     {
@@ -394,6 +394,24 @@ public class D3DLineChartHost : D3DHost
 
     public void ZoomOut() => ApplyCenteredZoom(1f / 1.4f, 1f / 1.4f);
 
+    public void PanLeft() => PanByFraction(-0.25f);
+
+    public void PanRight() => PanByFraction(0.25f);
+
+    private void PanByFraction(float fractionOfView)
+    {
+        if (_zoomX <= 1f)
+            return;
+
+        GetDataBounds(out var dataMin, out var dataMax);
+        GetViewBounds(dataMin, dataMax, out var viewMin, out var viewMax);
+        Vector2 center = GetZoomCenter(dataMin, dataMax);
+        center.X += (viewMax.X - viewMin.X) * fractionOfView;
+        _zoomCenter = ClampZoomCenter(center, dataMin, dataMax, _zoomX, _zoomY);
+        _sceneDirty = true;
+        _overlayDirty = true;
+    }
+
     public void ResetView()
     {
         bool changed = _zoomX != 1f || _zoomY != 1f || _zoomCenter.HasValue || _boxZoomStart.HasValue;
@@ -453,6 +471,8 @@ public class D3DLineChartHost : D3DHost
             _attachedRouter.ZoomInRequested -= ZoomIn;
             _attachedRouter.ZoomOutRequested -= ZoomOut;
             _attachedRouter.ResetViewRequested -= ResetView;
+            _attachedRouter.PanLeftRequested -= PanLeft;
+            _attachedRouter.PanRightRequested -= PanRight;
         }
 
         _attachedRouter = router;
@@ -461,6 +481,8 @@ public class D3DLineChartHost : D3DHost
             _attachedRouter.ZoomInRequested += ZoomIn;
             _attachedRouter.ZoomOutRequested += ZoomOut;
             _attachedRouter.ResetViewRequested += ResetView;
+            _attachedRouter.PanLeftRequested += PanLeft;
+            _attachedRouter.PanRightRequested += PanRight;
         }
     }
 
@@ -1905,8 +1927,7 @@ public class D3DLineChartHost : D3DHost
             }
         }
 
-        if (ShowLegend && _seriesDrawOrder.Count > 0 && _tooltipLabelFormat is not null)
-            RenderLegend(plot, brushText, borderBrush);
+        // Legend is unified into the left SENSORS sidebar; do not draw a floating canvas legend box.
     }
 
     private void RenderLegend(Rect plot, ID2D1SolidColorBrush brushText, ID2D1SolidColorBrush borderBrush)
