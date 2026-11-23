@@ -15,7 +15,7 @@ VSOut main(VSIn input)
     VSOut o;
     float2 dMin = DataMin;
     float2 dMax = DataMax;
-    float2 normalized = saturate((input.Pos - dMin) / max(dMax - dMin, float2(1e-6, 1e-6)));
+    float2 normalized = (input.Pos - dMin) / max(dMax - dMin, float2(1e-6, 1e-6));
     float2 px;
     px.x = ChartRectPx.x + normalized.x * ChartRectPx.z;
     px.y = ChartRectPx.y + (1.0 - normalized.y) * ChartRectPx.w;

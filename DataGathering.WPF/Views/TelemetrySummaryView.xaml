@@ -1,0 +1,144 @@
+<UserControl x:Class="DataGathering.WPF.Views.TelemetrySummaryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:TelemetrySummaryViewModel, IsDesignTimeCreatable=False}">
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="10" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="10" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Temperature KPI Card -->
+        <Border Grid.Column="0" Style="{StaticResource KpiCardBorderStyle}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="8" Height="8" CornerRadius="4" Background="#38BDF8" Margin="0,0,6,0" />
+                    <TextBlock Text="AVG TEMPERATURE"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <TextBlock Grid.Row="1"
+                           Text="{Binding Temperature, Mode=OneWay}"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           Margin="0,4,0,6"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                        <Run Text="Low: " />
+                        <Run Text="{Binding TemperatureLow, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </TextBlock>
+                    <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                        <Run Text="High: " />
+                        <Run Text="{Binding TemperatureHigh, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </TextBlock>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Humidity KPI Card -->
+        <Border Grid.Column="2" Style="{StaticResource KpiCardBorderStyle}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="8" Height="8" CornerRadius="4" Background="#34D399" Margin="0,0,6,0" />
+                    <TextBlock Text="AVG HUMIDITY"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <TextBlock Grid.Row="1"
+                           Text="{Binding Humidity, Mode=OneWay}"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           Margin="0,4,0,6"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                        <Run Text="Low: " />
+                        <Run Text="{Binding HumidityLow, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </TextBlock>
+                    <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                        <Run Text="High: " />
+                        <Run Text="{Binding HumidityHigh, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </TextBlock>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Dataset KPI Card -->
+        <Border Grid.Column="4" Style="{StaticResource KpiCardBorderStyle}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="8" Height="8" CornerRadius="4" Background="#A78BFA" Margin="0,0,6,0" />
+                    <TextBlock Text="TELEMETRY POINTS"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <TextBlock Grid.Row="1"
+                           Text="{Binding TotalPointsDisplay, Mode=OneWay}"
+                           FontSize="22"
+                           FontWeight="SemiBold"
+                           Margin="0,4,0,6"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" FontSize="11.5" Margin="0,0,12,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                        <Run Text="Sensors: " />
+                        <Run Text="{Binding ActiveSensorCount, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </TextBlock>
+                    <TextBlock Grid.Column="1" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               ToolTip="{Binding LastUpdateTime, Mode=OneWay}">
+                        <Run Text="Updated: " />
+                        <Run Text="{Binding LastUpdateTime, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </TextBlock>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
+

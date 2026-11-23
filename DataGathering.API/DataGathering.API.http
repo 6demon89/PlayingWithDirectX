@@ -1,0 +1,6 @@
+@DataGathering.API_HostAddress = http://localhost:5094
+
+GET {{DataGathering.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

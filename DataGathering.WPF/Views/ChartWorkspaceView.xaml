@@ -1,0 +1,166 @@
+<UserControl x:Class="DataGathering.WPF.Views.ChartWorkspaceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:controls="clr-namespace:DataGathering.WPF.Control"
+             xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:ChartWorkspaceViewModel, IsDesignTimeCreatable=False}">
+
+    <Border Style="{StaticResource PanelCardBorderStyle}" Padding="10,8,10,10">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Interactive Chart Toolbar (above HwndHost — zero airspace overlap) -->
+            <DockPanel Grid.Row="0" Margin="0,0,0,6" LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="+"
+                            Style="{StaticResource ChartToolbarButtonStyle}"
+                            Command="{Binding ZoomInCommand}"
+                            ToolTip="Zoom In (Mouse Wheel Up)" />
+                    <Button Content="−"
+                            Style="{StaticResource ChartToolbarButtonStyle}"
+                            Command="{Binding ZoomOutCommand}"
+                            ToolTip="Zoom Out (Mouse Wheel Down)" />
+                    <Button Content="Reset"
+                            Style="{StaticResource ChartToolbarButtonStyle}"
+                            Command="{Binding ResetViewCommand}"
+                            ToolTip="Reset View (Double-Click / R / Home)" />
+
+                    <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="5"
+                            Padding="8,0"
+                            Height="28"
+                            Margin="6,0,2,0">
+                        <TextBlock Text="{Binding ActiveZoomDisplay, Mode=OneWay}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   ToolTip="Current Zoom Factor (X · Y)" />
+                    </Border>
+
+                    <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="5"
+                            Padding="8,0"
+                            Height="28"
+                            Margin="2,0,0,0">
+                        <TextBlock Text="{Binding ActivePointCountDisplay, Mode=OneWay}"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   VerticalAlignment="Center"
+                                   ToolTip="Points loaded in active series" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ToggleButton Content="Grid"
+                                  Style="{StaticResource ChartToolbarToggleStyle}"
+                                  IsChecked="{Binding ShowGrid, Mode=TwoWay}"
+                                  ToolTip="Toggle Background Grid" />
+                    <ToggleButton Content="Crosshair"
+                                  Style="{StaticResource ChartToolbarToggleStyle}"
+                                  IsChecked="{Binding ShowCrosshair, Mode=TwoWay}"
+                                  ToolTip="Toggle Interactive Crosshair &amp; Axis Readout" />
+                    <ToggleButton Content="Legend"
+                                  Style="{StaticResource ChartToolbarToggleStyle}"
+                                  IsChecked="{Binding ShowLegend, Mode=TwoWay}"
+                                  ToolTip="Toggle Series Legend Overlay" />
+
+                    <Border Width="1" Height="18"
+                            Background="{DynamicResource DividerStrokeColorDefaultBrush}"
+                            Margin="6,0" />
+
+                    <TextBlock Text="Line:"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Margin="0,0,5,0"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <ComboBox Width="68"
+                              Height="28"
+                              FontSize="12"
+                              ItemsSource="{Binding LineThicknessOptions}"
+                              SelectedItem="{Binding LineThickness, Mode=TwoWay}"
+                              ToolTip="Line Width (1 px uses native fast lines for maximum FPS on 300k+ points)">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding StringFormat={}{0:0} px}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="14"
+                            Width="24"
+                            Height="24"
+                            Margin="8,0,0,0"
+                            Cursor="Help">
+                        <Border.ToolTip>
+                            <ToolTip>
+                                <StackPanel Margin="2">
+                                    <TextBlock Text="Chart Controls" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="• Mouse Wheel: Zoom at cursor" />
+                                    <TextBlock Text="• Ctrl + Wheel: Zoom X-axis (time) only" />
+                                    <TextBlock Text="• Shift + Wheel: Zoom Y-axis (value) only" />
+                                    <TextBlock Text="• Left-Click + Drag: Pan chart" />
+                                    <TextBlock Text="• Right-Click + Drag: Box zoom region" />
+                                    <TextBlock Text="• Double-Click / R / Home / Esc: Reset view" />
+                                </StackPanel>
+                            </ToolTip>
+                        </Border.ToolTip>
+                        <TextBlock Text="?"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Hardware-Accelerated Charts -->
+            <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+                <TabItem Header="Temperature">
+                    <controls:NewD3DChartHost
+                        ChartItemCollection="{Binding ChartItemsTemperature, Mode=OneWay}"
+                        LineThickness="{Binding LineThickness, Mode=OneWay}"
+                        ShowGrid="{Binding ShowGrid, Mode=OneWay}"
+                        ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
+                        ShowLegend="{Binding ShowLegend, Mode=OneWay}"
+                        HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
+                        SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
+                        CommandRouter="{Binding TemperatureRouter, Mode=OneWay}"
+                        ZoomLevelDisplay="{Binding TemperatureZoomDisplay, Mode=TwoWay}"
+                        RenderIndependantlyFromDataFlow="False"
+                        XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
+                        YValueDisplayFormat="{Binding YAxisTemperature, Mode=OneWay}" />
+                </TabItem>
+                <TabItem Header="Humidity">
+                    <controls:NewD3DChartHost
+                        ChartItemCollection="{Binding ChartItemsHumidity, Mode=OneWay}"
+                        LineThickness="{Binding LineThickness, Mode=OneWay}"
+                        ShowGrid="{Binding ShowGrid, Mode=OneWay}"
+                        ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
+                        ShowLegend="{Binding ShowLegend, Mode=OneWay}"
+                        HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
+                        SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
+                        CommandRouter="{Binding HumidityRouter, Mode=OneWay}"
+                        ZoomLevelDisplay="{Binding HumidityZoomDisplay, Mode=TwoWay}"
+                        RenderIndependantlyFromDataFlow="False"
+                        XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
+                        YValueDisplayFormat="{Binding YAxisHumidity, Mode=OneWay}" />
+                </TabItem>
+            </TabControl>
+        </Grid>
+    </Border>
+</UserControl>
+

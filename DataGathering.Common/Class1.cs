@@ -157,4 +157,3 @@ public class STM550BEncoder
         return $"{(value * 0.01).ToString("0.00")} °C";
     }
 }
-
