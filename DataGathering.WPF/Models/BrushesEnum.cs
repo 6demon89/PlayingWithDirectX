@@ -13,4 +13,5 @@ public enum BrushesEnum : byte
     SelectionBorder = 8,
     PlotBorder = 9,
     MarkerHalo = 10,
+    TooltipText = 11,
 }

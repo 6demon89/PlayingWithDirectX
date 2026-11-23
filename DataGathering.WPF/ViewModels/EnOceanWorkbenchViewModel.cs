@@ -9,6 +9,13 @@ using UARTLib;
 
 namespace DataGathering.WPF.ViewModels;
 
+public enum NotificationSeverity
+{
+    Info,
+    Warning,
+    Error
+}
+
 public sealed partial class DongleCardViewModel : ObservableObject
 {
     public string SerialNumber { get; }
@@ -84,7 +91,7 @@ public sealed record Erp1PresetItem(string Name, byte Rorg, string PayloadHex, b
 /// <summary>
 /// High-performance DolphinView-grade EnOcean workbench ViewModel.
 /// Uses lock-free background ingestion + 60ms coalesced UI batch flushing + bounded ring buffer
-/// so multi-dongle high-rate traffic never degrades WPF or Vortice chart frame rates.
+/// and a non-intrusive Fluent InfoBar notification channel so errors never disrupt layout or GridSplitters.
 /// </summary>
 public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDisposable
 {
@@ -98,6 +105,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private readonly List<EnOceanTelegramRow> _allRows = new(1024);
     private readonly Dictionary<string, DongleCardViewModel> _dongleMap = new(StringComparer.OrdinalIgnoreCase);
     private int _disposed;
+    private int _isConnecting;
     private long _totalRxCount;
     private long _totalTxCount;
 
@@ -122,9 +130,30 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         new("D2-01 Switch Output OFF 0% (D2-01-01)", 0xD2, "010000", 0x00, "D2-01-01")
     };
 
+    // Compact top-bar connection pill (always short, never overflows!)
     [ObservableProperty] private bool _isServiceConnected;
-    [ObservableProperty] private string _serviceStatusText = "CoreService: Connecting…";
-    [ObservableProperty] private string _androidSyncSummary = "Android Sync: —";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanReconnect))]
+    private bool _isBusyConnecting;
+    public bool CanReconnect => !IsBusyConnecting;
+    [ObservableProperty] private string _servicePillText = "Offline";
+    [ObservableProperty] private string _servicePillTooltip = "DataGathering.CoreService NamedPipe status";
+    [ObservableProperty] private string _androidSyncSummary = "Sync: —";
+
+    // Dedicated Fluent InfoBar notification banner (dismissible, wraps cleanly, never affects GridSplitters)
+    [ObservableProperty] private bool _isNotificationVisible;
+    [ObservableProperty] private string _notificationTitle = string.Empty;
+    [ObservableProperty] private string _notificationMessage = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotificationError))]
+    [NotifyPropertyChangedFor(nameof(IsNotificationWarning))]
+    private NotificationSeverity _notificationSeverity = NotificationSeverity.Info;
+    [ObservableProperty] private bool _showNotificationRetry;
+
+    public bool IsNotificationError => NotificationSeverity == NotificationSeverity.Error;
+    public bool IsNotificationWarning => NotificationSeverity == NotificationSeverity.Warning;
+
+    // Layout & Capture state
     [ObservableProperty] private bool _isCapturePaused;
     [ObservableProperty] private string _filterText = string.Empty;
     [ObservableProperty] private string _selectedDongleFilter = "All Dongles (*)";
@@ -133,9 +162,20 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [ObservableProperty] private EepProfileInfo? _selectedAssignProfile;
     [ObservableProperty] private long _rxCountDisplay;
     [ObservableProperty] private long _txCountDisplay;
+    [ObservableProperty] private bool _isInspectorExpanded = true;
     [ObservableProperty] private bool _isTransmitDrawerExpanded = true;
-    [ObservableProperty] private int _selectedTransmitTabIndex;
-    [ObservableProperty] private string _lastCommandResultText = "Ready to transmit ERP1 / ERP2 / ESP3";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsErp1TabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsErp2TabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsEsp3TabSelected))]
+    private int _selectedTransmitTabIndex;
+
+    public bool IsErp1TabSelected => SelectedTransmitTabIndex == 0;
+    public bool IsErp2TabSelected => SelectedTransmitTabIndex == 1;
+    public bool IsEsp3TabSelected => SelectedTransmitTabIndex == 2;
+
+    [ObservableProperty] private string _lastCommandResultText = "Ready";
     [ObservableProperty] private bool _lastCommandSucceeded = true;
 
     // ERP1 Transmit inputs
@@ -240,22 +280,49 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     partial void OnSelectedDongleFilterChanged(string value) => RebuildFilteredView();
 
     [RelayCommand]
+    private void SelectTransmitTab(string? tabIndex)
+    {
+        if (int.TryParse(tabIndex, out int idx) && idx >= 0 && idx <= 2)
+            SelectedTransmitTabIndex = idx;
+    }
+
+    [RelayCommand]
+    private void DismissNotification() => IsNotificationVisible = false;
+
+    [RelayCommand]
+    private void ToggleInspector() => IsInspectorExpanded = !IsInspectorExpanded;
+
+    [RelayCommand]
     public async Task ConnectAndRefreshAsync()
     {
         if (_client is null)
         {
-            ServiceStatusText = "CoreService: Offline (no client)";
-            IsServiceConnected = false;
+            await _dispatcher.InvokeAsync(() =>
+            {
+                IsServiceConnected = false;
+                ServicePillText = "Offline";
+                ShowNotification(
+                    NotificationSeverity.Warning,
+                    "CoreService Not Configured",
+                    "NamedPipe client is not initialized.",
+                    showRetry: false);
+            }).ConfigureAwait(false);
             return;
         }
 
+        if (Interlocked.CompareExchange(ref _isConnecting, 1, 0) != 0)
+            return;
+
         try
         {
-            if (!_client.IsConnected)
+            await _dispatcher.InvokeAsync(() =>
             {
-                ServiceStatusText = "CoreService: Connecting…";
-                await _client.ConnectAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
-            }
+                IsBusyConnecting = true;
+                ServicePillText = "Connecting…";
+            }).ConfigureAwait(false);
+
+            if (!_client.IsConnected)
+                await _client.ConnectAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
 
             await _client.SubscribeAsync(new[] { PipeActions.AllDonglesWildcard }).ConfigureAwait(false);
             var devices = await _client.GetDevicesAsync().ConfigureAwait(false);
@@ -264,7 +331,9 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             await _dispatcher.InvokeAsync(() =>
             {
                 IsServiceConnected = true;
-                ServiceStatusText = $"CoreService Connected · {devices.Count} dongle(s)";
+                ServicePillText = $"Connected · {devices.Count}";
+                ServicePillTooltip = $"Connected to DataGathering.CoreService via NamedPipe '{PipeServerNames.PipeName}'.";
+                IsNotificationVisible = false;
                 UpdateAndroidSyncLabel(sync);
                 SyncDongleList(devices);
             }).ConfigureAwait(false);
@@ -274,8 +343,19 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             await _dispatcher.InvokeAsync(() =>
             {
                 IsServiceConnected = false;
-                ServiceStatusText = $"CoreService Offline ({ex.Message})";
+                ServicePillText = "Offline";
+                ServicePillTooltip = $"CoreService connection failed: {ex.Message}";
+                ShowNotification(
+                    NotificationSeverity.Error,
+                    "CoreService Unavailable",
+                    $"Could not connect to NamedPipe '{PipeServerNames.PipeName}'. Start DataGathering.CoreService to stream FTDI EnOcean dongles. ({ex.Message})",
+                    showRetry: true);
             }).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isConnecting, 0);
+            await _dispatcher.InvokeAsync(() => IsBusyConnecting = false).ConfigureAwait(false);
         }
     }
 
@@ -295,12 +375,13 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             await _dispatcher.InvokeAsync(() =>
             {
                 SyncDongleList(devices);
-                ServiceStatusText = $"CoreService Connected · {devices.Count} dongle(s)";
+                ServicePillText = $"Connected · {devices.Count}";
+                IsNotificationVisible = false;
             }).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            SetCommandFeedback(false, $"Scan failed: {ex.Message}");
+            ReportCommandError("USB Scan Failed", ex.Message);
         }
     }
 
@@ -327,7 +408,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         }
         catch (Exception ex)
         {
-            SetCommandFeedback(false, $"Control error on {dongle.SerialNumber}: {ex.Message}");
+            ReportCommandError($"Dongle {dongle.SerialNumber}", ex.Message);
         }
     }
 
@@ -341,7 +422,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         }
         catch (Exception ex)
         {
-            SetCommandFeedback(false, $"Disconnect error: {ex.Message}");
+            ReportCommandError($"Disconnect {dongle.SerialNumber}", ex.Message);
         }
     }
 
@@ -372,7 +453,6 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
         EepRegistry.Default.BindSenderProfile(SelectedTelegram.SenderHex, SelectedAssignProfile.ProfileId);
 
-        // Re-decode selected packet immediately with the newly assigned EEP profile
         if (!string.IsNullOrWhiteSpace(SelectedTelegram.RawFrameHex))
         {
             try
@@ -397,12 +477,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
                         SelectedPacketFields.Add(f);
 
                     RebuildFilteredView();
-                    SetCommandFeedback(true, $"Assigned {SelectedAssignProfile.ProfileId} to sender {SelectedTelegram.SenderHex}");
+                    SetCommandFeedback(true, $"Assigned {SelectedAssignProfile.ProfileId} to {SelectedTelegram.SenderHex}");
                 }
             }
             catch (Exception ex)
             {
-                SetCommandFeedback(false, $"EEP decode failed: {ex.Message}");
+                ReportCommandError("EEP Decode Failed", ex.Message);
             }
         }
     }
@@ -434,7 +514,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         }
         catch (Exception ex)
         {
-            SetCommandFeedback(false, $"ERP1 TX failed: {ex.Message}");
+            ReportCommandError("ERP1 Transmit Failed", ex.Message);
         }
     }
 
@@ -467,7 +547,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         }
         catch (Exception ex)
         {
-            SetCommandFeedback(false, $"ERP2 TX failed: {ex.Message}");
+            ReportCommandError("ERP2 Transmit Failed", ex.Message);
         }
     }
 
@@ -507,7 +587,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         }
         catch (Exception ex)
         {
-            SetCommandFeedback(false, $"ESP3 command failed: {ex.Message}");
+            ReportCommandError("ESP3 Command Failed", ex.Message);
         }
     }
 
@@ -516,12 +596,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         serial = SelectedDongle?.SerialNumber ?? Dongles.FirstOrDefault()?.SerialNumber ?? string.Empty;
         if (_client is null || !_client.IsConnected)
         {
-            SetCommandFeedback(false, "Not connected to DataGathering.CoreService.");
+            ReportCommandError("CoreService Offline", "Connect to DataGathering.CoreService before transmitting.", showRetry: true);
             return false;
         }
         if (string.IsNullOrWhiteSpace(serial))
         {
-            SetCommandFeedback(false, "No EnOcean FTDI dongle connected.");
+            ReportCommandError("No Dongle Selected", "Plug in an EnOcean FTDI USB dongle and click Scan USB.");
             return false;
         }
         return true;
@@ -540,7 +620,28 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         {
             LastCommandSucceeded = ok;
             LastCommandResultText = message;
+            if (ok && NotificationSeverity == NotificationSeverity.Error && !ShowNotificationRetry)
+                IsNotificationVisible = false;
         });
+    }
+
+    private void ReportCommandError(string title, string detail, bool showRetry = false)
+    {
+        _ = _dispatcher.InvokeAsync(() =>
+        {
+            LastCommandSucceeded = false;
+            LastCommandResultText = title;
+            ShowNotification(NotificationSeverity.Error, title, detail, showRetry);
+        });
+    }
+
+    private void ShowNotification(NotificationSeverity severity, string title, string message, bool showRetry)
+    {
+        NotificationSeverity = severity;
+        NotificationTitle = title;
+        NotificationMessage = message;
+        ShowNotificationRetry = showRetry;
+        IsNotificationVisible = true;
     }
 
     private void OnPipePacketReceived(Esp3PacketDto dto)
@@ -710,7 +811,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
                     DongleFilterOptions.Add(dto.SerialNumber);
                 SelectedDongle ??= card;
             }
-            ServiceStatusText = $"CoreService Connected · {Dongles.Count} dongle(s)";
+            ServicePillText = $"Connected · {Dongles.Count}";
         });
     }
 
@@ -725,7 +826,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
                 if (ReferenceEquals(SelectedDongle, card))
                     SelectedDongle = Dongles.FirstOrDefault();
             }
-            ServiceStatusText = $"CoreService Connected · {Dongles.Count} dongle(s)";
+            ServicePillText = $"Connected · {Dongles.Count}";
         });
     }
 
@@ -739,7 +840,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     }
 
     private void OnPipeDeviceError(string serial, string error) =>
-        SetCommandFeedback(false, $"Dongle {serial} error: {error}");
+        ReportCommandError($"Dongle {serial} Error", error);
 
     private void OnPipeAndroidSyncUpdated(AndroidSyncStatusDto status) =>
         _ = _dispatcher.InvokeAsync(() => UpdateAndroidSyncLabel(status));
@@ -747,8 +848,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private void UpdateAndroidSyncLabel(AndroidSyncStatusDto status)
     {
         AndroidSyncSummary = status.LastSyncUtc.HasValue
-            ? $"Android Sync: {status.TotalSyncedTelegrams:N0} pkts ({status.LastSyncUtc.Value.ToLocalTime():HH:mm:ss})"
-            : $"Android Sync: {(status.IsRunning ? $"Port {status.HttpPort}" : "Standby")} ({status.TotalSyncedTelegrams:N0})";
+            ? $"Sync: {status.TotalSyncedTelegrams:N0} ({status.LastSyncUtc.Value.ToLocalTime():HH:mm})"
+            : $"Sync: {(status.IsRunning ? $":{status.HttpPort}" : "Standby")} ({status.TotalSyncedTelegrams:N0})";
     }
 
     private void OnPipeDisconnected()
@@ -756,7 +857,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         _ = _dispatcher.InvokeAsync(() =>
         {
             IsServiceConnected = false;
-            ServiceStatusText = "CoreService Disconnected — click Reconnect";
+            ServicePillText = "Offline";
+            ShowNotification(
+                NotificationSeverity.Warning,
+                "CoreService Disconnected",
+                "The NamedPipe connection to DataGathering.CoreService was closed.",
+                showRetry: true);
         });
     }
 
@@ -784,4 +890,3 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         }
     }
 }
-

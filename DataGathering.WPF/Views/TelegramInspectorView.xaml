@@ -25,7 +25,7 @@
                             Margin="0,0,6,0"
                             ToolTip="Collapse / Expand Telegram Inspector">
                         <TextBlock FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="{StaticResource MutedLabelBrush}">
+                                   Foreground="{DynamicResource MutedLabelBrush}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Text" Value="▾" />
@@ -46,7 +46,7 @@
                     <TextBlock Style="{StaticResource MutedLabelTextStyle}"
                                Typography.NumeralAlignment="Tabular"
                                FontSize="11">
-                        <Run Text="{Binding DisplayedCount, Mode=OneWay, StringFormat={}{0:N0}}" Foreground="{StaticResource LiveValueBrush}" />
+                        <Run Text="{Binding DisplayedCount, Mode=OneWay, StringFormat={}{0:N0}}" Foreground="{DynamicResource LiveValueBrush}" />
                         <Run Text=" rows" />
                     </TextBlock>
                 </StackPanel>

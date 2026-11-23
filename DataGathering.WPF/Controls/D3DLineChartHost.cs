@@ -996,6 +996,7 @@ public class D3DLineChartHost : D3DHost
         MouseWheelWithModifiers += HandleMouseWheelZoom;
         KeyPressed += HandleKeyPressed;
         PaintRequested += () => _overlayDirty = true;
+        RenderResource.Instance.ThemeChanged += HandleThemeChanged;
         WindowReady += () =>
         {
             InitializeD3D(_hwndHost);
@@ -1882,10 +1883,12 @@ public class D3DLineChartHost : D3DHost
         Rect plot = GetPlotRect();
         var plotRectF = new RawRectF((float)plot.Left, (float)plot.Top, (float)plot.Right, (float)plot.Bottom);
 
-        var borderBrush = GetOrCreateBrush(BrushesEnum.PlotBorder, new Vortice.Mathematics.Color4(1f, 1f, 1f, 0.22f));
+        var borderColor = RenderResource.Instance.PlotBorderColor;
+        var borderBrush = GetOrCreateBrush(BrushesEnum.PlotBorder, new Vortice.Mathematics.Color4(borderColor.X, borderColor.Y, borderColor.Z, borderColor.W));
         _d2dContext.DrawRectangle(plotRectF, borderBrush, 1f);
 
-        var brushText = GetOrCreateBrush(BrushesEnum.Text, new Vortice.Mathematics.Color4(0.84f, 0.87f, 0.92f, 1f));
+        var textColor = RenderResource.Instance.AxisTextColor;
+        var brushText = GetOrCreateBrush(BrushesEnum.Text, new Vortice.Mathematics.Color4(textColor.X, textColor.Y, textColor.Z, textColor.W));
 
         var xFormat = XValueDisplayFormat;
         var yFormat = YValueDisplayFormat;
@@ -1954,7 +1957,8 @@ public class D3DLineChartHost : D3DHost
         float top = (float)plot.Top + 10f;
         var legendRect = new RawRectF(left, top, left + boxWidth, top + boxHeight);
 
-        var legendBg = GetOrCreateBrush(BrushesEnum.Background, new Vortice.Mathematics.Color4(0.11f, 0.13f, 0.17f, 0.86f));
+        var legBg = RenderResource.Instance.LegendBackgroundColor;
+        var legendBg = GetOrCreateBrush(BrushesEnum.Background, new Vortice.Mathematics.Color4(legBg.X, legBg.Y, legBg.Z, legBg.W));
         _d2dContext.FillRectangle(legendRect, legendBg);
         _d2dContext.DrawRectangle(legendRect, borderBrush, 1f);
 
@@ -1991,14 +1995,16 @@ public class D3DLineChartHost : D3DHost
         float mx = (float)_lastMousePosition.X;
         float my = (float)_lastMousePosition.Y;
 
-        var crosshairBrush = GetOrCreateBrush(BrushesEnum.Crosshair, new Vortice.Mathematics.Color4(0.75f, 0.82f, 0.95f, 0.45f));
+        var chColor = RenderResource.Instance.CrosshairColor;
+        var crosshairBrush = GetOrCreateBrush(BrushesEnum.Crosshair, new Vortice.Mathematics.Color4(chColor.X, chColor.Y, chColor.Z, chColor.W));
         _d2dContext.DrawLine(new Vector2(mx, (float)plot.Top), new Vector2(mx, (float)plot.Bottom), crosshairBrush, 1f);
         _d2dContext.DrawLine(new Vector2((float)plot.Left, my), new Vector2((float)plot.Right, my), crosshairBrush, 1f);
 
         if (_labelFormat is null || _yLabelFormat is null)
             return;
 
-        var pillBg = GetOrCreateBrush(BrushesEnum.AxisPillFill, new Vortice.Mathematics.Color4(0.18f, 0.36f, 0.56f, 0.95f));
+        var pillColor = RenderResource.Instance.AxisPillFillColor;
+        var pillBg = GetOrCreateBrush(BrushesEnum.AxisPillFill, new Vortice.Mathematics.Color4(pillColor.X, pillColor.Y, pillColor.Z, pillColor.W));
         var pillText = GetOrCreateBrush(BrushesEnum.TooltipBackground, new Vortice.Mathematics.Color4(1f, 1f, 1f, 1f));
 
         if (XValueDisplayFormat is not null && plot.Width > 0)
@@ -2056,11 +2062,14 @@ public class D3DLineChartHost : D3DHost
         if (!plot.Contains(hp))
             return;
 
-        var textBrush = GetOrCreateBrush(BrushesEnum.TooltipBackground, new Vortice.Mathematics.Color4(0.96f, 0.97f, 0.99f, 1f));
+        var tipTxtColor = RenderResource.Instance.TooltipTextColor;
+        var tipBgColor = RenderResource.Instance.TooltipFillColor;
+        var tipBorderColor = RenderResource.Instance.PlotBorderColor;
+        var textBrush = GetOrCreateBrush(BrushesEnum.TooltipText, new Vortice.Mathematics.Color4(tipTxtColor.X, tipTxtColor.Y, tipTxtColor.Z, tipTxtColor.W));
         var markerHalo = GetOrCreateBrush(BrushesEnum.MarkerHalo, new Vortice.Mathematics.Color4(1f, 0.65f, 0.1f, 0.30f));
         var markerBrush = GetOrCreateBrush(BrushesEnum.MarkerFill, new Vortice.Mathematics.Color4(1f, 0.60f, 0.10f, 1f));
-        var tooltipBg = GetOrCreateBrush(BrushesEnum.TooltipFill, new Vortice.Mathematics.Color4(0.08f, 0.10f, 0.14f, 0.94f));
-        var borderBrush = GetOrCreateBrush(BrushesEnum.PlotBorder, new Vortice.Mathematics.Color4(1f, 1f, 1f, 0.25f));
+        var tooltipBg = GetOrCreateBrush(BrushesEnum.TooltipFill, new Vortice.Mathematics.Color4(tipBgColor.X, tipBgColor.Y, tipBgColor.Z, tipBgColor.W));
+        var borderBrush = GetOrCreateBrush(BrushesEnum.PlotBorder, new Vortice.Mathematics.Color4(tipBorderColor.X, tipBorderColor.Y, tipBorderColor.Z, tipBorderColor.W));
 
         var center = new Vector2((float)hp.X, (float)hp.Y);
         _d2dContext.FillEllipse(new Ellipse(center, 10f, 10f), markerHalo);
@@ -2097,10 +2106,31 @@ public class D3DLineChartHost : D3DHost
         base.DestroyWindowCore(hwnd);
     }
 
+    private void HandleThemeChanged()
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+        {
+            foreach (var brush in _brushesCache.Values)
+                brush.Dispose();
+            _brushesCache.Clear();
+
+            if (_seriesBrushes is not null)
+            {
+                for (int i = 0; i < _seriesBrushes.Length; i++)
+                    _seriesBrushes[i]?.Dispose();
+                _seriesBrushes = null;
+            }
+
+            _sceneDirty = true;
+            _overlayDirty = true;
+        }));
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            RenderResource.Instance.ThemeChanged -= HandleThemeChanged;
             DetachCollection();
             AttachRouter(null);
         }

@@ -25,10 +25,10 @@
                            FontWeight="SemiBold"
                            Margin="0,0,10,0" />
                 <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular" Margin="0,0,8,0">
-                    <Run Text="L " /><Run Text="{Binding TemperatureLow, Mode=OneWay}" Foreground="{StaticResource LiveValueBrush}" />
+                    <Run Text="L " /><Run Text="{Binding TemperatureLow, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
                 </TextBlock>
                 <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular">
-                    <Run Text="H " /><Run Text="{Binding TemperatureHigh, Mode=OneWay}" Foreground="{StaticResource LiveValueBrush}" />
+                    <Run Text="H " /><Run Text="{Binding TemperatureHigh, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
                 </TextBlock>
             </StackPanel>
 
@@ -44,10 +44,10 @@
                            FontWeight="SemiBold"
                            Margin="0,0,10,0" />
                 <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular" Margin="0,0,8,0">
-                    <Run Text="L " /><Run Text="{Binding HumidityLow, Mode=OneWay}" Foreground="{StaticResource LiveValueBrush}" />
+                    <Run Text="L " /><Run Text="{Binding HumidityLow, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
                 </TextBlock>
                 <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular">
-                    <Run Text="H " /><Run Text="{Binding HumidityHigh, Mode=OneWay}" Foreground="{StaticResource LiveValueBrush}" />
+                    <Run Text="H " /><Run Text="{Binding HumidityHigh, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
                 </TextBlock>
             </StackPanel>
 
@@ -63,7 +63,7 @@
                            FontWeight="SemiBold"
                            Margin="0,0,10,0" />
                 <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular" Margin="0,0,10,0">
-                    <Run Text="DEV " /><Run Text="{Binding ActiveSensorCount, Mode=OneWay}" Foreground="{StaticResource LiveValueBrush}" FontWeight="SemiBold" />
+                    <Run Text="DEV " /><Run Text="{Binding ActiveSensorCount, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" FontWeight="SemiBold" />
                 </TextBlock>
                 <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular"
                            ToolTip="{Binding LastUpdateTime, Mode=OneWay}">

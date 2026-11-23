@@ -22,6 +22,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ThemePaletteManager.Initialize(this);
 
         _coreServiceClient = new CoreServicePipeClient(PipeServerNames.PipeName);
 
@@ -55,6 +56,7 @@ public partial class App : Application
         _coreServiceClient?.Dispose();
         _coreServiceClient = null;
 
+        ThemePaletteManager.Shutdown();
         base.OnExit(e);
     }
 }

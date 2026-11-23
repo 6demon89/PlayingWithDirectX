@@ -59,11 +59,7 @@
 
                 <!-- Resizable Divider -->
                 <GridSplitter Grid.Row="2"
-                              Height="4"
-                              HorizontalAlignment="Stretch"
-                              VerticalAlignment="Center"
-                              Background="Transparent"
-                              ShowsPreview="True"
+                              Style="{StaticResource FluentHorizontalSplitterStyle}"
                               Visibility="{Binding TelegramInspector.IsExpanded, Converter={StaticResource BoolToVis}}" />
 
                 <!-- Collapsible Bottom Telegram Inspector Drawer -->

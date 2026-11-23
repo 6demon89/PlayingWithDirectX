@@ -31,12 +31,12 @@
                         <TextBlock Text="DataGathering"
                                    FontSize="13.5"
                                    FontWeight="SemiBold"
-                                   Foreground="{StaticResource LiveValueBrush}"
+                                   Foreground="{DynamicResource LiveValueBrush}"
                                    VerticalAlignment="Center" />
                         <TextBlock Text="0x03DA"
                                    FontSize="10.5"
                                    Typography.NumeralAlignment="Tabular"
-                                   Foreground="{StaticResource MutedLabelBrush}"
+                                   Foreground="{DynamicResource MutedLabelBrush}"
                                    Margin="6,1,0,0"
                                    VerticalAlignment="Center" />
                     </StackPanel>
@@ -46,7 +46,7 @@
                             Command="{Binding RefreshCommand}"
                             ToolTip="Refresh Telemetry Now">
                         <Path Width="12" Height="12" Stretch="Uniform"
-                              Fill="{StaticResource MutedLabelBrush}"
+                              Fill="{DynamicResource MutedLabelBrush}"
                               Data="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" />
                     </Button>
                 </DockPanel>
@@ -73,7 +73,7 @@
                                     Background="{DynamicResource ControlFillColorDefaultBrush}">
                                 <TextBlock Text="{Binding EnOcean.Dongles.Count, Mode=OneWay}"
                                            FontSize="10" Typography.NumeralAlignment="Tabular"
-                                           Foreground="{StaticResource LiveSyncDotBrush}" />
+                                           Foreground="{DynamicResource LiveSyncDotBrush}" />
                             </Border>
                         </StackPanel>
                     </RadioButton>
@@ -93,7 +93,7 @@
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Height="22"
                             FontSize="10.5"
-                            Foreground="{StaticResource MutedLabelBrush}"
+                            Foreground="{DynamicResource MutedLabelBrush}"
                             Command="{Binding ShowAllSensorsCommand}" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="SENSORS" Style="{StaticResource SectionHeaderTextStyle}" />
@@ -224,7 +224,7 @@
                                 Command="{Binding OpenDatabaseFolderCommand}"
                                 ToolTip="{Binding DbPath, Mode=OneWay, StringFormat=Open SQLite DB folder: {0}}">
                             <Path Width="13" Height="13" Stretch="Uniform"
-                                  Fill="{StaticResource MutedLabelBrush}"
+                                  Fill="{DynamicResource MutedLabelBrush}"
                                   Data="M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z" />
                         </Button>
 
@@ -235,10 +235,10 @@
                             <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
                                 <Ellipse.Style>
                                     <Style TargetType="Ellipse">
-                                        <Setter Property="Fill" Value="{StaticResource LiveSyncDotBrush}" />
+                                        <Setter Property="Fill" Value="{DynamicResource LiveSyncDotBrush}" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                <Setter Property="Fill" Value="{StaticResource BusySyncDotBrush}" />
+                                                <Setter Property="Fill" Value="{DynamicResource BusySyncDotBrush}" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>

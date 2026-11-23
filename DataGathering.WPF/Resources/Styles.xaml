@@ -3,38 +3,143 @@
 
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
-    <!-- Two-tier high-density engineering typography tokens -->
+    <!-- Adaptive Light/Dark engineering typography & semantic tokens (updated live by ThemePaletteManager) -->
     <SolidColorBrush x:Key="MutedLabelBrush" Color="#8E959E" />
     <SolidColorBrush x:Key="LiveValueBrush" Color="#F3F4F6" />
     <SolidColorBrush x:Key="LiveSyncDotBrush" Color="#34D399" />
     <SolidColorBrush x:Key="BusySyncDotBrush" Color="#FBBF24" />
+    <SolidColorBrush x:Key="ErrorAccentBrush" Color="#F87171" />
+    <SolidColorBrush x:Key="ErrorSurfaceBrush" Color="#2C1A1D" />
+    <SolidColorBrush x:Key="ErrorBorderBrush" Color="#5C2830" />
+    <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#2C2416" />
+    <SolidColorBrush x:Key="WarningBorderBrush" Color="#5C4A22" />
+    <SolidColorBrush x:Key="InfoSurfaceBrush" Color="#172638" />
+    <SolidColorBrush x:Key="InfoBorderBrush" Color="#27466B" />
+    <SolidColorBrush x:Key="RxBadgeBackgroundBrush" Color="#1E3A2F" />
+    <SolidColorBrush x:Key="RxBadgeForegroundBrush" Color="#6EE7B7" />
+    <SolidColorBrush x:Key="TxBadgeBackgroundBrush" Color="#422E14" />
+    <SolidColorBrush x:Key="TxBadgeForegroundBrush" Color="#FCD34D" />
+
+    <!-- Tactile Fluent Vertical GridSplitter (always hit-testable, clear hover/drag accent grip) -->
+    <Style x:Key="FluentVerticalSplitterStyle" TargetType="GridSplitter">
+        <Setter Property="Width" Value="6" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="ResizeDirection" Value="Columns" />
+        <Setter Property="ResizeBehavior" Value="PreviousAndNext" />
+        <Setter Property="ShowsPreview" Value="False" />
+        <Setter Property="Cursor" Value="SizeWE" />
+        <Setter Property="Panel.ZIndex" Value="20" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="GridSplitter">
+                    <Grid Background="#01000000" SnapsToDevicePixels="True">
+                        <Border x:Name="DividerLine"
+                                Width="1"
+                                HorizontalAlignment="Center"
+                                Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                        <Border x:Name="GripPill"
+                                Width="2"
+                                Height="32"
+                                CornerRadius="1"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Background="{DynamicResource MutedLabelBrush}"
+                                Opacity="0.35" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="DividerLine" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="GripPill" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="GripPill" Property="Opacity" Value="1" />
+                            <Setter TargetName="GripPill" Property="Height" Value="44" />
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="DividerLine" Property="Width" Value="2" />
+                            <Setter TargetName="DividerLine" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="GripPill" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="GripPill" Property="Opacity" Value="1" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Tactile Fluent Horizontal GridSplitter (always hit-testable, clear hover/drag accent grip) -->
+    <Style x:Key="FluentHorizontalSplitterStyle" TargetType="GridSplitter">
+        <Setter Property="Height" Value="6" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="ResizeDirection" Value="Rows" />
+        <Setter Property="ResizeBehavior" Value="PreviousAndNext" />
+        <Setter Property="ShowsPreview" Value="False" />
+        <Setter Property="Cursor" Value="SizeNS" />
+        <Setter Property="Panel.ZIndex" Value="20" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="GridSplitter">
+                    <Grid Background="#01000000" SnapsToDevicePixels="True">
+                        <Border x:Name="DividerLine"
+                                Height="1"
+                                VerticalAlignment="Center"
+                                Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+                        <Border x:Name="GripPill"
+                                Height="2"
+                                Width="32"
+                                CornerRadius="1"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Background="{DynamicResource MutedLabelBrush}"
+                                Opacity="0.35" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="DividerLine" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="GripPill" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="GripPill" Property="Opacity" Value="1" />
+                            <Setter TargetName="GripPill" Property="Width" Value="44" />
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="DividerLine" Property="Height" Value="2" />
+                            <Setter TargetName="DividerLine" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="GripPill" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="GripPill" Property="Opacity" Value="1" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <Style x:Key="SectionHeaderTextStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="10.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="Foreground" Value="{StaticResource MutedLabelBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedLabelBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <Style x:Key="MutedLabelTextStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="11" />
-        <Setter Property="Foreground" Value="{StaticResource MutedLabelBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedLabelBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <Style x:Key="TabularValueTextStyle" TargetType="TextBlock">
-        <Setter Property="Foreground" Value="{StaticResource LiveValueBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
-    <!-- Restrained Fluent ToggleButton (neutral elevated surface + subtle 2px accent indicator, no bright cyan fill) -->
+    <!-- Restrained Fluent ToggleButton (neutral elevated surface + subtle 2px accent indicator) -->
     <Style x:Key="FluentRestrainedToggleButtonStyle" TargetType="ToggleButton">
         <Setter Property="Height" Value="26" />
         <Setter Property="Padding" Value="9,0" />
         <Setter Property="Margin" Value="2,0" />
         <Setter Property="FontSize" Value="11.5" />
-        <Setter Property="Foreground" Value="{StaticResource MutedLabelBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedLabelBrush}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
@@ -65,13 +170,13 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                            <Setter Property="Foreground" Value="{StaticResource LiveValueBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
                             <Setter TargetName="RootBorder" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
                             <Setter TargetName="AccentBar" Property="Visibility" Value="Visible" />
-                            <Setter Property="Foreground" Value="{StaticResource LiveValueBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -86,7 +191,7 @@
         <Setter Property="Padding" Value="10,0" />
         <Setter Property="Margin" Value="1,0" />
         <Setter Property="FontSize" Value="12" />
-        <Setter Property="Foreground" Value="{StaticResource MutedLabelBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedLabelBrush}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
@@ -118,13 +223,13 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
-                            <Setter Property="Foreground" Value="{StaticResource LiveValueBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
                             <Setter TargetName="RootBorder" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
                             <Setter TargetName="AccentBar" Property="Visibility" Value="Visible" />
-                            <Setter Property="Foreground" Value="{StaticResource LiveValueBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>
                     </ControlTemplate.Triggers>
@@ -133,14 +238,14 @@
         </Setter>
     </Style>
 
-    <!-- Compact neutral toolbar button (<, >, Reset, +, -, icon buttons) -->
+    <!-- Compact neutral toolbar button -->
     <Style x:Key="CompactToolbarButtonStyle" TargetType="Button">
         <Setter Property="Height" Value="26" />
         <Setter Property="MinWidth" Value="26" />
         <Setter Property="Padding" Value="7,0" />
         <Setter Property="Margin" Value="1,0" />
         <Setter Property="FontSize" Value="11.5" />
-        <Setter Property="Foreground" Value="{StaticResource LiveValueBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
