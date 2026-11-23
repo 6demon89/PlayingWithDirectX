@@ -15,6 +15,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IBleTelegramDecoder _decoder;
     private readonly IDispatcherService _dispatcher;
     private readonly IPeriodicTimerService _timerService;
+    private readonly IShellService _shellService;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _pollInterval;
 
@@ -26,6 +27,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private DateTime? _loadedRangeStart;
     private DateTime? _loadedRangeEnd;
+    private DateTime? _lastSyncAt;
     private int _lastSeenId;
     private int _isPolling;
     private int _initialized;
@@ -43,7 +45,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsTodaySelected))]
     [NotifyPropertyChangedFor(nameof(IsWeekSelected))]
     [NotifyPropertyChangedFor(nameof(IsAllDataSelected))]
-    private DataRange _selectedRange = DataRange.Today;
+    private DataRange _selectedRange = DataRange.Last24Hours;
 
     [ObservableProperty]
     private bool _isLoading;
@@ -54,7 +56,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _statusText = "Ready";
 
-    public bool IsTodaySelected => SelectedRange == DataRange.Today;
+    [ObservableProperty]
+    private string _syncIndicatorText = "Syncing…";
+
+    [ObservableProperty]
+    private string _syncIndicatorTooltip = string.Empty;
+
+    public bool IsTodaySelected => SelectedRange is DataRange.Today or DataRange.Last24Hours;
     public bool IsWeekSelected => SelectedRange == DataRange.ThisWeek;
     public bool IsAllDataSelected => SelectedRange == DataRange.All;
 
@@ -66,6 +74,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IAxisPreprocessor xAxisTime,
         IAxisPreprocessor yAxisTemperature,
         IAxisPreprocessor yAxisHumidity,
+        IShellService? shellService = null,
         TimeProvider? timeProvider = null,
         TimeSpan? pollInterval = null)
     {
@@ -81,12 +90,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _decoder = decoder;
         _dispatcher = dispatcher;
         _timerService = timerService;
+        _shellService = shellService ?? new WpfShellService();
         _timeProvider = timeProvider ?? TimeProvider.System;
         _pollInterval = pollInterval ?? DefaultPollInterval;
 
-        Chart = new ChartWorkspaceViewModel(xAxisTime, yAxisTemperature, yAxisHumidity);
         TelegramInspector = new TelegramInspectorViewModel(dispatcher);
+        Chart = new ChartWorkspaceViewModel(
+            xAxisTime,
+            yAxisTemperature,
+            yAxisHumidity,
+            LoadDataAsync,
+            ToggleInspectorDrawer);
+        Chart.SelectedRange = _selectedRange;
+        Chart.IsInspectorVisible = TelegramInspector.IsExpanded;
+
+        TelegramInspector.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(TelegramInspectorViewModel.IsExpanded))
+                Chart.IsInspectorVisible = TelegramInspector.IsExpanded;
+        };
+
         _dbPath = _repository.DatabasePath;
+        _syncIndicatorTooltip = $"SQLite DB: {_dbPath}";
+    }
+
+    private void ToggleInspectorDrawer()
+    {
+        TelegramInspector.IsExpanded = !TelegramInspector.IsExpanded;
     }
 
     [RelayCommand]
@@ -123,6 +153,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Chart.ClearHiddenSeries();
     }
 
+    [RelayCommand]
+    private void OpenDatabaseFolder() => _shellService.RevealFileInExplorer(DbPath);
+
     public async Task LoadDataAsync(DataRange range)
     {
         if (Volatile.Read(ref _disposed) != 0)
@@ -140,8 +173,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             await _dispatcher.InvokeAsync(() =>
             {
                 SelectedRange = range;
+                Chart.SelectedRange = range;
                 IsLoading = true;
-                StatusText = $"Loading {FormatRangeLabel(range)}...";
+                StatusText = $"Loading {FormatRangeLabel(range)}…";
+                SyncIndicatorText = "Syncing…";
             }, cancellationToken).ConfigureAwait(false);
 
             await LoadDataCoreAsync(range, cancellationToken).ConfigureAwait(false);
@@ -157,7 +192,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Trace.TraceError("Failed to load BLE data for range {0}: {1}", range, ex);
             try
             {
-                await _dispatcher.InvokeAsync(() => StatusText = "Load failed — check trace log").ConfigureAwait(false);
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    StatusText = "Load failed — check trace log";
+                    SyncIndicatorText = "Sync error";
+                }).ConfigureAwait(false);
             }
             catch
             {
@@ -207,23 +246,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             DataRange currentRange = SelectedRange;
             (DateTime? startInclusive, DateTime? endExclusive) = GetRangeBounds(currentRange);
-            if (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd)
+            bool isRollingWindow = currentRange is DataRange.Last12Hours or DataRange.Last24Hours;
+            if (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd))
             {
                 await LoadDataCoreAsync(currentRange, token).ConfigureAwait(false);
                 return;
             }
 
             int watermark = await _repository.GetMaxAdvertisementIdAsync(token).ConfigureAwait(false);
+            DateTime now = _timeProvider.GetLocalNow().DateTime;
+
             if (watermark <= _lastSeenId)
+            {
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    _lastSyncAt = now;
+                    UpdateSyncIndicator(now);
+                    RefreshSensorAges(now);
+                }, token).ConfigureAwait(false);
                 return;
+            }
 
             IReadOnlyList<BleAdvertisementProjection> newAdvertisements = await _repository
-                .GetAdvertisementsAsync(startInclusive, endExclusive, _lastSeenId, watermark, token)
+                .GetAdvertisementsAsync(startInclusive, isRollingWindow ? null : endExclusive, _lastSeenId, watermark, token)
                 .ConfigureAwait(false);
 
             if (newAdvertisements.Count == 0)
             {
                 _lastSeenId = watermark;
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    _lastSyncAt = now;
+                    UpdateSyncIndicator(now);
+                    RefreshSensorAges(now);
+                }, token).ConfigureAwait(false);
                 return;
             }
 
@@ -233,8 +289,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             token.ThrowIfCancellationRequested();
 
-            DateTime updateTimestamp = _timeProvider.GetLocalNow().DateTime;
-
             await _dispatcher.InvokeAsync(() =>
             {
                 TelegramInspector.AppendRange(decoded.Telegrams);
@@ -242,7 +296,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Chart.ChartItemsHumidity.AddRange(decoded.Humidities);
                 Chart.NotifyDataCountsChanged();
 
-                RegisterSensors(decoded.Sensors);
+                RegisterOrUpdateSensors(decoded.Sensors, now);
 
                 _temperatureStats = _temperatureStats.Merge(decoded.TemperatureStats);
                 _humidityStats = _humidityStats.Merge(decoded.HumidityStats);
@@ -252,9 +306,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     Chart.ChartItemsTemperature.Count,
                     Chart.ChartItemsHumidity.Count,
                     Sensors.Count,
-                    updateTimestamp);
+                    now);
 
+                _lastSyncAt = now;
                 StatusText = $"Synced +{newAdvertisements.Count:N0} packets";
+                UpdateSyncIndicator(now);
             }, token).ConfigureAwait(false);
 
             _lastSeenId = watermark;
@@ -306,7 +362,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Chart.ChartItemsHumidity.ReplaceAll(decoded.Humidities);
             Chart.NotifyDataCountsChanged();
 
-            ReplaceSensors(decoded.Sensors);
+            ReplaceSensors(decoded.Sensors, updateTimestamp);
 
             _temperatureStats = decoded.TemperatureStats;
             _humidityStats = decoded.HumidityStats;
@@ -318,7 +374,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Sensors.Count,
                 updateTimestamp);
 
+            _lastSyncAt = updateTimestamp;
             StatusText = $"{FormatRangeLabel(range)} · {advertisements.Count:N0} packets ({sw.ElapsedMilliseconds} ms)";
+            UpdateSyncIndicator(updateTimestamp);
         }, cancellationToken).ConfigureAwait(false);
 
         _loadedRangeStart = startInclusive;
@@ -326,44 +384,76 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _lastSeenId = watermark;
     }
 
-    private void ReplaceSensors(IReadOnlyList<string> discoveredSensors)
+    private void ReplaceSensors(IReadOnlyList<SensorSummaryInfo> discoveredSensors, DateTime now)
     {
         Sensors.Clear();
         _sensorLookup.Clear();
         Chart.ClearHiddenSeries();
-        RegisterSensors(discoveredSensors);
+        RegisterOrUpdateSensors(discoveredSensors, now);
     }
 
-    private void RegisterSensors(IReadOnlyList<string> discoveredSensors)
+    private void RegisterOrUpdateSensors(IReadOnlyList<SensorSummaryInfo> discoveredSensors, DateTime now)
     {
         for (int i = 0; i < discoveredSensors.Count; i++)
         {
-            string address = discoveredSensors[i];
-            if (_sensorLookup.ContainsKey(address))
+            SensorSummaryInfo info = discoveredSensors[i];
+            if (_sensorLookup.TryGetValue(info.DeviceAddress, out var existing))
+            {
+                existing.UpdateTelemetry(info, now);
                 continue;
+            }
 
             var sensorVm = new SensorSeriesViewModel(
-                address,
+                info,
                 Sensors.Count,
+                now,
                 (vm, visible) => Chart.SetSeriesVisibility(vm.DeviceAddress, visible));
-            _sensorLookup.Add(address, sensorVm);
+            _sensorLookup.Add(info.DeviceAddress, sensorVm);
             Sensors.Add(sensorVm);
         }
     }
 
+    private void RefreshSensorAges(DateTime now)
+    {
+        for (int i = 0; i < Sensors.Count; i++)
+            Sensors[i].RefreshRelativeTime(now);
+    }
+
+    private void UpdateSyncIndicator(DateTime now)
+    {
+        if (!_lastSyncAt.HasValue)
+        {
+            SyncIndicatorText = "Synced: < 2m ago";
+            SyncIndicatorTooltip = $"SQLite DB: {DbPath}";
+            return;
+        }
+
+        TimeSpan elapsed = now - _lastSyncAt.Value;
+        SyncIndicatorText = elapsed.TotalMinutes < 2
+            ? "Synced: < 2 min ago"
+            : $"Synced: {(int)elapsed.TotalMinutes} min ago";
+
+        SyncIndicatorTooltip = $"{StatusText}\nLast sync: {_lastSyncAt.Value:HH:mm:ss dd.MM.yyyy}\nDB: {DbPath}";
+    }
+
     private static string FormatRangeLabel(DataRange range) => range switch
     {
+        DataRange.Last12Hours => "12h",
+        DataRange.Last24Hours => "24h",
         DataRange.Today => "Today",
-        DataRange.ThisWeek => "This Week",
-        DataRange.All => "All Data",
+        DataRange.ThisWeek => "7d",
+        DataRange.All => "All",
         _ => range.ToString()
     };
 
     private (DateTime? Start, DateTime? End) GetRangeBounds(DataRange range)
     {
-        DateTime today = _timeProvider.GetLocalNow().Date;
+        DateTime now = _timeProvider.GetLocalNow().DateTime;
+        DateTime today = now.Date;
         return range switch
         {
+            DataRange.Last12Hours => (now.AddHours(-12), null),
+            DataRange.Last24Hours => (now.AddHours(-24), null),
             DataRange.Today => (today, today.AddDays(1)),
             DataRange.ThisWeek => GetCurrentWeekBounds(today),
             DataRange.All => (null, null),

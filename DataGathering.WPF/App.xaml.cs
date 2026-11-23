@@ -26,6 +26,7 @@ public partial class App : Application
         IBleTelegramDecoder decoder = new Stm550bTelegramDecoder();
         IDispatcherService dispatcher = new WpfDispatcherService(Dispatcher);
         IPeriodicTimerService timer = new WpfPeriodicTimerService();
+        IShellService shellService = new WpfShellService();
 
         _mainViewModel = new MainViewModel(
             repository,
@@ -34,7 +35,8 @@ public partial class App : Application
             timer,
             new TimeAxis(),
             new TemperaturAxis(),
-            new HumidityAxis());
+            new HumidityAxis(),
+            shellService);
 
         var mainWindow = new MainWindow(_mainViewModel);
         MainWindow = mainWindow;

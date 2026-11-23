@@ -8,159 +8,207 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:ChartWorkspaceViewModel, IsDesignTimeCreatable=False}">
 
-    <Border Style="{StaticResource PanelCardBorderStyle}" Padding="10,8,10,10">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-            <!-- Interactive Chart Toolbar (above HwndHost — zero airspace overlap) -->
-            <DockPanel Grid.Row="0" Margin="0,0,0,6" LastChildFill="False">
+        <!-- Single Unified 40px Header Bar: Channel Tabs + Timeline/Range Controls + Restrained Fluent Toggles -->
+        <Border Grid.Row="0"
+                Height="40"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,0">
+            <DockPanel LastChildFill="False" VerticalAlignment="Center">
+
+                <!-- Left: Channel Tabs -->
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton Content="Temperature"
+                                 GroupName="ChannelTabs"
+                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 IsChecked="{Binding IsTemperatureTabSelected, Mode=OneWay}"
+                                 Command="{Binding SelectTemperatureTabCommand}" />
+                    <RadioButton Content="Humidity"
+                                 GroupName="ChannelTabs"
+                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 IsChecked="{Binding IsHumidityTabSelected, Mode=OneWay}"
+                                 Command="{Binding SelectHumidityTabCommand}" />
+
+                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="10,0" />
+
+                    <!-- Timeline Navigation & Zoom Controls -->
+                    <Button Content="‹"
+                            FontSize="14"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding PanLeftCommand}"
+                            ToolTip="Pan Left (25% of visible window)" />
+                    <Button Content="›"
+                            FontSize="14"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding PanRightCommand}"
+                            ToolTip="Pan Right (25% of visible window)" />
+                    <Button Content="Reset"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding ResetViewCommand}"
+                            ToolTip="Reset Zoom &amp; Pan (Double-Click / R / Home)" />
                     <Button Content="+"
-                            Style="{StaticResource ChartToolbarButtonStyle}"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
                             Command="{Binding ZoomInCommand}"
                             ToolTip="Zoom In (Mouse Wheel Up)" />
                     <Button Content="−"
-                            Style="{StaticResource ChartToolbarButtonStyle}"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
                             Command="{Binding ZoomOutCommand}"
                             ToolTip="Zoom Out (Mouse Wheel Down)" />
-                    <Button Content="Reset"
-                            Style="{StaticResource ChartToolbarButtonStyle}"
-                            Command="{Binding ResetViewCommand}"
-                            ToolTip="Reset View (Double-Click / R / Home)" />
 
-                    <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
-                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="5"
-                            Padding="8,0"
-                            Height="28"
-                            Margin="6,0,2,0">
-                        <TextBlock Text="{Binding ActiveZoomDisplay, Mode=OneWay}"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   VerticalAlignment="Center"
-                                   ToolTip="Current Zoom Factor (X · Y)" />
-                    </Border>
+                    <TextBlock Text="{Binding ActiveZoomDisplay, Mode=OneWay}"
+                               Style="{StaticResource TabularValueTextStyle}"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               Margin="6,0,0,0"
+                               ToolTip="Current Zoom Factor (X · Y)" />
 
-                    <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
-                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="5"
-                            Padding="8,0"
-                            Height="28"
-                            Margin="2,0,0,0">
-                        <TextBlock Text="{Binding ActivePointCountDisplay, Mode=OneWay}"
-                                   FontSize="11.5"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   VerticalAlignment="Center"
-                                   ToolTip="Points loaded in active series" />
-                    </Border>
+                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="10,0" />
+
+                    <!-- Quick Time Range Selectors -->
+                    <RadioButton Content="12h"
+                                 GroupName="TimelineRange"
+                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 Padding="8,0"
+                                 IsChecked="{Binding Is12hRangeSelected, Mode=OneWay}"
+                                 Command="{Binding Select12hCommand}" />
+                    <RadioButton Content="24h"
+                                 GroupName="TimelineRange"
+                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 Padding="8,0"
+                                 IsChecked="{Binding Is24hRangeSelected, Mode=OneWay}"
+                                 Command="{Binding Select24hCommand}" />
+                    <RadioButton Content="7d"
+                                 GroupName="TimelineRange"
+                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 Padding="8,0"
+                                 IsChecked="{Binding IsWeekRangeSelected, Mode=OneWay}"
+                                 Command="{Binding SelectWeekCommand}" />
+                    <RadioButton Content="All"
+                                 GroupName="TimelineRange"
+                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 Padding="8,0"
+                                 IsChecked="{Binding IsAllRangeSelected, Mode=OneWay}"
+                                 Command="{Binding SelectAllCommand}" />
                 </StackPanel>
 
+                <!-- Right: Restrained Fluent Toggles & Line Width -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ActivePointCountDisplay, Mode=OneWay}"
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               Typography.NumeralAlignment="Tabular"
+                               FontSize="11"
+                               Margin="0,0,10,0" />
+
                     <ToggleButton Content="Grid"
-                                  Style="{StaticResource ChartToolbarToggleStyle}"
+                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding ShowGrid, Mode=TwoWay}"
                                   ToolTip="Toggle Background Grid" />
                     <ToggleButton Content="Crosshair"
-                                  Style="{StaticResource ChartToolbarToggleStyle}"
+                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding ShowCrosshair, Mode=TwoWay}"
-                                  ToolTip="Toggle Interactive Crosshair &amp; Axis Readout" />
-                    <ToggleButton Content="Legend"
-                                  Style="{StaticResource ChartToolbarToggleStyle}"
-                                  IsChecked="{Binding ShowLegend, Mode=TwoWay}"
-                                  ToolTip="Toggle Series Legend Overlay" />
+                                  ToolTip="Toggle Crosshair &amp; Live Axis Readout" />
+                    <ToggleButton Content="Inspector"
+                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
+                                  IsChecked="{Binding IsInspectorVisible, Mode=OneWay}"
+                                  Command="{Binding ToggleInspectorCommand}"
+                                  ToolTip="Toggle Bottom Telegram Inspector Drawer" />
 
-                    <Border Width="1" Height="18"
-                            Background="{DynamicResource DividerStrokeColorDefaultBrush}"
-                            Margin="6,0" />
+                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="8,0" />
 
-                    <TextBlock Text="Line:"
-                               FontSize="12"
-                               VerticalAlignment="Center"
-                               Margin="0,0,5,0"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    <ComboBox Width="68"
-                              Height="28"
-                              FontSize="12"
+                    <TextBlock Text="Line"
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               FontSize="11"
+                               Margin="0,0,4,0" />
+                    <ComboBox Width="62"
+                              Height="26"
+                              FontSize="11.5"
+                              Typography.NumeralAlignment="Tabular"
                               ItemsSource="{Binding LineThicknessOptions}"
                               SelectedItem="{Binding LineThickness, Mode=TwoWay}"
-                              ToolTip="Line Width (1 px uses native fast lines for maximum FPS on 300k+ points)">
+                              ToolTip="Trace Width (1 px uses native fast lines for maximum FPS on 300k+ points)">
                         <ComboBox.ItemTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding StringFormat={}{0:0} px}" />
+                                <TextBlock Text="{Binding StringFormat={}{0:0} px}" Typography.NumeralAlignment="Tabular" />
                             </DataTemplate>
                         </ComboBox.ItemTemplate>
                     </ComboBox>
 
-                    <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
+                    <Border Background="Transparent"
                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                             BorderThickness="1"
-                            CornerRadius="14"
-                            Width="24"
-                            Height="24"
+                            CornerRadius="11"
+                            Width="22"
+                            Height="22"
                             Margin="8,0,0,0"
                             Cursor="Help">
                         <Border.ToolTip>
                             <ToolTip>
                                 <StackPanel Margin="2">
-                                    <TextBlock Text="Chart Controls" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                    <TextBlock Text="Viewport Controls" FontWeight="SemiBold" Margin="0,0,0,4" />
                                     <TextBlock Text="• Mouse Wheel: Zoom at cursor" />
                                     <TextBlock Text="• Ctrl + Wheel: Zoom X-axis (time) only" />
                                     <TextBlock Text="• Shift + Wheel: Zoom Y-axis (value) only" />
-                                    <TextBlock Text="• Left-Click + Drag: Pan chart" />
-                                    <TextBlock Text="• Right-Click + Drag: Box zoom region" />
+                                    <TextBlock Text="• Left-Drag: Pan viewport" />
+                                    <TextBlock Text="• Right-Drag: Box zoom region" />
                                     <TextBlock Text="• Double-Click / R / Home / Esc: Reset view" />
                                 </StackPanel>
                             </ToolTip>
                         </Border.ToolTip>
                         <TextBlock Text="?"
-                                   FontSize="12"
+                                   FontSize="11"
                                    FontWeight="SemiBold"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                   Foreground="{StaticResource MutedLabelBrush}" />
                     </Border>
                 </StackPanel>
             </DockPanel>
+        </Border>
 
-            <!-- Hardware-Accelerated Charts -->
-            <TabControl Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
-                <TabItem Header="Temperature">
-                    <controls:NewD3DChartHost
-                        ChartItemCollection="{Binding ChartItemsTemperature, Mode=OneWay}"
-                        LineThickness="{Binding LineThickness, Mode=OneWay}"
-                        ShowGrid="{Binding ShowGrid, Mode=OneWay}"
-                        ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
-                        ShowLegend="{Binding ShowLegend, Mode=OneWay}"
-                        HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
-                        SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
-                        CommandRouter="{Binding TemperatureRouter, Mode=OneWay}"
-                        ZoomLevelDisplay="{Binding TemperatureZoomDisplay, Mode=TwoWay}"
-                        RenderIndependantlyFromDataFlow="False"
-                        XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
-                        YValueDisplayFormat="{Binding YAxisTemperature, Mode=OneWay}" />
-                </TabItem>
-                <TabItem Header="Humidity">
-                    <controls:NewD3DChartHost
-                        ChartItemCollection="{Binding ChartItemsHumidity, Mode=OneWay}"
-                        LineThickness="{Binding LineThickness, Mode=OneWay}"
-                        ShowGrid="{Binding ShowGrid, Mode=OneWay}"
-                        ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
-                        ShowLegend="{Binding ShowLegend, Mode=OneWay}"
-                        HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
-                        SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
-                        CommandRouter="{Binding HumidityRouter, Mode=OneWay}"
-                        ZoomLevelDisplay="{Binding HumidityZoomDisplay, Mode=TwoWay}"
-                        RenderIndependantlyFromDataFlow="False"
-                        XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
-                        YValueDisplayFormat="{Binding YAxisHumidity, Mode=OneWay}" />
-                </TabItem>
-            </TabControl>
-        </Grid>
-    </Border>
+        <!-- Hardware-Accelerated Vortice HwndHost Viewport (headerless TabControl avoids double-header chrome) -->
+        <TabControl Grid.Row="1"
+                    SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}"
+                    ItemContainerStyle="{StaticResource HeaderlessTabItemStyle}"
+                    BorderThickness="0"
+                    Padding="0"
+                    Background="Transparent">
+            <TabItem>
+                <controls:NewD3DChartHost
+                    ChartItemCollection="{Binding ChartItemsTemperature, Mode=OneWay}"
+                    LineThickness="{Binding LineThickness, Mode=OneWay}"
+                    ShowGrid="{Binding ShowGrid, Mode=OneWay}"
+                    ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
+                    ShowLegend="False"
+                    HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
+                    SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
+                    CommandRouter="{Binding TemperatureRouter, Mode=OneWay}"
+                    ZoomLevelDisplay="{Binding TemperatureZoomDisplay, Mode=TwoWay}"
+                    RenderIndependantlyFromDataFlow="False"
+                    XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
+                    YValueDisplayFormat="{Binding YAxisTemperature, Mode=OneWay}" />
+            </TabItem>
+            <TabItem>
+                <controls:NewD3DChartHost
+                    ChartItemCollection="{Binding ChartItemsHumidity, Mode=OneWay}"
+                    LineThickness="{Binding LineThickness, Mode=OneWay}"
+                    ShowGrid="{Binding ShowGrid, Mode=OneWay}"
+                    ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
+                    ShowLegend="False"
+                    HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
+                    SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
+                    CommandRouter="{Binding HumidityRouter, Mode=OneWay}"
+                    ZoomLevelDisplay="{Binding HumidityZoomDisplay, Mode=TwoWay}"
+                    RenderIndependantlyFromDataFlow="False"
+                    XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
+                    YValueDisplayFormat="{Binding YAxisHumidity, Mode=OneWay}" />
+            </TabItem>
+        </TabControl>
+    </Grid>
 </UserControl>
-

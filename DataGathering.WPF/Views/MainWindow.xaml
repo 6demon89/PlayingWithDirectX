@@ -8,10 +8,10 @@
         xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}"
-        Title="DataGathering — BLE Sensor Telemetry"
-        Width="1240"
-        Height="780"
-        MinWidth="920"
+        Title="DataGathering — EnOcean BLE Telemetry Workbench"
+        Width="1360"
+        Height="820"
+        MinWidth="960"
         MinHeight="560"
         WindowStartupLocation="CenterScreen">
 
@@ -23,26 +23,25 @@
 
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="232" />
+            <ColumnDefinition Width="256" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Left Navigation Sidebar -->
+        <!-- Left Unified Sensor Sidebar & Legend -->
         <views:NavigationSidebarView Grid.Column="0" DataContext="{Binding}" />
 
-        <!-- Right Main Telemetry Workspace -->
-        <Grid Grid.Column="1" Margin="14">
+        <!-- Right High-Density Telemetry Workbench (zero heavy chrome borders) -->
+        <Grid Grid.Column="1">
             <Grid.RowDefinitions>
+                <RowDefinition Height="44" />
+                <RowDefinition Height="*" MinHeight="260" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="10" />
-                <RowDefinition Height="*" MinHeight="240" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="190" MinHeight="38">
+                <RowDefinition Height="190" MinHeight="34">
                     <RowDefinition.Style>
                         <Style TargetType="RowDefinition">
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding TelegramInspector.IsExpanded}" Value="False">
-                                    <Setter Property="MaxHeight" Value="38" />
+                                    <Setter Property="MaxHeight" Value="34" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
@@ -50,23 +49,23 @@
                 </RowDefinition>
             </Grid.RowDefinitions>
 
-            <!-- Top KPI Cards -->
+            <!-- Compact 44px Top KPI Summary Strip -->
             <views:TelemetrySummaryView Grid.Row="0" DataContext="{Binding Summary}" />
 
-            <!-- Primary Charts Workspace -->
-            <views:ChartWorkspaceView Grid.Row="2" DataContext="{Binding Chart}" />
+            <!-- Unified 40px Header + Hardware-Accelerated Vortice Chart Viewport -->
+            <views:ChartWorkspaceView Grid.Row="1" DataContext="{Binding Chart}" />
 
             <!-- Resizable Divider -->
-            <GridSplitter Grid.Row="3"
-                          Height="8"
+            <GridSplitter Grid.Row="2"
+                          Height="4"
                           HorizontalAlignment="Stretch"
                           VerticalAlignment="Center"
                           Background="Transparent"
                           ShowsPreview="True"
                           Visibility="{Binding TelegramInspector.IsExpanded, Converter={StaticResource BoolToVis}}" />
 
-            <!-- Collapsible Bottom Telegram Inspector -->
-            <views:TelegramInspectorView Grid.Row="4" DataContext="{Binding TelegramInspector}" />
+            <!-- Collapsible Bottom Telegram Inspector Drawer -->
+            <views:TelegramInspectorView Grid.Row="3" DataContext="{Binding TelegramInspector}" />
         </Grid>
     </Grid>
 </Window>
