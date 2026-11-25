@@ -58,29 +58,51 @@ public sealed class AndroidSyncHostedService : BackgroundService
             return;
         }
 
-        EnsureServerCreated();
-        try
+        int backoffSeconds = 2;
+        while (!stoppingToken.IsCancellationRequested)
         {
-            _isRunning = true;
-            _logger.LogInformation(
-                "Starting Android HTTP Sync Server on port {HttpPort} (UDP beacon {DiscoveryPort}).",
-                _options.AndroidSyncHttpPort,
-                _options.AndroidSyncDiscoveryPort);
+            EnsureServerCreated();
+            try
+            {
+                _isRunning = true;
+                _startupError = null;
+                _logger.LogInformation(
+                    "Starting Android HTTP Sync Server on port {HttpPort} (UDP beacon {DiscoveryPort}).",
+                    _options.AndroidSyncHttpPort,
+                    _options.AndroidSyncDiscoveryPort);
 
-            await _server!.StartAsync(stoppingToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            _logger.LogInformation("Android HTTP Sync Server stopped.");
-        }
-        catch (Exception ex)
-        {
-            _startupError = ex.Message;
-            _logger.LogError(ex, "Android HTTP Sync Server terminated with error.");
-        }
-        finally
-        {
-            _isRunning = false;
+                await _server!.StartAsync(stoppingToken).ConfigureAwait(false);
+                backoffSeconds = 2;
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                _logger.LogInformation("Android HTTP Sync Server stopped.");
+                break;
+            }
+            catch (Exception ex)
+            {
+                _startupError = ex.Message;
+                _logger.LogError(ex, "Android HTTP Sync Server error; restarting in {DelaySeconds}s.", backoffSeconds);
+                _server?.Dispose();
+                _server = null;
+            }
+            finally
+            {
+                _isRunning = false;
+            }
+
+            if (stoppingToken.IsCancellationRequested)
+                break;
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            backoffSeconds = Math.Min(30, backoffSeconds * 2);
         }
     }
 

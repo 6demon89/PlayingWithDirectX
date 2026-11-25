@@ -16,26 +16,11 @@
             <!-- Row 2: Multi-Dongle Cards Strip -->
             <RowDefinition Height="Auto" />
             <!-- Row 3: Main Virtualized DataGrid + Right EEP Inspector -->
-            <RowDefinition Height="*" MinHeight="150" />
+            <RowDefinition x:Name="TelegramsRow" Height="*" MinHeight="150" />
             <!-- Row 4: Tactile Horizontal GridSplitter (always accessible when drawer is open) -->
             <RowDefinition Height="Auto" />
             <!-- Row 5: Collapsible Bi-Directional ERP1/ERP2/ESP3 Transmit Studio -->
-            <RowDefinition>
-                <RowDefinition.Style>
-                    <Style TargetType="RowDefinition">
-                        <Setter Property="Height" Value="190" />
-                        <Setter Property="MinHeight" Value="110" />
-                        <Setter Property="MaxHeight" Value="420" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsTransmitDrawerExpanded}" Value="False">
-                                <Setter Property="Height" Value="36" />
-                                <Setter Property="MinHeight" Value="36" />
-                                <Setter Property="MaxHeight" Value="36" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </RowDefinition.Style>
-            </RowDefinition>
+            <RowDefinition x:Name="TransmitStudioRow" Height="190" MinHeight="110" MaxHeight="420" />
         </Grid.RowDefinitions>
 
         <!-- Row 0: Crisp 44px Top Ribbon (Grid-based so controls NEVER collide or overflow) -->
@@ -338,24 +323,9 @@
         <!-- Row 3: Live Virtualized DataGrid + Always-Accessible Vertical GridSplitter + Collapsible EEP Inspector -->
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="260" />
+                <ColumnDefinition x:Name="TelegramsCol" Width="*" MinWidth="260" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition>
-                    <ColumnDefinition.Style>
-                        <Style TargetType="ColumnDefinition">
-                            <Setter Property="Width" Value="310" />
-                            <Setter Property="MinWidth" Value="210" />
-                            <Setter Property="MaxWidth" Value="520" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsInspectorExpanded}" Value="False">
-                                    <Setter Property="Width" Value="0" />
-                                    <Setter Property="MinWidth" Value="0" />
-                                    <Setter Property="MaxWidth" Value="0" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </ColumnDefinition.Style>
-                </ColumnDefinition>
+                <ColumnDefinition x:Name="EepInspectorCol" Width="310" MinWidth="210" MaxWidth="520" />
             </Grid.ColumnDefinitions>
 
             <!-- High-Performance Virtualized DataGrid (bounded inside Col 0 with clean scrollbars) -->

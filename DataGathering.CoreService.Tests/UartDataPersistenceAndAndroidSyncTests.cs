@@ -140,5 +140,77 @@ public class UartDataPersistenceAndAndroidSyncTests
         using var verifyDb = new DataStorage(_dbPath);
         Assert.AreEqual(2, verifyDb.BLEDataSet.Count());
     }
+
+    [TestMethod]
+    public async Task DataStorage_CreatesRecievedAtIndexes_AndSupportsZeroLossDateTimeQueries()
+    {
+        using (var storage = new DataStorage(_dbPath))
+        {
+            var baseDay = new DateTime(2026, 11, 25, 0, 0, 0, DateTimeKind.Unspecified); // Wednesday
+            var samples = new[]
+            {
+                baseDay.AddDays(-10).AddHours(12), // Prior week
+                baseDay.AddDays(-2).AddHours(8),   // Monday (This Week)
+                baseDay.AddMinutes(5),             // Today start boundary
+                baseDay.AddHours(14).AddMinutes(30),
+                baseDay.AddHours(23).AddMinutes(59).AddSeconds(59)
+            };
+
+            for (int i = 0; i < samples.Length; i++)
+            {
+                storage.BLEDataSet.Add(new BleAdvertisement
+                {
+                    RecievedAt = samples[i],
+                    DeviceAddress = $"E2:15:00:00:00:{i:X2}",
+                    Rssi = -60 - i,
+                    AdvertisementData = new byte[] { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, (byte)i },
+                    ManufacturerDataHex = "01020304"
+                });
+            }
+
+            await storage.SaveChangesAsync();
+        }
+
+        await using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_dbPath};Default Timeout=5");
+        await conn.OpenAsync();
+
+        var indexes = new List<string>();
+        await using (var idxCmd = conn.CreateCommand())
+        {
+            idxCmd.CommandText = "SELECT name FROM sqlite_master WHERE type='index' AND name IN ('IX_BLEDataSet_RecievedAt', 'IX_UartDatas_RecievedAt');";
+            await using var reader = await idxCmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                indexes.Add(reader.GetString(0));
+        }
+
+        CollectionAssert.Contains(indexes, "IX_BLEDataSet_RecievedAt");
+        CollectionAssert.Contains(indexes, "IX_UartDatas_RecievedAt");
+
+        async Task<int> CountInRangeAsync(DateTime? start, DateTime? end)
+        {
+            await using var q = conn.CreateCommand();
+            var sql = new System.Text.StringBuilder("SELECT COUNT(*) FROM BLEDataSet WHERE 1=1");
+            if (start.HasValue)
+            {
+                sql.Append(" AND RecievedAt >= @start");
+                q.Parameters.AddWithValue("@start", start.Value);
+            }
+            if (end.HasValue)
+            {
+                sql.Append(" AND RecievedAt < @end");
+                q.Parameters.AddWithValue("@end", end.Value);
+            }
+            q.CommandText = sql.ToString();
+            return Convert.ToInt32(await q.ExecuteScalarAsync());
+        }
+
+        var todayStart = new DateTime(2026, 11, 25, 0, 0, 0);
+        var weekStart = new DateTime(2026, 11, 23, 0, 0, 0); // Monday
+
+        Assert.AreEqual(3, await CountInRangeAsync(todayStart, todayStart.AddDays(1)), "Today");
+        Assert.AreEqual(4, await CountInRangeAsync(weekStart, weekStart.AddDays(7)), "This Week");
+        Assert.AreEqual(5, await CountInRangeAsync(null, null), "All Data");
+        Assert.AreEqual(2, await CountInRangeAsync(todayStart.AddMinutes(5), todayStart.AddHours(15)), "Custom");
+    }
 }
 

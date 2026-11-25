@@ -388,8 +388,11 @@ public class FtdiUartSniffer : IDisposable
         var copy = new byte[payload.Length];
         Buffer.BlockCopy(payload, 0, copy, 0, payload.Length);
 
+        if (_txQueue.Count >= 4096)
+            _txQueue.TryDequeue(out _);
+
         _txQueue.Enqueue(new TxRequest(copy, null));
-        _txSignal.Release();
+        try { _txSignal.Release(); } catch (ObjectDisposedException) { }
     }
 
     /// <summary>
@@ -765,7 +768,11 @@ public class FtdiUartSniffer : IDisposable
         if (shouldNotify)
         {
             OnError?.Invoke(ex);
-            OnDisconnected?.Invoke();
+            // Dispatch OnDisconnected off the I/O thread so listeners calling Dispose()/RemoveDevice()
+            // allow both ReadLoop and WriteLoop to exit cleanly before native handles are disposed.
+            var handler = OnDisconnected;
+            if (handler is not null)
+                _ = Task.Run(() => { try { handler.Invoke(); } catch { } });
         }
     }
 

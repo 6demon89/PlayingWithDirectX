@@ -75,7 +75,8 @@ internal class InternalPipeServer : IPipeServer, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error writing to pipe client {ClientId}", Id);
+            _logger.LogWarning(ex, "Error writing to pipe client {ClientId}; closing broken connection.", Id);
+            HandleDisconnect();
             return new TaskResult { IsSuccess = false, ErrorMessage = ex.Message };
         }
         finally
@@ -90,6 +91,7 @@ internal class InternalPipeServer : IPipeServer, IDisposable
     public event EventHandler<ClientConnectedEventArgs>? ClientConnectedEvent;
     public event EventHandler<ClientDisconnectedEventArgs>? ClientDisconnectedEvent;
     public event EventHandler<MessageReceivedEventArgs>? MessageReceivedEvent;
+    public event EventHandler<string>? WaitFailedEvent;
 
     public string ServerId => Id;
 
@@ -162,10 +164,18 @@ internal class InternalPipeServer : IPipeServer, IDisposable
                 _pipeServer.EndWaitForConnection(result);
             }
             catch (ObjectDisposedException) { return; }
-            catch (IOException) { return; }
+            catch (IOException ex)
+            {
+                _logger.LogDebug(ex, "Transient handshake IO error on pipe listener {ClientId}; recycling listener.", Id);
+                _isStopping = true;
+                WaitFailedEvent?.Invoke(this, Id);
+                return;
+            }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error completing pipe connection for {ClientId}.", Id);
+                _logger.LogError(ex, "Error completing pipe connection for {ClientId}; recycling listener.", Id);
+                _isStopping = true;
+                WaitFailedEvent?.Invoke(this, Id);
                 return;
             }
         }

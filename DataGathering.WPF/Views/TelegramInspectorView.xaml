@@ -46,8 +46,7 @@
                     <TextBlock Style="{StaticResource MutedLabelTextStyle}"
                                Typography.NumeralAlignment="Tabular"
                                FontSize="11">
-                        <Run Text="{Binding DisplayedCount, Mode=OneWay, StringFormat={}{0:N0}}" Foreground="{DynamicResource LiveValueBrush}" />
-                        <Run Text=" rows" />
+                        <Run Text="{Binding RowCountSummary, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
                     </TextBlock>
                 </StackPanel>
 
@@ -93,19 +92,24 @@
                       IsReadOnly="True"
                       CanUserAddRows="False"
                       CanUserDeleteRows="False"
+                      CanUserSortColumns="False"
                       HeadersVisibility="Column"
                       GridLinesVisibility="Horizontal"
                       EnableRowVirtualization="True"
                       EnableColumnVirtualization="True"
                       VirtualizingPanel.IsVirtualizing="True"
                       VirtualizingPanel.VirtualizationMode="Recycling"
+                      VirtualizingPanel.ScrollUnit="Item"
                       ScrollViewer.IsDeferredScrollingEnabled="True"
                       FontSize="12"
                       Typography.NumeralAlignment="Tabular"
                       Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}"
                       ItemsSource="{Binding DisplayedTelegrams, Mode=OneWay}">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Property" Binding="{Binding Property, Mode=OneWay}" Width="220" />
+                    <DataGridTextColumn Header="Timestamp" Binding="{Binding TimestampDisplay, Mode=OneWay}" Width="165" />
+                    <DataGridTextColumn Header="Device" Binding="{Binding DeviceAddress, Mode=OneWay}" Width="140" />
+                    <DataGridTextColumn Header="RSSI" Binding="{Binding RssiDisplay, Mode=OneWay}" Width="75" />
+                    <DataGridTextColumn Header="Property" Binding="{Binding Property, Mode=OneWay}" Width="190" />
                     <DataGridTextColumn Header="Value" Binding="{Binding Value, Mode=OneWay}" Width="*" />
                 </DataGrid.Columns>
             </DataGrid>

@@ -1,10 +1,13 @@
-﻿using Microsoft.Data.Sqlite;
+﻿using System.Collections.Concurrent;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataGathering.DataContext;
 
 public class DataStorage : DbContext
 {
+    private static readonly ConcurrentDictionary<string, byte> InitializedPaths = new(StringComparer.OrdinalIgnoreCase);
+
     public string Path { get; private set; } = string.Empty;
 
     public DbSet<BleAdvertisement> BLEDataSet { get; set; }
@@ -144,20 +147,34 @@ public class DataStorage : DbContext
             Path = System.IO.Path.Combine(dataDirectory, "products.db");
         }
 
+        EnsureDatabaseInitialized(Path);
+    }
+
+    private void EnsureDatabaseInitialized(string dbPath)
+    {
+        if (InitializedPaths.ContainsKey(dbPath) && File.Exists(dbPath))
+            return;
+
         Database.EnsureCreated();
+        using (var connection = new SqliteConnection($"Data Source={dbPath};Default Timeout=5"))
+        {
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = """
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=NORMAL;
+                PRAGMA busy_timeout=5000;
+                CREATE INDEX IF NOT EXISTS IX_BLEDataSet_RecievedAt ON BLEDataSet(RecievedAt);
+                CREATE INDEX IF NOT EXISTS IX_UartDatas_RecievedAt ON UartDatas(RecievedAt);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        InitializedPaths.TryAdd(dbPath, 1);
     }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
-        using (var connection = new SqliteConnection($"Data Source={Path}"))
-        {
-            connection.Open();
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;";
-            cmd.ExecuteNonQuery();
-        }
-
-        optionsBuilder.UseSqlite($"Data Source={Path}");
+        optionsBuilder.UseSqlite($"Data Source={Path};Default Timeout=5;Pooling=True");
         optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
     }
 }

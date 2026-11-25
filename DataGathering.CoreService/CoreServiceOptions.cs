@@ -18,5 +18,8 @@ public sealed class CoreServiceOptions
     public int StorageChannelCapacity { get; set; } = 20_000;
     public bool AutoStartDevices { get; set; } = true;
     public bool EnableHotPlugMonitoring { get; set; } = true;
+    public int HotPlugConnectRetries { get; set; } = 4;
+    public int HotPlugRetryBaseDelayMs { get; set; } = 250;
+    public int ReconciliationIntervalSeconds { get; set; } = 15;
 }
 

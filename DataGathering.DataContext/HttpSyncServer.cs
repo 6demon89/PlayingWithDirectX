@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 
 namespace DataGathering.DataContext;
 
@@ -14,6 +15,7 @@ public sealed class HttpSyncServer : IDisposable
     public const int DefaultDiscoveryPort = 8888;
     public const int HttpPort = DefaultHttpPort;
     public const int DiscoveryPort = DefaultDiscoveryPort;
+    public const int MaxRequestBodyBytes = 16 * 1024 * 1024;
 
     private readonly HttpListener _listener = new();
     private readonly Func<DataStorage> _storageFactory;
@@ -102,6 +104,13 @@ public sealed class HttpSyncServer : IDisposable
             {
                 break;
             }
+            catch (HttpListenerException ex)
+            {
+                LastError = ex.Message;
+                if (!_listener.IsListening)
+                    throw; // Let hosted supervisor recycle and restart listener cleanly
+                await Task.Delay(250, linked.Token).ConfigureAwait(false);
+            }
         }
     }
 
@@ -120,39 +129,85 @@ public sealed class HttpSyncServer : IDisposable
         await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            DataStorage storage = _storageFactory();
-            bool disposeStorage = !ReferenceEquals(storage, _ownedStorage);
-            try
+            var parsedItems = new List<(int? RemoteId, BleAdvertisement Entity)>();
+            var remoteIds = new HashSet<int>();
+            foreach (JsonElement item in document.RootElement.EnumerateArray())
             {
-                foreach (JsonElement item in document.RootElement.EnumerateArray())
+                BleAdvertisement telegram = MapTelegram(item);
+                if (TryGetInt32(item, new[] { "id", "Id", "ID" }, out int remoteId))
                 {
-                    BleAdvertisement telegram = MapTelegram(item);
-
-                    if (TryGetInt32(item, new[] { "id", "Id", "ID" }, out int remoteId))
-                    {
-                        BleAdvertisement? existing = await storage.BLEDataSet
-                            .FindAsync(new object[] { remoteId }, cancellationToken)
-                            .ConfigureAwait(false);
-                        if (existing is not null)
-                        {
-                            verifiedIds.Add(remoteId);
-                            continue;
-                        }
-
-                        telegram.Id = remoteId;
-                    }
-
-                    await storage.BLEDataSet.AddAsync(telegram, cancellationToken).ConfigureAwait(false);
-                    await storage.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-                    storage.ChangeTracker.Clear();
-                    verifiedIds.Add(telegram.Id);
-                    insertedCount++;
+                    telegram.Id = remoteId;
+                    parsedItems.Add((remoteId, telegram));
+                    remoteIds.Add(remoteId);
+                }
+                else
+                {
+                    parsedItems.Add((null, telegram));
                 }
             }
-            finally
+
+            if (parsedItems.Count > 0)
             {
-                if (disposeStorage)
-                    storage.Dispose();
+                const int maxRetries = 4;
+                for (int attempt = 1; attempt <= maxRetries; attempt++)
+                {
+                    try
+                    {
+                        DataStorage storage = _storageFactory();
+                        bool disposeStorage = !ReferenceEquals(storage, _ownedStorage);
+                        try
+                        {
+                            var existingIds = remoteIds.Count > 0
+                                ? new HashSet<int>(await storage.BLEDataSet
+                                    .Where(b => remoteIds.Contains(b.Id))
+                                    .Select(b => b.Id)
+                                    .ToListAsync(cancellationToken)
+                                    .ConfigureAwait(false))
+                                : new HashSet<int>();
+
+                            var toInsert = new List<BleAdvertisement>(parsedItems.Count);
+                            var seenInBatch = new HashSet<int>();
+                            verifiedIds.Clear();
+
+                            foreach (var (remoteId, entity) in parsedItems)
+                            {
+                                if (remoteId.HasValue)
+                                {
+                                    if (existingIds.Contains(remoteId.Value) || !seenInBatch.Add(remoteId.Value))
+                                    {
+                                        verifiedIds.Add(remoteId.Value);
+                                        continue;
+                                    }
+                                }
+                                toInsert.Add(entity);
+                            }
+
+                            if (toInsert.Count > 0)
+                            {
+                                await storage.BLEDataSet.AddRangeAsync(toInsert, cancellationToken).ConfigureAwait(false);
+                                await storage.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                                storage.ChangeTracker.Clear();
+                                foreach (var inserted in toInsert)
+                                    verifiedIds.Add(inserted.Id);
+                                insertedCount = toInsert.Count;
+                            }
+                            break;
+                        }
+                        finally
+                        {
+                            if (disposeStorage)
+                                storage.Dispose();
+                        }
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch when (attempt < maxRetries)
+                    {
+                        await Task.Delay(attempt * 150, cancellationToken).ConfigureAwait(false);
+                    }
+                }
             }
         }
         finally
@@ -180,6 +235,12 @@ public sealed class HttpSyncServer : IDisposable
             if (!string.Equals(request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+                return;
+            }
+
+            if (request.ContentLength64 > MaxRequestBodyBytes)
+            {
+                context.Response.StatusCode = (int)HttpStatusCode.RequestEntityTooLarge;
                 return;
             }
 
@@ -344,12 +405,14 @@ public sealed class HttpSyncServer : IDisposable
             try
             {
                 udpClient.Send(beaconData, beaconData.Length, endPoint);
-                cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(3));
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 Console.WriteLine($"[UDP Beacon Error] {ex.Message}");
             }
+
+            if (cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(3)))
+                break;
         }
     }
 

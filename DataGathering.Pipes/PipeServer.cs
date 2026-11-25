@@ -10,6 +10,7 @@ public class PipeServer : IPipeServer, IDisposable
     private readonly ConcurrentDictionary<string, InternalPipeServer> _servers = new();
     private readonly ILogger<PipeServer> _logger;
     private readonly ILoggerFactory _logFactory;
+    private int _waitingListeners;
     private volatile bool _stopped;
     private bool _disposed;
 
@@ -61,17 +62,33 @@ public class PipeServer : IPipeServer, IDisposable
     {
         if (_stopped || _disposed) return;
 
-        var server = new InternalPipeServer(
-            _pipeName,
-            MaxNumberOfServerInstances,
-            _logFactory.CreateLogger<InternalPipeServer>());
+        // Avoid exceeding MaxNumberOfServerInstances concurrently
+        if (_servers.Count >= MaxNumberOfServerInstances)
+        {
+            _logger.LogWarning("PipeServer '{PipeName}' reached max instances ({Max}); waiting for a client slot to free.", _pipeName, MaxNumberOfServerInstances);
+            return;
+        }
 
-        _servers[server.Id] = server;
-        server.ClientConnectedEvent += ClientConnectedHandler;
-        server.ClientDisconnectedEvent += ClientDisconnectedHandler;
-        server.MessageReceivedEvent += MessageReceivedHandler;
+        try
+        {
+            var server = new InternalPipeServer(
+                _pipeName,
+                MaxNumberOfServerInstances,
+                _logFactory.CreateLogger<InternalPipeServer>());
 
-        server.Start();
+            _servers[server.Id] = server;
+            server.ClientConnectedEvent += ClientConnectedHandler;
+            server.ClientDisconnectedEvent += ClientDisconnectedHandler;
+            server.MessageReceivedEvent += MessageReceivedHandler;
+            server.WaitFailedEvent += WaitFailedHandler;
+
+            Interlocked.Increment(ref _waitingListeners);
+            server.Start();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to create named pipe server listener instance for '{PipeName}'.", _pipeName);
+        }
     }
 
     public Task<TaskResult> SendMessage(string message, string clientID)
@@ -117,10 +134,20 @@ public class PipeServer : IPipeServer, IDisposable
         server.ClientConnectedEvent -= ClientConnectedHandler;
         server.ClientDisconnectedEvent -= ClientDisconnectedHandler;
         server.MessageReceivedEvent -= MessageReceivedHandler;
+        server.WaitFailedEvent -= WaitFailedHandler;
+    }
+
+    private void WaitFailedHandler(object? sender, string id)
+    {
+        Interlocked.Decrement(ref _waitingListeners);
+        StopNamedPipeServer(id);
+        if (!_stopped && !_disposed && Volatile.Read(ref _waitingListeners) <= 0)
+            StartNamedPipeServer();
     }
 
     private void ClientConnectedHandler(object? sender, ClientConnectedEventArgs eventArgs)
     {
+        Interlocked.Decrement(ref _waitingListeners);
         // Prepare a new listener immediately for the next concurrent client
         StartNamedPipeServer();
         ClientConnectedEvent.SafeInvoke(this, eventArgs);
@@ -129,6 +156,9 @@ public class PipeServer : IPipeServer, IDisposable
     private void ClientDisconnectedHandler(object? sender, ClientDisconnectedEventArgs eventArgs)
     {
         StopNamedPipeServer(eventArgs.ClientId);
+        // If we were previously at MaxNumberOfServerInstances with 0 listeners, spawn one now
+        if (!_stopped && !_disposed && Volatile.Read(ref _waitingListeners) <= 0)
+            StartNamedPipeServer();
         ClientDisconnectedEvent.SafeInvoke(this, eventArgs);
     }
 

@@ -1,4 +1,5 @@
-﻿using DataGathering.Pipes;
+﻿using DataGathering.Charts.Axes;
+using DataGathering.Pipes;
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 using DataGathering.WPF.ViewModels;

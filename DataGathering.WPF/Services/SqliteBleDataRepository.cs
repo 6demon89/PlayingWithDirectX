@@ -1,26 +1,45 @@
+using System.Globalization;
 using DataGathering.DataContext;
 using DataGathering.WPF.Models;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataGathering.WPF.Services;
 
 public sealed class SqliteBleDataRepository : IBleDataRepository
 {
-    private readonly DataStorage _storage;
+    private readonly DataStorage? _sharedStorage;
+    private readonly string _databasePath;
     private readonly SemaphoreSlim _dbLock = new(1, 1);
     private int _disposed;
 
-    public string DatabasePath => _storage.Path;
+    private readonly string _connectionString;
+
+    public string DatabasePath => _databasePath;
 
     public SqliteBleDataRepository(string? databasePath = null)
-        : this(new DataStorage(databasePath))
     {
+        using var initial = new DataStorage(databasePath);
+        _databasePath = initial.Path;
+        _connectionString = $"Data Source={_databasePath};Default Timeout=5;Pooling=True";
     }
 
     public SqliteBleDataRepository(DataStorage storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
-        _storage = storage;
+        _sharedStorage = storage;
+        _databasePath = storage.Path;
+        _connectionString = $"Data Source={_databasePath};Default Timeout=5;Pooling=True";
+    }
+
+    private async Task<SqliteConnection> OpenDirectConnectionAsync(CancellationToken cancellationToken)
+    {
+        var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout=5000;";
+        await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        return connection;
     }
 
     public async Task<int> GetMaxAdvertisementIdAsync(CancellationToken cancellationToken = default)
@@ -31,10 +50,19 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
         try
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-            return await _storage.BLEDataSet
-                .Select(item => (int?)item.Id)
-                .MaxAsync(cancellationToken)
-                .ConfigureAwait(false) ?? 0;
+            if (_sharedStorage is not null)
+            {
+                return await _sharedStorage.BLEDataSet
+                    .Select(item => (int?)item.Id)
+                    .MaxAsync(cancellationToken)
+                    .ConfigureAwait(false) ?? 0;
+            }
+
+            await using var connection = await OpenDirectConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT COALESCE(MAX(Id), 0) FROM BLEDataSet;";
+            object? scalar = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return scalar is null or DBNull ? 0 : Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
         }
         finally
         {
@@ -56,29 +84,92 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
-            IQueryable<BleAdvertisement> query = _storage.BLEDataSet;
-            if (startInclusive.HasValue)
-                query = query.Where(item => item.RecievedAt >= startInclusive.Value);
-            if (endExclusive.HasValue)
-                query = query.Where(item => item.RecievedAt < endExclusive.Value);
-            if (afterIdExclusive.HasValue)
-                query = query.Where(item => item.Id > afterIdExclusive.Value);
+            if (_sharedStorage is not null)
+            {
+                IQueryable<BleAdvertisement> query = _sharedStorage.BLEDataSet;
+                if (startInclusive.HasValue)
+                    query = query.Where(item => item.RecievedAt >= startInclusive.Value);
+                if (endExclusive.HasValue)
+                    query = query.Where(item => item.RecievedAt < endExclusive.Value);
+                if (afterIdExclusive.HasValue)
+                    query = query.Where(item => item.Id > afterIdExclusive.Value);
 
-            return await query
-                .Where(item => item.Id <= maxIdInclusive)
-                .OrderBy(item => item.RecievedAt)
-                .Select(item => new BleAdvertisementProjection(
-                    item.Id,
-                    item.RecievedAt,
-                    item.DeviceAddress,
-                    item.Rssi,
-                    item.AdvertisementData))
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
+                return await query
+                    .Where(item => item.Id <= maxIdInclusive)
+                    .OrderBy(item => item.RecievedAt)
+                    .Select(item => new BleAdvertisementProjection(
+                        item.Id,
+                        item.RecievedAt,
+                        item.DeviceAddress,
+                        item.Rssi,
+                        item.AdvertisementData))
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            await using var connection = await OpenDirectConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var cmd = connection.CreateCommand();
+
+            var sql = new System.Text.StringBuilder(
+                "SELECT Id, RecievedAt, DeviceAddress, Rssi, AdvertisementData FROM BLEDataSet WHERE Id <= @maxId");
+            cmd.Parameters.AddWithValue("@maxId", maxIdInclusive);
+
+            if (startInclusive.HasValue)
+            {
+                sql.Append(" AND RecievedAt >= @start");
+                cmd.Parameters.AddWithValue("@start", startInclusive.Value);
+            }
+
+            if (endExclusive.HasValue)
+            {
+                sql.Append(" AND RecievedAt < @end");
+                cmd.Parameters.AddWithValue("@end", endExclusive.Value);
+            }
+
+            if (afterIdExclusive.HasValue)
+            {
+                sql.Append(" AND Id > @afterId");
+                cmd.Parameters.AddWithValue("@afterId", afterIdExclusive.Value);
+            }
+
+            sql.Append(" ORDER BY RecievedAt ASC, Id ASC;");
+            cmd.CommandText = sql.ToString();
+
+            var results = new List<BleAdvertisementProjection>(1024);
+            await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                int id = reader.GetInt32(0);
+                DateTime receivedAt = ReadDateTime(reader, 1);
+                string deviceAddress = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+                int rssi = reader.IsDBNull(3) ? 0 : reader.GetInt32(3);
+                byte[] advertisementData = reader.IsDBNull(4)
+                    ? Array.Empty<byte>()
+                    : (byte[])reader.GetValue(4);
+
+                results.Add(new BleAdvertisementProjection(id, receivedAt, deviceAddress, rssi, advertisementData));
+            }
+
+            return results;
         }
         finally
         {
             _dbLock.Release();
+        }
+    }
+
+    private static DateTime ReadDateTime(SqliteDataReader reader, int ordinal)
+    {
+        try
+        {
+            return reader.GetDateTime(ordinal);
+        }
+        catch (FormatException)
+        {
+            string raw = reader.GetString(ordinal);
+            return DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime parsed)
+                ? parsed
+                : DateTime.Parse(raw, CultureInfo.CurrentCulture);
         }
     }
 
@@ -90,7 +181,7 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
         _dbLock.Wait();
         try
         {
-            _storage.Dispose();
+            _sharedStorage?.Dispose();
         }
         finally
         {

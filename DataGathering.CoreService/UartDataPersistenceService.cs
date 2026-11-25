@@ -28,7 +28,9 @@ public sealed class UartDataPersistenceService : IAsyncDisposable
     private long _totalPersistedCount;
     private bool _disposed;
 
-    public long PendingWrites => Math.Max(0, Interlocked.Read(ref _pendingCount));
+    public long PendingWrites => _channel.Reader.CanCount
+        ? _channel.Reader.Count
+        : Math.Max(0, Interlocked.Read(ref _pendingCount));
     public long TotalPersistedRecords => Interlocked.Read(ref _totalPersistedCount);
 
     public UartDataPersistenceService(
@@ -218,42 +220,58 @@ public sealed class UartDataPersistenceService : IAsyncDisposable
 
     private async Task PersistBatchAsync(List<PendingUartWrite> batch, CancellationToken cancellationToken)
     {
-        try
+        const int maxRetries = 4;
+        for (int attempt = 1; attempt <= maxRetries; attempt++)
         {
-            await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                using var storage = _storageFactory();
-                var prepared = new List<(int DeviceId, byte[] RawData, DateTime ReceivedAt)>(batch.Count);
-
-                foreach (var item in batch)
+                await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
                 {
-                    if (!_deviceIdCache.TryGetValue(item.SerialNumber, out int deviceId))
+                    using var storage = _storageFactory();
+                    var prepared = new List<(int DeviceId, byte[] RawData, DateTime ReceivedAt)>(batch.Count);
+
+                    foreach (var item in batch)
                     {
-                        deviceId = await storage.AddFTDIDevice(
-                            item.SerialNumber,
-                            string.Empty,
-                            string.Empty,
-                            string.Empty,
-                            string.Empty,
-                            cancellationToken).ConfigureAwait(false);
-                        _deviceIdCache[item.SerialNumber] = deviceId;
+                        if (!_deviceIdCache.TryGetValue(item.SerialNumber, out int deviceId))
+                        {
+                            deviceId = await storage.AddFTDIDevice(
+                                item.SerialNumber,
+                                string.Empty,
+                                string.Empty,
+                                string.Empty,
+                                string.Empty,
+                                cancellationToken).ConfigureAwait(false);
+                            _deviceIdCache[item.SerialNumber] = deviceId;
+                        }
+
+                        prepared.Add((deviceId, item.RawData, item.ReceivedAtUtc));
                     }
 
-                    prepared.Add((deviceId, item.RawData, item.ReceivedAtUtc));
+                    int inserted = await storage.AddUartDataBatchAsync(prepared, cancellationToken).ConfigureAwait(false);
+                    Interlocked.Add(ref _totalPersistedCount, inserted);
+                    return;
                 }
-
-                int inserted = await storage.AddUartDataBatchAsync(prepared, cancellationToken).ConfigureAwait(false);
-                Interlocked.Add(ref _totalPersistedCount, inserted);
+                finally
+                {
+                    _dbLock.Release();
+                }
             }
-            finally
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                _dbLock.Release();
+                return;
             }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to persist batch of {Count} UART records to SQLite.", batch.Count);
+            catch (Exception ex) when (attempt < maxRetries)
+            {
+                int delayMs = attempt * 150;
+                _logger.LogWarning(ex, "Transient SQLite error persisting {Count} UART records (attempt {Attempt}/{Max}); retrying in {Delay}ms.", batch.Count, attempt, maxRetries, delayMs);
+                try { await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to persist batch of {Count} UART records to SQLite after {Max} attempts.", batch.Count, maxRetries);
+            }
         }
     }
 

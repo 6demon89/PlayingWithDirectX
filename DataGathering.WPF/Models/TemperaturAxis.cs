@@ -1,4 +1,6 @@
-﻿namespace DataGathering.WPF.Models;
+﻿using DataGathering.Charts;
+
+namespace DataGathering.WPF.Models;
 
 public class TemperaturAxis : IAxisPreprocessor
 {

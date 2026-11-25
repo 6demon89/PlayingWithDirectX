@@ -1,27 +1,27 @@
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using DataGathering.Common;
+using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 
 namespace DataGathering.WPF.ViewModels;
 
 public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisposable
 {
-    private const int FilterDebounceMs = 200;
+    private const int FilterDebounceMs = 150;
+    private const int ParallelFilterThreshold = 8_192;
 
     private readonly IDispatcherService _dispatcher;
-    private readonly BatchObservableCollection<TelegramDescriptor> _allTelegrams = new();
-    private readonly BatchObservableCollection<TelegramDescriptor> _filteredTelegrams = new();
+    private readonly IndexedLogCollection<LoggedTelegramEntry> _telegrams = new();
     private CancellationTokenSource? _filterCts;
     private bool _disposed;
 
     [ObservableProperty]
-    private BatchObservableCollection<TelegramDescriptor> _displayedTelegrams;
-
-    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RowCountSummary))]
     private int _totalCount;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RowCountSummary))]
     private int _displayedCount;
 
     [ObservableProperty]
@@ -31,60 +31,57 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
     private bool _isFiltering;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RowCountSummary))]
     private string _filterText = string.Empty;
 
-    public BatchObservableCollection<TelegramDescriptor> AllTelegrams => _allTelegrams;
+    public IndexedLogCollection<LoggedTelegramEntry> DisplayedTelegrams => _telegrams;
+
+    public IndexedLogCollection<LoggedTelegramEntry> AllTelegrams => _telegrams;
+
+    public string RowCountSummary => string.IsNullOrWhiteSpace(FilterText)
+        ? $"{TotalCount:N0} rows"
+        : $"{DisplayedCount:N0} / {TotalCount:N0} rows";
 
     public TelegramInspectorViewModel(IDispatcherService dispatcher)
     {
         _dispatcher = dispatcher;
-        _displayedTelegrams = _allTelegrams;
     }
 
-    public void ReplaceAll(IReadOnlyList<TelegramDescriptor> telegrams)
+    public void ReplaceAll(IReadOnlyList<LoggedTelegramEntry> telegrams)
     {
-        _allTelegrams.ReplaceAll(telegrams);
-        TotalCount = _allTelegrams.Count;
+        CancelPendingFilter();
+        _telegrams.ReplaceAll(telegrams);
+        TotalCount = _telegrams.TotalCount;
 
         if (string.IsNullOrWhiteSpace(FilterText))
         {
-            DisplayedTelegrams = _allTelegrams;
-            DisplayedCount = TotalCount;
+            IsFiltering = false;
+            DisplayedCount = _telegrams.Count;
         }
         else
         {
+            DisplayedCount = _telegrams.Count;
             ScheduleFilter(FilterText);
         }
     }
 
-    public void AppendRange(IReadOnlyList<TelegramDescriptor> telegrams)
+    public void AppendRange(IReadOnlyList<LoggedTelegramEntry> telegrams)
     {
         if (telegrams.Count == 0)
             return;
 
-        _allTelegrams.AddRange(telegrams);
-        TotalCount = _allTelegrams.Count;
+        int startSourceIndex = _telegrams.AddRange(telegrams);
+        TotalCount = _telegrams.TotalCount;
 
         if (string.IsNullOrWhiteSpace(FilterText))
         {
-            DisplayedTelegrams = _allTelegrams;
-            DisplayedCount = TotalCount;
+            DisplayedCount = _telegrams.Count;
+            return;
         }
-        else
-        {
-            string query = FilterText.Trim();
-            var matched = new List<TelegramDescriptor>();
-            for (int i = 0; i < telegrams.Count; i++)
-            {
-                if (Matches(telegrams[i], query))
-                    matched.Add(telegrams[i]);
-            }
-            if (matched.Count > 0)
-            {
-                _filteredTelegrams.AddRange(matched);
-                DisplayedCount = _filteredTelegrams.Count;
-            }
-        }
+
+        string query = FilterText.Trim();
+        _telegrams.AppendFilteredMatches(startSourceIndex, item => item.Matches(query));
+        DisplayedCount = _telegrams.Count;
     }
 
     partial void OnFilterTextChanged(string value)
@@ -93,8 +90,8 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         {
             CancelPendingFilter();
             IsFiltering = false;
-            DisplayedTelegrams = _allTelegrams;
-            DisplayedCount = _allTelegrams.Count;
+            _telegrams.ApplyFilter(null, 0);
+            DisplayedCount = _telegrams.Count;
             return;
         }
 
@@ -116,30 +113,74 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         var cts = new CancellationTokenSource();
         _filterCts = cts;
         string query = rawQuery.Trim();
-        TelegramDescriptor[] snapshot = _allTelegrams.ToArray();
+        (LoggedTelegramEntry[] items, int count) = _telegrams.CaptureSnapshot();
         IsFiltering = true;
 
-        _ = RunFilterAsync(snapshot, query, cts.Token);
+        _ = RunFilterAsync(items, count, query, cts.Token);
     }
 
-    private async Task RunFilterAsync(TelegramDescriptor[] snapshot, string query, CancellationToken ct)
+    private async Task RunFilterAsync(LoggedTelegramEntry[] items, int count, string query, CancellationToken ct)
     {
         try
         {
             await Task.Delay(FilterDebounceMs, ct).ConfigureAwait(false);
 
-            List<TelegramDescriptor> matches = await Task.Run(() =>
+            (int[]? indices, int matchedCount) = await Task.Run(() =>
             {
-                var results = new List<TelegramDescriptor>(Math.Min(snapshot.Length, 4096));
-                for (int i = 0; i < snapshot.Length; i++)
-                {
-                    if ((i & 4095) == 0)
-                        ct.ThrowIfCancellationRequested();
+                ct.ThrowIfCancellationRequested();
+                if (count == 0)
+                    return (Array.Empty<int>(), 0);
 
-                    if (Matches(snapshot[i], query))
-                        results.Add(snapshot[i]);
+                if (count < ParallelFilterThreshold)
+                {
+                    var matched = new List<int>(Math.Min(count, 1024));
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (items[i].Matches(query))
+                            matched.Add(i);
+                    }
+                    return (matched.ToArray(), matched.Count);
                 }
-                return results;
+
+                int targetChunks = Math.Max(2, Environment.ProcessorCount * 4);
+                int chunkSize = Math.Max(4096, (count + targetChunks - 1) / targetChunks);
+                int chunkCount = (count + chunkSize - 1) / chunkSize;
+                var chunkMatches = new int[chunkCount][];
+
+                Parallel.For(0, chunkCount, new ParallelOptions { CancellationToken = ct }, chunkIndex =>
+                {
+                    int start = chunkIndex * chunkSize;
+                    int end = Math.Min(start + chunkSize, count);
+                    var local = new List<int>(Math.Min(512, end - start));
+                    for (int i = start; i < end; i++)
+                    {
+                        if ((i & 4095) == 0)
+                            ct.ThrowIfCancellationRequested();
+
+                        if (items[i].Matches(query))
+                            local.Add(i);
+                    }
+
+                    chunkMatches[chunkIndex] = local.Count > 0 ? local.ToArray() : Array.Empty<int>();
+                });
+
+                int totalMatched = 0;
+                for (int c = 0; c < chunkCount; c++)
+                    totalMatched += chunkMatches[c].Length;
+
+                var merged = new int[totalMatched];
+                int offset = 0;
+                for (int c = 0; c < chunkCount; c++)
+                {
+                    int[] part = chunkMatches[c];
+                    if (part.Length == 0)
+                        continue;
+
+                    Array.Copy(part, 0, merged, offset, part.Length);
+                    offset += part.Length;
+                }
+
+                return (merged, totalMatched);
             }, ct).ConfigureAwait(false);
 
             ct.ThrowIfCancellationRequested();
@@ -149,9 +190,8 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
                 if (ct.IsCancellationRequested || _disposed)
                     return;
 
-                _filteredTelegrams.ReplaceAll(matches);
-                DisplayedTelegrams = _filteredTelegrams;
-                DisplayedCount = _filteredTelegrams.Count;
+                _telegrams.ApplyFilter(indices, matchedCount);
+                DisplayedCount = _telegrams.Count;
                 IsFiltering = false;
             }, ct).ConfigureAwait(false);
         }
@@ -159,10 +199,6 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         {
         }
     }
-
-    private static bool Matches(TelegramDescriptor item, string query) =>
-        item.Property.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || item.Value.Contains(query, StringComparison.OrdinalIgnoreCase);
 
     private void CancelPendingFilter()
     {

@@ -1,4 +1,4 @@
-using DataGathering.WPF.Resources;
+using DataGathering.Charts.Themes;
 using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Media;

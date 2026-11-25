@@ -9,9 +9,9 @@
 	</PropertyGroup>
 	<PropertyGroup>
 		<NoWarn>$(NoWarn);WPF0001</NoWarn>
-		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
 	<ItemGroup>
+		<ProjectReference Include="..\DataGathering.Charts\DataGathering.Charts.csproj" />
 		<ProjectReference Include="..\DataGathering.Common\DataGathering.Common.csproj" />
 		<ProjectReference Include="..\DataGathering.DataContext\DataGathering.DataContext.csproj" />
 		<ProjectReference Include="..\DataGathering.Pipes\DataGathering.Pipes.csproj" />
@@ -20,37 +20,5 @@
 	<ItemGroup>
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
 		<PackageReference Include="Microsoft.Xaml.Behaviors.Wpf" Version="1.1.161" />
-
-		<PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
-		<PackageReference Include="Vortice.Direct2D1" Version="3.8.3" />
-		<PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
-		<PackageReference Include="Vortice.Dxc" Version="3.8.3" />
-		<PackageReference Include="Vortice.Wpf" Version="3.8.3" />
-	</ItemGroup>
-	<ItemGroup>
-		<None Update="Resources\GsThickLine.hlsl">
-			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
-		</None>
-		<None Update="Resources\NewLineGeometry.hlsl">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
-		<None Update="Resources\NewLineVertex.hlsl">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
-		<None Update="Resources\PsSource.hlsl">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
-		<None Update="Resources\VsGridSource.hlsl">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</None>
-		<None Update="Resources\VsSource.hlsl">
-			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
-		</None>
-		<None Update="Resources\ThickLine.hlsl">
-			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
-		</None>
-		<None Update="Resources\VsSource2.hlsl">
-			<CopyToOutputDirectory>Always</CopyToOutputDirectory>
-		</None>
 	</ItemGroup>
 </Project>

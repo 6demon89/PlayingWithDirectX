@@ -1,3 +1,4 @@
+using DataGathering.Charts.Models;
 using DataGathering.Common;
 
 namespace DataGathering.WPF.Models;
@@ -5,14 +6,14 @@ namespace DataGathering.WPF.Models;
 public sealed class DecodedSensorBatch
 {
     public static DecodedSensorBatch Empty { get; } = new(
-        Array.Empty<TelegramDescriptor>(),
+        Array.Empty<LoggedTelegramEntry>(),
         Array.Empty<ChartItem>(),
         Array.Empty<ChartItem>(),
         Array.Empty<SensorSummaryInfo>(),
         SensorStatistics.Empty,
         SensorStatistics.Empty);
 
-    public IReadOnlyList<TelegramDescriptor> Telegrams { get; }
+    public IReadOnlyList<LoggedTelegramEntry> Telegrams { get; }
     public IReadOnlyList<ChartItem> Temperatures { get; }
     public IReadOnlyList<ChartItem> Humidities { get; }
     public IReadOnlyList<SensorSummaryInfo> Sensors { get; }
@@ -20,7 +21,7 @@ public sealed class DecodedSensorBatch
     public SensorStatistics HumidityStats { get; }
 
     public DecodedSensorBatch(
-        IReadOnlyList<TelegramDescriptor> telegrams,
+        IReadOnlyList<LoggedTelegramEntry> telegrams,
         IReadOnlyList<ChartItem> temperatures,
         IReadOnlyList<ChartItem> humidities,
         IReadOnlyList<SensorSummaryInfo> sensors,

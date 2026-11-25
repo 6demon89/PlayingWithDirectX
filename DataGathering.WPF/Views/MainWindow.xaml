@@ -36,19 +36,9 @@
             <Grid Visibility="{Binding IsBleWorkspaceSelected, Converter={StaticResource BoolToVis}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="44" />
-                    <RowDefinition Height="*" MinHeight="260" />
+                    <RowDefinition x:Name="BleChartRow" Height="*" MinHeight="260" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="190" MinHeight="34">
-                        <RowDefinition.Style>
-                            <Style TargetType="RowDefinition">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding TelegramInspector.IsExpanded}" Value="False">
-                                        <Setter Property="MaxHeight" Value="34" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </RowDefinition.Style>
-                    </RowDefinition>
+                    <RowDefinition x:Name="BleInspectorRow" Height="190" MinHeight="100" MaxHeight="480" />
                 </Grid.RowDefinitions>
 
                 <!-- Compact 44px Top KPI Summary Strip -->

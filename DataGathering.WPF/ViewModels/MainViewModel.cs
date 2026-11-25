@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DataGathering.Charts;
 using DataGathering.Pipes;
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
@@ -29,6 +30,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private DateTime? _loadedRangeStart;
     private DateTime? _loadedRangeEnd;
     private DateTime? _lastSyncAt;
+    private (DateTime StartInclusive, DateTime ToInclusiveDisplay, DateTime EndExclusive) _customRange;
     private int _lastSeenId;
     private int _isPolling;
     private int _initialized;
@@ -55,7 +57,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsTodaySelected))]
     [NotifyPropertyChangedFor(nameof(IsWeekSelected))]
     [NotifyPropertyChangedFor(nameof(IsAllDataSelected))]
-    private DataRange _selectedRange = DataRange.Last24Hours;
+    [NotifyPropertyChangedFor(nameof(IsCustomSelected))]
+    private DataRange _selectedRange = DataRange.Today;
 
     [ObservableProperty]
     private bool _isLoading;
@@ -75,6 +78,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsTodaySelected => SelectedRange is DataRange.Today or DataRange.Last24Hours;
     public bool IsWeekSelected => SelectedRange == DataRange.ThisWeek;
     public bool IsAllDataSelected => SelectedRange == DataRange.All;
+    public bool IsCustomSelected => SelectedRange == DataRange.Custom;
 
     public MainViewModel(
         IBleDataRepository repository,
@@ -105,6 +109,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
         _pollInterval = pollInterval ?? DefaultPollInterval;
 
+        DateTime localToday = _timeProvider.GetLocalNow().DateTime.Date;
+        _customRange = (localToday.AddDays(-1), localToday.AddDays(1).AddSeconds(-1), localToday.AddDays(1));
+
         EnOcean = new EnOceanWorkbenchViewModel(coreServiceClient, dispatcher);
         TelegramInspector = new TelegramInspectorViewModel(dispatcher);
         Chart = new ChartWorkspaceViewModel(
@@ -112,8 +119,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             yAxisTemperature,
             yAxisHumidity,
             LoadDataAsync,
+            LoadCustomRangeAsync,
             ToggleInspectorDrawer);
         Chart.SelectedRange = _selectedRange;
+        Chart.CustomFromDate = _customRange.StartInclusive.Date;
+        Chart.CustomFromTimeText = "00:00:00";
+        Chart.CustomToDate = localToday;
+        Chart.CustomToTimeText = "23:59:59";
+        Chart.ActiveRangeSummary = $"Today ({localToday:yyyy-MM-dd})";
         Chart.IsInspectorVisible = TelegramInspector.IsExpanded;
 
         TelegramInspector.PropertyChanged += (_, args) =>
@@ -174,6 +187,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenDatabaseFolder() => _shellService.RevealFileInExplorer(DbPath);
+
+    public Task LoadCustomRangeAsync(DateTime fromInclusive, DateTime toInclusive)
+    {
+        if (fromInclusive > toInclusive)
+            (fromInclusive, toInclusive) = (toInclusive, fromInclusive);
+
+        lock (_loadCtsSync)
+        {
+            _customRange = (fromInclusive, toInclusive, toInclusive.AddSeconds(1));
+        }
+
+        return LoadDataAsync(DataRange.Custom);
+    }
 
     public async Task LoadDataAsync(DataRange range)
     {
@@ -313,6 +339,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 TelegramInspector.AppendRange(decoded.Telegrams);
                 Chart.ChartItemsTemperature.AddRange(decoded.Temperatures);
                 Chart.ChartItemsHumidity.AddRange(decoded.Humidities);
+
                 Chart.NotifyDataCountsChanged();
 
                 RegisterOrUpdateSensors(decoded.Sensors, now);
@@ -394,6 +421,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 updateTimestamp);
 
             _lastSyncAt = updateTimestamp;
+            Chart.ActiveRangeSummary = FormatActiveRangeSummary(range, startInclusive, endExclusive);
             StatusText = $"{FormatRangeLabel(range)} · {advertisements.Count:N0} packets ({sw.ElapsedMilliseconds} ms)";
             UpdateSyncIndicator(updateTimestamp);
         }, cancellationToken).ConfigureAwait(false);
@@ -460,10 +488,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DataRange.Last12Hours => "12h",
         DataRange.Last24Hours => "24h",
         DataRange.Today => "Today",
-        DataRange.ThisWeek => "7d",
-        DataRange.All => "All",
+        DataRange.ThisWeek => "This Week",
+        DataRange.All => "All Data",
+        DataRange.Custom => "Custom",
         _ => range.ToString()
     };
+
+    private string FormatActiveRangeSummary(DataRange range, DateTime? startInclusive, DateTime? endExclusive)
+    {
+        if (range == DataRange.Today && startInclusive.HasValue)
+            return $"Today ({startInclusive.Value:yyyy-MM-dd})";
+
+        if (range == DataRange.ThisWeek && startInclusive.HasValue && endExclusive.HasValue)
+            return $"This Week ({startInclusive.Value:MM-dd} → {endExclusive.Value.AddDays(-1):MM-dd})";
+
+        if (range == DataRange.All)
+            return "All Data";
+
+        if (range == DataRange.Custom)
+        {
+            (DateTime start, DateTime toDisplay, _) = GetCustomRangeSnapshot();
+            return $"{start:yyyy-MM-dd HH:mm:ss} → {toDisplay:yyyy-MM-dd HH:mm:ss}";
+        }
+
+        return FormatRangeLabel(range);
+    }
+
+    private (DateTime StartInclusive, DateTime ToInclusiveDisplay, DateTime EndExclusive) GetCustomRangeSnapshot()
+    {
+        lock (_loadCtsSync)
+            return _customRange;
+    }
 
     private (DateTime? Start, DateTime? End) GetRangeBounds(DataRange range)
     {
@@ -476,8 +531,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             DataRange.Today => (today, today.AddDays(1)),
             DataRange.ThisWeek => GetCurrentWeekBounds(today),
             DataRange.All => (null, null),
+            DataRange.Custom => GetCustomRangeBounds(),
             _ => throw new ArgumentOutOfRangeException(nameof(range))
         };
+    }
+
+    private (DateTime? Start, DateTime? End) GetCustomRangeBounds()
+    {
+        (DateTime start, _, DateTime endExclusive) = GetCustomRangeSnapshot();
+        return (start, endExclusive);
     }
 
     private static (DateTime? Start, DateTime? End) GetCurrentWeekBounds(DateTime today)

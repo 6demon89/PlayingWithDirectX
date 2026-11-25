@@ -24,6 +24,7 @@ public class FtdiUartManager : IDisposable
 
     public event Action<string>? OnDeviceStarted;
     public event Action<string>? OnDeviceStopped;
+    public event Action<string>? OnDeviceDisconnected;
     public event Action<string, byte[]>? OnDataReceived;
     public event Action<string, byte[]>? OnDataSent;
     public event Action<string, Esp3Packet>? OnTelegramReceived;
@@ -191,6 +192,7 @@ public class FtdiUartManager : IDisposable
             }
             managed.Sniffer.Dispose();
             OnDeviceStopped?.Invoke(serial);
+            OnDeviceDisconnected?.Invoke(serial);
             return true;
         }
 

@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DataGathering.Charts;
 using DataGathering.Pipes;
 using DataGathering.WPF.Services;
 using UARTLib;
@@ -104,8 +105,10 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private readonly ConcurrentQueue<EnOceanTelegramRow> _incomingQueue = new();
     private readonly List<EnOceanTelegramRow> _allRows = new(1024);
     private readonly Dictionary<string, DongleCardViewModel> _dongleMap = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CancellationTokenSource _disposeCts = new();
     private int _disposed;
     private int _isConnecting;
+    private int _isAutoReconnecting;
     private long _totalRxCount;
     private long _totalTxCount;
 
@@ -343,14 +346,15 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             await _dispatcher.InvokeAsync(() =>
             {
                 IsServiceConnected = false;
-                ServicePillText = "Offline";
+                ServicePillText = "Offline (Retrying…)";
                 ServicePillTooltip = $"CoreService connection failed: {ex.Message}";
                 ShowNotification(
-                    NotificationSeverity.Error,
-                    "CoreService Unavailable",
-                    $"Could not connect to NamedPipe '{PipeServerNames.PipeName}'. Start DataGathering.CoreService to stream FTDI EnOcean dongles. ({ex.Message})",
+                    NotificationSeverity.Warning,
+                    "CoreService Unavailable — Auto-Reconnecting",
+                    $"Could not connect to NamedPipe '{PipeServerNames.PipeName}'. Will keep retrying automatically. ({ex.Message})",
                     showRetry: true);
             }).ConfigureAwait(false);
+            StartAutoReconnectLoop();
         }
         finally
         {
@@ -854,15 +858,55 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
     private void OnPipeDisconnected()
     {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
         _ = _dispatcher.InvokeAsync(() =>
         {
             IsServiceConnected = false;
-            ServicePillText = "Offline";
+            ServicePillText = "Reconnecting…";
             ShowNotification(
                 NotificationSeverity.Warning,
-                "CoreService Disconnected",
-                "The NamedPipe connection to DataGathering.CoreService was closed.",
+                "CoreService Disconnected — Auto-Reconnecting",
+                "The NamedPipe connection to DataGathering.CoreService was lost. Reconnecting automatically…",
                 showRetry: true);
+        });
+
+        StartAutoReconnectLoop();
+    }
+
+    private void StartAutoReconnectLoop()
+    {
+        if (_client is null || Volatile.Read(ref _disposed) != 0)
+            return;
+        if (Interlocked.CompareExchange(ref _isAutoReconnecting, 1, 0) != 0)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            int delaySeconds = 2;
+            try
+            {
+                while (Volatile.Read(ref _disposed) == 0 && !_client.IsConnected)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(delaySeconds), _disposeCts.Token).ConfigureAwait(false);
+                    if (Volatile.Read(ref _disposed) != 0 || _client.IsConnected)
+                        break;
+
+                    await ConnectAndRefreshAsync().ConfigureAwait(false);
+                    if (_client.IsConnected)
+                        break;
+
+                    delaySeconds = Math.Min(15, delaySeconds * 2);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _isAutoReconnecting, 0);
+            }
         });
     }
 
@@ -875,7 +919,9 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
+        _disposeCts.Cancel();
         _flushTimer.Dispose();
+        _disposeCts.Dispose();
 
         if (_client is not null)
         {

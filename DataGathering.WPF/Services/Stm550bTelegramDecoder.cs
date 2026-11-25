@@ -1,3 +1,4 @@
+using DataGathering.Charts.Models;
 using DataGathering.Common;
 using DataGathering.WPF.Models;
 using System.Globalization;
@@ -46,7 +47,7 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
         int start,
         int length)
     {
-        var decodedTelegrams = new List<TelegramDescriptor>(length * 4);
+        var decodedTelegrams = new List<LoggedTelegramEntry>(length * 4);
         var temperatureItems = new List<ChartItem>(length);
         var humidityItems = new List<ChartItem>(length);
         var sensorIndices = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -69,7 +70,12 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
 
             foreach (TelegramDescriptor telegram in _encoder.Encode(item.AdvertisementData))
             {
-                decodedTelegrams.Add(telegram);
+                decodedTelegrams.Add(new LoggedTelegramEntry(
+                    item.ReceivedAt,
+                    deviceAddress,
+                    item.Rssi,
+                    telegram.Property,
+                    telegram.Value));
 
                 if (string.Equals(telegram.Property, TemperatureProperty, StringComparison.Ordinal))
                 {
@@ -155,7 +161,7 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
             totalHums += chunks[i].Humidities.Count;
         }
 
-        var telegrams = new List<TelegramDescriptor>(totalTelegrams);
+        var telegrams = new List<LoggedTelegramEntry>(totalTelegrams);
         var temperatures = new List<ChartItem>(totalTemps);
         var humidities = new List<ChartItem>(totalHums);
         var sensorIndices = new Dictionary<string, int>(StringComparer.Ordinal);

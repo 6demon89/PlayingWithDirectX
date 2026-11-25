@@ -320,8 +320,19 @@ public sealed class PipeGatewayService : IAsyncDisposable
 
     private async Task HandleClientMessageAsync(string clientId, string message)
     {
-        string responseJson = await ProcessRequestJsonAsync(clientId, message).ConfigureAwait(false);
-        await _pipeServer.SendMessage(responseJson, clientId).ConfigureAwait(false);
+        try
+        {
+            var token = _pushCts?.Token ?? CancellationToken.None;
+            string responseJson = await ProcessRequestJsonAsync(clientId, message, token).ConfigureAwait(false);
+            await _pipeServer.SendMessage(responseJson, clientId).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Unhandled failure while responding to pipe client {ClientId}.", clientId);
+        }
     }
 
     private CoreServiceStatusDto BuildServiceStatus() => new()

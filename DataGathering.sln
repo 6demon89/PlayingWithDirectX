@@ -23,6 +23,12 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.CoreService",
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.CoreService.Tests", "DataGathering.CoreService.Tests\DataGathering.CoreService.Tests.csproj", "{C7E14B2F-9A4D-4B83-8E26-3F7C9A5D2B10}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.Charts", "DataGathering.Charts\DataGathering.Charts.csproj", "{E9B3C4D1-7F2A-4E8B-9C14-5A6D7E8F9012}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.Charts.Tests", "DataGathering.Charts.Tests\DataGathering.Charts.Tests.csproj", "{F1A2B3C4-8D5E-4F6A-9B7C-6E7F8A9B0123}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataGathering.Charts.Demo", "DataGathering.Charts.Demo\DataGathering.Charts.Demo.csproj", "{A2B3C4D5-9E6F-4A7B-8C1D-7F8A9B0C1234}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -69,6 +75,18 @@ Global
 		{C7E14B2F-9A4D-4B83-8E26-3F7C9A5D2B10}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C7E14B2F-9A4D-4B83-8E26-3F7C9A5D2B10}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{C7E14B2F-9A4D-4B83-8E26-3F7C9A5D2B10}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E9B3C4D1-7F2A-4E8B-9C14-5A6D7E8F9012}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E9B3C4D1-7F2A-4E8B-9C14-5A6D7E8F9012}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E9B3C4D1-7F2A-4E8B-9C14-5A6D7E8F9012}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E9B3C4D1-7F2A-4E8B-9C14-5A6D7E8F9012}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F1A2B3C4-8D5E-4F6A-9B7C-6E7F8A9B0123}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F1A2B3C4-8D5E-4F6A-9B7C-6E7F8A9B0123}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F1A2B3C4-8D5E-4F6A-9B7C-6E7F8A9B0123}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F1A2B3C4-8D5E-4F6A-9B7C-6E7F8A9B0123}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A2B3C4D5-9E6F-4A7B-8C1D-7F8A9B0C1234}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A2B3C4D5-9E6F-4A7B-8C1D-7F8A9B0C1234}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A2B3C4D5-9E6F-4A7B-8C1D-7F8A9B0C1234}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A2B3C4D5-9E6F-4A7B-8C1D-7F8A9B0C1234}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

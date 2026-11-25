@@ -1,6 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using DataGathering.Charts.Themes;
 using DataGathering.WPF.Models;
-using DataGathering.WPF.Resources;
 using System.Windows.Media;
 
 namespace DataGathering.WPF.ViewModels;

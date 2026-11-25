@@ -29,6 +29,8 @@ public sealed class MultiDongleCoordinator : IDisposable
     private readonly CoreServiceOptions _options;
     private readonly ILogger<MultiDongleCoordinator> _logger;
     private readonly ConcurrentDictionary<string, DongleTelemetry> _telemetry = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _reconcileCts;
+    private Task? _reconcileTask;
     private bool _started;
     private bool _disposed;
 
@@ -66,6 +68,7 @@ public sealed class MultiDongleCoordinator : IDisposable
         _ftdiManager.OnTelegramReceived += HandleTelegramReceived;
         _ftdiManager.OnDeviceStarted += HandleDeviceStarted;
         _ftdiManager.OnDeviceStopped += HandleDeviceStopped;
+        _ftdiManager.OnDeviceDisconnected += HandleManagerDeviceDisconnected;
         _ftdiManager.OnDeviceError += HandleDeviceError;
 
         _deviceMonitor.OnDeviceConnected += HandleHotPlugConnected;
@@ -88,8 +91,14 @@ public sealed class MultiDongleCoordinator : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "WMI USB hot-plug monitor could not start; manual scanning remains available.");
+                _logger.LogWarning(ex, "WMI USB hot-plug monitor could not start; manual scanning and periodic reconciliation remain available.");
             }
+        }
+
+        if (_options.ReconciliationIntervalSeconds > 0)
+        {
+            _reconcileCts = new CancellationTokenSource();
+            _reconcileTask = Task.Run(() => RunReconciliationLoopAsync(_reconcileCts.Token));
         }
     }
 
@@ -97,11 +106,43 @@ public sealed class MultiDongleCoordinator : IDisposable
     {
         if (!_started) return;
         _started = false;
+        _reconcileCts?.Cancel();
+        _reconcileCts?.Dispose();
+        _reconcileCts = null;
+        _reconcileTask = null;
         _deviceMonitor.Stop();
 
         foreach (var device in _ftdiManager.GetConnectedDevices())
         {
             _ftdiManager.StopDeviceCommunication(device.SerialNumber);
+        }
+    }
+
+    private async Task RunReconciliationLoopAsync(CancellationToken cancellationToken)
+    {
+        TimeSpan interval = TimeSpan.FromSeconds(Math.Max(2, _options.ReconciliationIntervalSeconds));
+        try
+        {
+            using var timer = new PeriodicTimer(interval);
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (_disposed || !_started) break;
+                try
+                {
+                    await ScanAndConnectAllAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Periodic FTDI USB reconciliation scan encountered an error.");
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -152,9 +193,13 @@ public sealed class MultiDongleCoordinator : IDisposable
 
         bool removed = _ftdiManager.RemoveDevice(serial);
         _telemetry.TryRemove(serial, out _);
-        if (removed)
-            DeviceDisconnected?.Invoke(serial);
         return removed;
+    }
+
+    private void HandleManagerDeviceDisconnected(string serial)
+    {
+        _telemetry.TryRemove(serial, out _);
+        DeviceDisconnected?.Invoke(serial);
     }
 
     public bool StartDevice(string serial)
@@ -321,13 +366,32 @@ public sealed class MultiDongleCoordinator : IDisposable
     {
         _ = Task.Run(async () =>
         {
-            try
+            int maxAttempts = Math.Max(1, _options.HotPlugConnectRetries);
+            int baseDelayMs = Math.Max(50, _options.HotPlugRetryBaseDelayMs);
+            var ct = _reconcileCts?.Token ?? CancellationToken.None;
+
+            for (int attempt = 0; attempt < maxAttempts; attempt++)
             {
-                await ConnectDeviceAsync(serial).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error connecting hot-plugged FTDI device {Serial}.", serial);
+                if (_disposed || ct.IsCancellationRequested)
+                    return;
+
+                try
+                {
+                    if (attempt > 0)
+                        await Task.Delay(baseDelayMs * attempt, ct).ConfigureAwait(false);
+
+                    var connected = await ConnectDeviceAsync(serial, ct).ConfigureAwait(false);
+                    if (connected is not null)
+                        return;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Attempt {Attempt}/{Max} failed connecting hot-plugged FTDI device {Serial}.", attempt + 1, maxAttempts, serial);
+                }
             }
         });
     }
@@ -492,7 +556,12 @@ public sealed class MultiDongleCoordinator : IDisposable
         _ftdiManager.OnTelegramReceived -= HandleTelegramReceived;
         _ftdiManager.OnDeviceStarted -= HandleDeviceStarted;
         _ftdiManager.OnDeviceStopped -= HandleDeviceStopped;
+        _ftdiManager.OnDeviceDisconnected -= HandleManagerDeviceDisconnected;
         _ftdiManager.OnDeviceError -= HandleDeviceError;
+
+        _reconcileCts?.Cancel();
+        _reconcileCts?.Dispose();
+        _reconcileCts = null;
 
         _deviceMonitor.OnDeviceConnected -= HandleHotPlugConnected;
         _deviceMonitor.OnDeviceDisconnected -= HandleHotPlugDisconnected;
