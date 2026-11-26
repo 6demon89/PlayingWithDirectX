@@ -5,71 +5,175 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
              mc:Ignorable="d"
-             d:DataContext="{d:DesignInstance Type=vm:TelemetrySummaryViewModel, IsDesignTimeCreatable=False}">
+             d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}">
 
-    <!-- Slim 44px ultrawide-safe KPI strip: tightly left-grouped segments, zero stranded labels -->
+    <!-- Aligned 44px BLE KPI Strip: 3-column Grid fills cleanly with zero empty voids or scrollbar collisions -->
     <Border Height="44"
             Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
             BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,0,0,1"
-            Padding="16,0">
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+            Padding="12,0">
+        <Grid VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
 
-            <!-- Temperature Group (MaxWidth constrained for ultrawide discipline) -->
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" MaxWidth="250">
-                <Border Width="7" Height="7" CornerRadius="3.5" Background="#38BDF8" Margin="0,0,6,0" VerticalAlignment="Center" />
-                <TextBlock Text="TEMP" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,4,0" />
-                <TextBlock Text="{Binding Temperature, Mode=OneWay}"
-                           Style="{StaticResource TabularValueTextStyle}"
-                           FontSize="14.5"
-                           FontWeight="SemiBold"
-                           Margin="0,0,10,0" />
-                <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular" Margin="0,0,8,0">
-                    <Run Text="L " /><Run Text="{Binding TemperatureLow, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
-                </TextBlock>
-                <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular">
-                    <Run Text="H " /><Run Text="{Binding TemperatureHigh, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
-                </TextBlock>
+            <!-- Col 0: Interactive BLE KPI Segments -->
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+
+                <!-- Temperature Segment -->
+                <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                        Height="32" Padding="7,0" Margin="0,0,2,0"
+                        Command="{Binding Summary.SelectTemperatureCommand}"
+                        ToolTip="{Binding Summary.TemperatureTooltip, Mode=OneWay}">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{DynamicResource TemperatureAccentBrush}" Margin="0,0,5,0" />
+                            <TextBlock Text="TEMP" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,5,0" />
+                            <TextBlock Text="{Binding Summary.Temperature, Mode=OneWay}"
+                                       Style="{StaticResource TabularValueTextStyle}"
+                                       FontSize="13.5" FontWeight="SemiBold" Margin="0,0,6,0" />
+                            <TextBlock Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Typography.NumeralAlignment="Tabular">
+                                <Run Text="{Binding Summary.TemperatureLow, Mode=OneWay}" />
+                                <Run Text="–" />
+                                <Run Text="{Binding Summary.TemperatureHigh, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
+                        <Border Height="2" VerticalAlignment="Bottom" Margin="-3,0,-3,-3" CornerRadius="1"
+                                Background="{DynamicResource TemperatureAccentBrush}"
+                                Visibility="{Binding Summary.IsTemperatureSelected, Converter={StaticResource BoolToVis}}" />
+                    </Grid>
+                </Button>
+
+                <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="4,0" />
+
+                <!-- Humidity Segment -->
+                <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                        Height="32" Padding="7,0" Margin="0,0,2,0"
+                        Command="{Binding Summary.SelectHumidityCommand}"
+                        ToolTip="{Binding Summary.HumidityTooltip, Mode=OneWay}">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{DynamicResource HumidityAccentBrush}" Margin="0,0,5,0" />
+                            <TextBlock Text="HUM" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,5,0" />
+                            <TextBlock Text="{Binding Summary.Humidity, Mode=OneWay}"
+                                       Style="{StaticResource TabularValueTextStyle}"
+                                       FontSize="13.5" FontWeight="SemiBold" Margin="0,0,6,0" />
+                            <TextBlock Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Typography.NumeralAlignment="Tabular">
+                                <Run Text="{Binding Summary.HumidityLow, Mode=OneWay}" />
+                                <Run Text="–" />
+                                <Run Text="{Binding Summary.HumidityHigh, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
+                        <Border Height="2" VerticalAlignment="Bottom" Margin="-3,0,-3,-3" CornerRadius="1"
+                                Background="{DynamicResource HumidityAccentBrush}"
+                                Visibility="{Binding Summary.IsHumiditySelected, Converter={StaticResource BoolToVis}}" />
+                    </Grid>
+                </Button>
+
+                <!-- Illumination Segment (when available) -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                            Visibility="{Binding Summary.HasIlluminationData, Converter={StaticResource BoolToVis}}">
+                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="4,0" />
+                    <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                            Height="32" Padding="7,0" Margin="0,0,2,0"
+                            Command="{Binding Summary.SelectIlluminationCommand}"
+                            ToolTip="{Binding Summary.IlluminationTooltip, Mode=OneWay}">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="7" Height="7" Fill="{DynamicResource BusySyncDotBrush}" Margin="0,0,5,0" />
+                                <TextBlock Text="LUX" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,5,0" />
+                                <TextBlock Text="{Binding Summary.Illumination, Mode=OneWay}"
+                                           Style="{StaticResource TabularValueTextStyle}"
+                                           FontSize="13" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <Border Height="2" VerticalAlignment="Bottom" Margin="-3,0,-3,-3" CornerRadius="1"
+                                    Background="{DynamicResource BusySyncDotBrush}"
+                                    Visibility="{Binding Summary.IsIlluminationSelected, Converter={StaticResource BoolToVis}}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+
+                <!-- Battery / Storage Voltage Segment (when available) -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                            Visibility="{Binding Summary.HasVoltageData, Converter={StaticResource BoolToVis}}">
+                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="4,0" />
+                    <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                            Height="32" Padding="7,0"
+                            Command="{Binding Summary.SelectVoltageCommand}"
+                            ToolTip="{Binding Summary.VoltageTooltip, Mode=OneWay}">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="7" Height="7" Fill="{DynamicResource DatasetAccentBrush}" Margin="0,0,5,0" />
+                                <TextBlock Text="BAT" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,5,0" />
+                                <TextBlock Text="{Binding Summary.Voltage, Mode=OneWay}"
+                                           Style="{StaticResource TabularValueTextStyle}"
+                                           FontSize="13" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <Border Height="2" VerticalAlignment="Bottom" Margin="-3,0,-3,-3" CornerRadius="1"
+                                    Background="{DynamicResource DatasetAccentBrush}"
+                                    Visibility="{Binding Summary.IsVoltageSelected, Converter={StaticResource BoolToVis}}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
             </StackPanel>
 
-            <Border Width="1" Height="20" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="16,0" />
+            <!-- Col 1: Right-Aligned Trimmed Range & Dataset Metadata -->
+            <TextBlock Grid.Column="1"
+                       Style="{StaticResource MutedLabelTextStyle}"
+                       FontSize="11"
+                       Typography.NumeralAlignment="Tabular"
+                       TextTrimming="CharacterEllipsis"
+                       HorizontalAlignment="Right"
+                       VerticalAlignment="Center"
+                       Margin="10,0,10,0"
+                       ToolTip="Active time range, active BLE sensors, chart datapoints, and last sync time">
+                <Run Text="{Binding Summary.ActiveRangeLabel, Mode=OneWay}" />
+                <Run Text="  ·  " />
+                <Run Text="{Binding Summary.ActiveSensorCount, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" FontWeight="SemiBold" />
+                <Run Text=" dev  ·  " />
+                <Run Text="{Binding Summary.TotalPointsDisplay, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" FontWeight="SemiBold" />
+                <Run Text=" pts  ·  " />
+                <Run Text="{Binding Summary.LastUpdateTime, Mode=OneWay}" />
+            </TextBlock>
 
-            <!-- Humidity Group -->
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" MaxWidth="250">
-                <Border Width="7" Height="7" CornerRadius="3.5" Background="#34D399" Margin="0,0,6,0" VerticalAlignment="Center" />
-                <TextBlock Text="HUM" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,4,0" />
-                <TextBlock Text="{Binding Humidity, Mode=OneWay}"
-                           Style="{StaticResource TabularValueTextStyle}"
-                           FontSize="14.5"
-                           FontWeight="SemiBold"
-                           Margin="0,0,10,0" />
-                <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular" Margin="0,0,8,0">
-                    <Run Text="L " /><Run Text="{Binding HumidityLow, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
-                </TextBlock>
-                <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular">
-                    <Run Text="H " /><Run Text="{Binding HumidityHigh, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" />
-                </TextBlock>
+            <!-- Col 2: Demo Badge + Quick Help Toggle -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border CornerRadius="5"
+                        Padding="7,3"
+                        Margin="0,0,6,0"
+                        Background="{DynamicResource DemoBadgeSurfaceBrush}"
+                        BorderBrush="{DynamicResource DemoBadgeBorderBrush}"
+                        BorderThickness="1"
+                        Visibility="{Binding IsDemoMode, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Sample"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource DemoBadgeForegroundBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,6,0" />
+                        <Button Content="Exit"
+                                Style="{StaticResource CompactToolbarButtonStyle}"
+                                Height="18" FontSize="10" Padding="5,0"
+                                Command="{Binding ExitDemoModeCommand}" />
+                    </StackPanel>
+                </Border>
+
+                <ToggleButton Style="{StaticResource FluentRestrainedToggleButtonStyle}"
+                              Height="26"
+                              Padding="8,0"
+                              IsChecked="{Binding IsHelpDrawerOpen, Mode=TwoWay}"
+                              ToolTip="Open / Close Quick Reference Drawer (F1)">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="?" FontWeight="Bold" Margin="0,0,4,0"
+                                   Foreground="{DynamicResource AccentFillColorDefaultBrush}" />
+                        <TextBlock Text="Help" FontSize="11" />
+                    </StackPanel>
+                </ToggleButton>
             </StackPanel>
-
-            <Border Width="1" Height="20" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="16,0" />
-
-            <!-- Dataset Points & Sensors Group -->
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" MaxWidth="250">
-                <Border Width="7" Height="7" CornerRadius="3.5" Background="#A78BFA" Margin="0,0,6,0" VerticalAlignment="Center" />
-                <TextBlock Text="PTS" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,4,0" />
-                <TextBlock Text="{Binding TotalPointsDisplay, Mode=OneWay}"
-                           Style="{StaticResource TabularValueTextStyle}"
-                           FontSize="14"
-                           FontWeight="SemiBold"
-                           Margin="0,0,10,0" />
-                <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular" Margin="0,0,10,0">
-                    <Run Text="DEV " /><Run Text="{Binding ActiveSensorCount, Mode=OneWay}" Foreground="{DynamicResource LiveValueBrush}" FontWeight="SemiBold" />
-                </TextBlock>
-                <TextBlock Style="{StaticResource MutedLabelTextStyle}" Typography.NumeralAlignment="Tabular"
-                           ToolTip="{Binding LastUpdateTime, Mode=OneWay}">
-                    <Run Text="{Binding LastUpdateTime, Mode=OneWay}" />
-                </TextBlock>
-            </StackPanel>
-        </StackPanel>
+        </Grid>
     </Border>
 </UserControl>

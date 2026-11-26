@@ -4,23 +4,48 @@
     <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
     <!-- Adaptive Light/Dark engineering typography & semantic tokens (updated live by ThemePaletteManager) -->
-    <SolidColorBrush x:Key="MutedLabelBrush" Color="#8E959E" />
+    <SolidColorBrush x:Key="MutedLabelBrush" Color="#929AA6" />
     <SolidColorBrush x:Key="LiveValueBrush" Color="#F3F4F6" />
     <SolidColorBrush x:Key="LiveSyncDotBrush" Color="#34D399" />
     <SolidColorBrush x:Key="BusySyncDotBrush" Color="#FBBF24" />
     <SolidColorBrush x:Key="ErrorAccentBrush" Color="#F87171" />
+
+    <SolidColorBrush x:Key="CardSurfaceBrush" Color="#1E222A" />
+    <SolidColorBrush x:Key="CardBorderBrush" Color="#2D333F" />
+    <SolidColorBrush x:Key="CardHoverSurfaceBrush" Color="#252A34" />
+    <SolidColorBrush x:Key="AccentSoftSurfaceBrush" Color="#182B44" />
+
+    <SolidColorBrush x:Key="TemperatureAccentBrush" Color="#38BDF8" />
+    <SolidColorBrush x:Key="TemperatureTintBrush" Color="#16283A" />
+    <SolidColorBrush x:Key="HumidityAccentBrush" Color="#34D399" />
+    <SolidColorBrush x:Key="HumidityTintBrush" Color="#152C25" />
+    <SolidColorBrush x:Key="DatasetAccentBrush" Color="#A78BFA" />
+    <SolidColorBrush x:Key="DatasetTintBrush" Color="#231E38" />
+
+    <SolidColorBrush x:Key="DemoBadgeSurfaceBrush" Color="#222142" />
+    <SolidColorBrush x:Key="DemoBadgeBorderBrush" Color="#4338CA" />
+    <SolidColorBrush x:Key="DemoBadgeForegroundBrush" Color="#C7D2FE" />
+
+    <SolidColorBrush x:Key="SignalStrongBrush" Color="#34D399" />
+    <SolidColorBrush x:Key="SignalMediumBrush" Color="#FBBF24" />
+    <SolidColorBrush x:Key="SignalWeakBrush" Color="#F87171" />
+
+    <SolidColorBrush x:Key="KbdSurfaceBrush" Color="#262B35" />
+    <SolidColorBrush x:Key="KbdBorderBrush" Color="#3A4150" />
+
     <SolidColorBrush x:Key="ErrorSurfaceBrush" Color="#2C1A1D" />
     <SolidColorBrush x:Key="ErrorBorderBrush" Color="#5C2830" />
     <SolidColorBrush x:Key="WarningSurfaceBrush" Color="#2C2416" />
     <SolidColorBrush x:Key="WarningBorderBrush" Color="#5C4A22" />
     <SolidColorBrush x:Key="InfoSurfaceBrush" Color="#172638" />
     <SolidColorBrush x:Key="InfoBorderBrush" Color="#27466B" />
+
     <SolidColorBrush x:Key="RxBadgeBackgroundBrush" Color="#1E3A2F" />
     <SolidColorBrush x:Key="RxBadgeForegroundBrush" Color="#6EE7B7" />
     <SolidColorBrush x:Key="TxBadgeBackgroundBrush" Color="#422E14" />
     <SolidColorBrush x:Key="TxBadgeForegroundBrush" Color="#FCD34D" />
 
-    <!-- Tactile Fluent Vertical GridSplitter (always hit-testable, clear hover/drag accent grip) -->
+    <!-- Tactile Fluent Vertical GridSplitter -->
     <Style x:Key="FluentVerticalSplitterStyle" TargetType="GridSplitter">
         <Setter Property="Width" Value="6" />
         <Setter Property="HorizontalAlignment" Value="Center" />
@@ -67,7 +92,7 @@
         </Setter>
     </Style>
 
-    <!-- Tactile Fluent Horizontal GridSplitter (always hit-testable, clear hover/drag accent grip) -->
+    <!-- Tactile Fluent Horizontal GridSplitter -->
     <Style x:Key="FluentHorizontalSplitterStyle" TargetType="GridSplitter">
         <Setter Property="Height" Value="6" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -114,6 +139,7 @@
         </Setter>
     </Style>
 
+    <!-- Typography -->
     <Style x:Key="SectionHeaderTextStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="10.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
@@ -133,7 +159,242 @@
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
-    <!-- Restrained Fluent ToggleButton (neutral elevated surface + subtle 2px accent indicator) -->
+    <!-- Elevated Fluent Card -->
+    <Style x:Key="FluentCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource CardSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="14,12" />
+    </Style>
+
+    <!-- Tip / Info Callout Card -->
+    <Style x:Key="TipCalloutBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource InfoSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource InfoBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="10,8" />
+    </Style>
+
+    <!-- Keycap / Shortcut Badge -->
+    <Style x:Key="KbdBadgeBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource KbdSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KbdBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Padding" Value="6,2" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- Windows 11 Navigation Rail Item (with 3px left accent pill) -->
+    <Style x:Key="NavRailItemStyle" TargetType="RadioButton">
+        <Setter Property="Height" Value="34" />
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedLabelBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <Grid>
+                            <Border x:Name="LeftPill"
+                                    Width="3"
+                                    Height="16"
+                                    CornerRadius="1.5"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center"
+                                    Margin="-8,0,0,0"
+                                    Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                    Visibility="Collapsed" />
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource CardHoverSurfaceBrush}" />
+                            <Setter TargetName="RootBorder" Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+                            <Setter TargetName="LeftPill" Property="Visibility" Value="Visible" />
+                            <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Primary Accent Action Button -->
+    <Style x:Key="AccentActionButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="5"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="RootBorder" Property="Opacity" Value="0.9" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="RootBorder" Property="Opacity" Value="0.8" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Subtle Secondary Action Button -->
+    <Style x:Key="SubtleActionButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="11,0" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
+        <Setter Property="Background" Value="{DynamicResource CardSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="5"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource CardHoverSurfaceBrush}" />
+                            <Setter TargetName="RootBorder" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource ControlFillColorTertiaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Filter Chip Pill RadioButton -->
+    <Style x:Key="FilterChipRadioButtonStyle" TargetType="RadioButton">
+        <Setter Property="Height" Value="23" />
+        <Setter Property="Padding" Value="9,0" />
+        <Setter Property="Margin" Value="2,0" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedLabelBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="ChipBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="11.5"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="ChipBorder" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="ChipBorder" Property="Background" Value="{DynamicResource AccentSoftSurfaceBrush}" />
+                            <Setter TargetName="ChipBorder" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource LiveValueBrush}" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Clickable KPI Card Button -->
+    <Style x:Key="KpiCardButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="{DynamicResource CardSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="10,5" />
+        <Setter Property="Margin" Value="0,0,8,0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="7"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource CardHoverSurfaceBrush}" />
+                            <Setter TargetName="RootBorder" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Restrained Fluent ToggleButton -->
     <Style x:Key="FluentRestrainedToggleButtonStyle" TargetType="ToggleButton">
         <Setter Property="Height" Value="26" />
         <Setter Property="Padding" Value="9,0" />
@@ -185,7 +446,7 @@
         </Setter>
     </Style>
 
-    <!-- Channel Tab & Range Selector RadioButton for unified 40px header bar -->
+    <!-- Channel Tab & Range Selector RadioButton -->
     <Style x:Key="HeaderSegmentRadioButtonStyle" TargetType="RadioButton">
         <Setter Property="Height" Value="26" />
         <Setter Property="Padding" Value="10,0" />
@@ -267,7 +528,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
-                            <Setter TargetName="RootBorder" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource ControlFillColorTertiaryBrush}" />
@@ -281,7 +542,7 @@
         </Setter>
     </Style>
 
-    <!-- Headerless TabControl for seamless single-row header channel switching over HwndHost -->
+    <!-- Headerless TabControl Item -->
     <Style x:Key="HeaderlessTabItemStyle" TargetType="TabItem">
         <Setter Property="Visibility" Value="Collapsed" />
         <Setter Property="Height" Value="0" />
@@ -305,7 +566,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="5"
+                            CornerRadius="6"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter x:Name="RowContent"
                                           HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -317,9 +578,10 @@
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+                            <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="False">
-                            <Setter TargetName="RowContent" Property="Opacity" Value="0.42" />
+                            <Setter TargetName="RowContent" Property="Opacity" Value="0.45" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

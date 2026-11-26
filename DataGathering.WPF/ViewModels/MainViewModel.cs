@@ -6,6 +6,7 @@ using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Windows;
 
 namespace DataGathering.WPF.ViewModels;
 
@@ -25,6 +26,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly object _loadCtsSync = new();
     private readonly Dictionary<string, SensorSeriesViewModel> _sensorLookup = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _persistedHiddenSensors = new(StringComparer.Ordinal);
     private CancellationTokenSource? _activeLoadCts;
 
     private DateTime? _loadedRangeStart;
@@ -38,20 +40,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private SensorStatistics _temperatureStats = SensorStatistics.Empty;
     private SensorStatistics _humidityStats = SensorStatistics.Empty;
+    private SensorStatistics _illuminationStats = SensorStatistics.Empty;
+    private SensorStatistics _voltageStats = SensorStatistics.Empty;
+    private SensorStatistics _rssiStats = SensorStatistics.Empty;
 
     public TelemetrySummaryViewModel Summary { get; } = new();
     public ChartWorkspaceViewModel Chart { get; }
     public TelegramInspectorViewModel TelegramInspector { get; }
     public EnOceanWorkbenchViewModel EnOcean { get; }
+    public HelpCenterViewModel Help { get; } = new();
     public ObservableCollection<SensorSeriesViewModel> Sensors { get; } = new();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBleWorkspaceSelected))]
     [NotifyPropertyChangedFor(nameof(IsEnOceanWorkspaceSelected))]
+    [NotifyPropertyChangedFor(nameof(IsHelpWorkspaceSelected))]
     private int _selectedWorkspaceIndex;
 
     public bool IsBleWorkspaceSelected => SelectedWorkspaceIndex == 0;
     public bool IsEnOceanWorkspaceSelected => SelectedWorkspaceIndex == 1;
+    public bool IsHelpWorkspaceSelected => SelectedWorkspaceIndex == 2;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsTodaySelected))]
@@ -75,6 +83,41 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _syncIndicatorTooltip = string.Empty;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSidebarCollapsed))]
+    private bool _isSidebarExpanded = true;
+
+    public bool IsSidebarCollapsed => !IsSidebarExpanded;
+
+    [ObservableProperty]
+    private bool _isHelpDrawerOpen;
+
+    [ObservableProperty]
+    private bool _isDemoMode;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ThemeLabel))]
+    [NotifyPropertyChangedFor(nameof(ThemeTooltip))]
+    private AppThemePreference _themePreference = AppThemePreference.System;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSensorSearchText))]
+    private string _sensorSearchText = string.Empty;
+
+    [ObservableProperty]
+    private string? _soloSensorAddress;
+
+    public bool HasSensorSearchText => !string.IsNullOrWhiteSpace(SensorSearchText);
+
+    public string ThemeLabel => ThemePreference switch
+    {
+        AppThemePreference.Dark => "Dark",
+        AppThemePreference.Light => "Light",
+        _ => "Auto"
+    };
+
+    public string ThemeTooltip => $"Appearance: {ThemeLabel} (click to cycle System → Dark → Light)";
+
     public bool IsTodaySelected => SelectedRange is DataRange.Today or DataRange.Last24Hours;
     public bool IsWeekSelected => SelectedRange == DataRange.ThisWeek;
     public bool IsAllDataSelected => SelectedRange == DataRange.All;
@@ -91,7 +134,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         IShellService? shellService = null,
         TimeProvider? timeProvider = null,
         TimeSpan? pollInterval = null,
-        ICoreServiceClient? coreServiceClient = null)
+        ICoreServiceClient? coreServiceClient = null,
+        ICsvExportService? csvExportService = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(decoder);
@@ -112,15 +156,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DateTime localToday = _timeProvider.GetLocalNow().DateTime.Date;
         _customRange = (localToday.AddDays(-1), localToday.AddDays(1).AddSeconds(-1), localToday.AddDays(1));
 
-        EnOcean = new EnOceanWorkbenchViewModel(coreServiceClient, dispatcher);
-        TelegramInspector = new TelegramInspectorViewModel(dispatcher);
+        EnOcean = new EnOceanWorkbenchViewModel(
+            coreServiceClient,
+            dispatcher,
+            csvExportService: csvExportService,
+            openSetupGuide: () => OpenHelpTopic("2"));
+
+        TelegramInspector = new TelegramInspectorViewModel(dispatcher, csvExportService);
+
         Chart = new ChartWorkspaceViewModel(
             xAxisTime,
             yAxisTemperature,
             yAxisHumidity,
             LoadDataAsync,
             LoadCustomRangeAsync,
-            ToggleInspectorDrawer);
+            ToggleInspectorDrawer,
+            loadSampleData: LoadDemoData,
+            openGuide: () => OpenHelpTopic("0"));
+
         Chart.SelectedRange = _selectedRange;
         Chart.CustomFromDate = _customRange.StartInclusive.Date;
         Chart.CustomFromTimeText = "00:00:00";
@@ -128,6 +181,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Chart.CustomToTimeText = "23:59:59";
         Chart.ActiveRangeSummary = $"Today ({localToday:yyyy-MM-dd})";
         Chart.IsInspectorVisible = TelegramInspector.IsExpanded;
+        Chart.IsWorkspaceActive = IsBleWorkspaceSelected;
+
+        Summary.ActiveRangeLabel = Chart.ActiveRangeSummary;
+        Summary.SetActiveChannel(Chart.SelectedTabIndex);
+        Summary.ConfigureChannelCallback(channelIndex =>
+        {
+            SelectedWorkspaceIndex = 0;
+            Chart.SelectedTabIndex = channelIndex;
+        });
+
+        Chart.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ChartWorkspaceViewModel.SelectedTabIndex))
+                Summary.SetActiveChannel(Chart.SelectedTabIndex);
+            else if (args.PropertyName == nameof(ChartWorkspaceViewModel.ActiveRangeSummary))
+                Summary.ActiveRangeLabel = Chart.ActiveRangeSummary;
+        };
 
         TelegramInspector.PropertyChanged += (_, args) =>
         {
@@ -135,8 +205,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 Chart.IsInspectorVisible = TelegramInspector.IsExpanded;
         };
 
+        _themePreference = ThemePaletteManager.CurrentPreference;
+        ThemePaletteManager.ThemeApplied += OnThemeApplied;
+
         _dbPath = _repository.DatabasePath;
         _syncIndicatorTooltip = $"SQLite DB: {_dbPath}";
+    }
+
+    partial void OnSelectedWorkspaceIndexChanged(int value)
+    {
+        Chart.IsWorkspaceActive = value == 0;
+    }
+
+    private void OnThemeApplied(bool isLightTheme)
+    {
+        _ = _dispatcher.InvokeAsync(() =>
+        {
+            for (int i = 0; i < Sensors.Count; i++)
+                Sensors[i].RefreshThemeBrush();
+        });
+    }
+
+    partial void OnSensorSearchTextChanged(string value)
+    {
+        string query = value?.Trim() ?? string.Empty;
+        for (int i = 0; i < Sensors.Count; i++)
+        {
+            SensorSeriesViewModel s = Sensors[i];
+            s.IsVisibleInSidebar = string.IsNullOrEmpty(query)
+                || s.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.DeviceProfile.Contains(query, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     private void ToggleInspectorDrawer()
@@ -165,6 +264,91 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SelectEnOceanWorkspace() => SelectedWorkspaceIndex = 1;
 
+    [RelayCommand]
+    private void SelectHelpWorkspace() => SelectedWorkspaceIndex = 2;
+
+    [RelayCommand]
+    private void ToggleSidebar() => IsSidebarExpanded = !IsSidebarExpanded;
+
+    [RelayCommand]
+    private void ToggleHelpDrawer() => IsHelpDrawerOpen = !IsHelpDrawerOpen;
+
+    [RelayCommand]
+    private void CloseHelpDrawer() => IsHelpDrawerOpen = false;
+
+    [RelayCommand]
+    private void CycleTheme()
+    {
+        AppThemePreference next = ThemePreference switch
+        {
+            AppThemePreference.System => AppThemePreference.Dark,
+            AppThemePreference.Dark => AppThemePreference.Light,
+            _ => AppThemePreference.System
+        };
+        ThemePreference = next;
+        ThemePaletteManager.SetThemePreference(next);
+    }
+
+    [RelayCommand]
+    private void ClearSensorSearch() => SensorSearchText = string.Empty;
+
+    [RelayCommand]
+    private void OpenHelpTopic(string? sectionIndexText)
+    {
+        if (int.TryParse(sectionIndexText, out int sectionIndex))
+            Help.SelectedSectionIndex = Math.Clamp(sectionIndex, 0, 4);
+        SelectedWorkspaceIndex = 2;
+    }
+
+    [RelayCommand]
+    private void LoadDemoData()
+    {
+        DateTime now = _timeProvider.GetLocalNow().DateTime;
+        DecodedSensorBatch sample = SampleTelemetryGenerator.GenerateSampleBatch(now);
+
+        IsDemoMode = true;
+        SelectedWorkspaceIndex = 0;
+        SoloSensorAddress = null;
+        _persistedHiddenSensors.Clear();
+
+        TelegramInspector.ReplaceAll(sample.Telegrams);
+        Chart.ChartItemsTemperature.ReplaceAll(sample.Temperatures);
+        Chart.ChartItemsHumidity.ReplaceAll(sample.Humidities);
+        Chart.ChartItemsIllumination.ReplaceAll(sample.Illuminations);
+        Chart.ChartItemsVoltage.ReplaceAll(sample.Voltages);
+        Chart.ChartItemsRssi.ReplaceAll(sample.Rssis);
+        Chart.NotifyDataCountsChanged();
+
+        ReplaceSensors(sample.Sensors, now);
+
+        _temperatureStats = sample.TemperatureStats;
+        _humidityStats = sample.HumidityStats;
+        _illuminationStats = sample.IlluminationStats;
+        _voltageStats = sample.VoltageStats;
+        _rssiStats = sample.RssiStats;
+
+        Summary.Update(
+            _temperatureStats,
+            _humidityStats,
+            _illuminationStats,
+            _voltageStats,
+            TotalDatasetPoints(),
+            Sensors.Count,
+            now);
+
+        Chart.ActiveRangeSummary = "Sample 24h Dataset (In-Memory)";
+        StatusText = $"Sample Mode · {sample.Temperatures.Count:N0} pts";
+        SyncIndicatorText = "Sample Preview";
+        SyncIndicatorTooltip = "Viewing in-memory sample telemetry. Your SQLite database is untouched.";
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task ExitDemoModeAsync()
+    {
+        IsDemoMode = false;
+        return LoadDataAsync(SelectedRange);
+    }
+
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task TodayAsync() => LoadDataAsync(DataRange.Today);
 
@@ -175,18 +359,71 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private Task AllDataAsync() => LoadDataAsync(DataRange.All);
 
     [RelayCommand(AllowConcurrentExecutions = true)]
-    private Task RefreshAsync() => LoadDataAsync(SelectedRange);
+    private Task RefreshAsync()
+    {
+        IsDemoMode = false;
+        return LoadDataAsync(SelectedRange);
+    }
 
     [RelayCommand]
     private void ShowAllSensors()
     {
+        SoloSensorAddress = null;
+        _persistedHiddenSensors.Clear();
         for (int i = 0; i < Sensors.Count; i++)
             Sensors[i].IsVisible = true;
         Chart.ClearHiddenSeries();
     }
 
     [RelayCommand]
+    private void HideAllSensors()
+    {
+        SoloSensorAddress = null;
+        for (int i = 0; i < Sensors.Count; i++)
+        {
+            _persistedHiddenSensors.Add(Sensors[i].DeviceAddress);
+            Sensors[i].IsVisible = false;
+        }
+    }
+
+    private void SoloSensor(SensorSeriesViewModel target)
+    {
+        if (string.Equals(SoloSensorAddress, target.DeviceAddress, StringComparison.Ordinal))
+        {
+            ShowAllSensors();
+            return;
+        }
+
+        SoloSensorAddress = target.DeviceAddress;
+        _persistedHiddenSensors.Clear();
+        for (int i = 0; i < Sensors.Count; i++)
+        {
+            SensorSeriesViewModel s = Sensors[i];
+            bool keep = string.Equals(s.DeviceAddress, target.DeviceAddress, StringComparison.Ordinal);
+            if (!keep)
+                _persistedHiddenSensors.Add(s.DeviceAddress);
+            s.IsVisible = keep;
+        }
+    }
+
+    [RelayCommand]
     private void OpenDatabaseFolder() => _shellService.RevealFileInExplorer(DbPath);
+
+    [RelayCommand]
+    private void CopyDatabasePath()
+    {
+        if (string.IsNullOrWhiteSpace(DbPath))
+            return;
+        try
+        {
+            Clipboard.SetText(DbPath);
+            StatusText = "Copied DB path to clipboard";
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Clipboard copy failed: {0}", ex.Message);
+        }
+    }
 
     public Task LoadCustomRangeAsync(DateTime fromInclusive, DateTime toInclusive)
     {
@@ -217,6 +454,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             await _dispatcher.InvokeAsync(() =>
             {
+                IsDemoMode = false;
                 SelectedRange = range;
                 Chart.SelectedRange = range;
                 IsLoading = true;
@@ -272,7 +510,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public async Task PollForNewDataAsync(CancellationToken cancellationToken = default)
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if (Volatile.Read(ref _disposed) != 0 || IsDemoMode)
             return;
         if (Interlocked.CompareExchange(ref _isPolling, 1, 0) != 0)
             return;
@@ -288,6 +526,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (!await _dataLock.WaitAsync(0, token).ConfigureAwait(false))
                 return;
             lockAcquired = true;
+
+            if (IsDemoMode)
+                return;
 
             DataRange currentRange = SelectedRange;
             (DateTime? startInclusive, DateTime? endExclusive) = GetRangeBounds(currentRange);
@@ -339,6 +580,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 TelegramInspector.AppendRange(decoded.Telegrams);
                 Chart.ChartItemsTemperature.AddRange(decoded.Temperatures);
                 Chart.ChartItemsHumidity.AddRange(decoded.Humidities);
+                Chart.ChartItemsIllumination.AddRange(decoded.Illuminations);
+                Chart.ChartItemsVoltage.AddRange(decoded.Voltages);
+                Chart.ChartItemsRssi.AddRange(decoded.Rssis);
 
                 Chart.NotifyDataCountsChanged();
 
@@ -346,11 +590,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
                 _temperatureStats = _temperatureStats.Merge(decoded.TemperatureStats);
                 _humidityStats = _humidityStats.Merge(decoded.HumidityStats);
+                _illuminationStats = _illuminationStats.Merge(decoded.IlluminationStats);
+                _voltageStats = _voltageStats.Merge(decoded.VoltageStats);
+                _rssiStats = _rssiStats.Merge(decoded.RssiStats);
+
                 Summary.Update(
                     _temperatureStats,
                     _humidityStats,
-                    Chart.ChartItemsTemperature.Count,
-                    Chart.ChartItemsHumidity.Count,
+                    _illuminationStats,
+                    _voltageStats,
+                    TotalDatasetPoints(),
                     Sensors.Count,
                     now);
 
@@ -406,17 +655,25 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             TelegramInspector.ReplaceAll(decoded.Telegrams);
             Chart.ChartItemsTemperature.ReplaceAll(decoded.Temperatures);
             Chart.ChartItemsHumidity.ReplaceAll(decoded.Humidities);
+            Chart.ChartItemsIllumination.ReplaceAll(decoded.Illuminations);
+            Chart.ChartItemsVoltage.ReplaceAll(decoded.Voltages);
+            Chart.ChartItemsRssi.ReplaceAll(decoded.Rssis);
             Chart.NotifyDataCountsChanged();
 
             ReplaceSensors(decoded.Sensors, updateTimestamp);
 
             _temperatureStats = decoded.TemperatureStats;
             _humidityStats = decoded.HumidityStats;
+            _illuminationStats = decoded.IlluminationStats;
+            _voltageStats = decoded.VoltageStats;
+            _rssiStats = decoded.RssiStats;
+
             Summary.Update(
                 _temperatureStats,
                 _humidityStats,
-                Chart.ChartItemsTemperature.Count,
-                Chart.ChartItemsHumidity.Count,
+                _illuminationStats,
+                _voltageStats,
+                TotalDatasetPoints(),
                 Sensors.Count,
                 updateTimestamp);
 
@@ -431,6 +688,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _lastSeenId = watermark;
     }
 
+    private int TotalDatasetPoints() => Math.Max(
+        Math.Max(Chart.ChartItemsTemperature.Count, Chart.ChartItemsHumidity.Count),
+        Math.Max(Chart.ChartItemsIllumination.Count, Math.Max(Chart.ChartItemsVoltage.Count, Chart.ChartItemsRssi.Count)));
+
     private void ReplaceSensors(IReadOnlyList<SensorSummaryInfo> discoveredSensors, DateTime now)
     {
         Sensors.Clear();
@@ -441,6 +702,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void RegisterOrUpdateSensors(IReadOnlyList<SensorSummaryInfo> discoveredSensors, DateTime now)
     {
+        string searchQuery = SensorSearchText?.Trim() ?? string.Empty;
+
         for (int i = 0; i < discoveredSensors.Count; i++)
         {
             SensorSummaryInfo info = discoveredSensors[i];
@@ -454,7 +717,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 info,
                 Sensors.Count,
                 now,
-                (vm, visible) => Chart.SetSeriesVisibility(vm.DeviceAddress, visible));
+                (vm, visible) =>
+                {
+                    if (visible)
+                        _persistedHiddenSensors.Remove(vm.DeviceAddress);
+                    else
+                        _persistedHiddenSensors.Add(vm.DeviceAddress);
+                    Chart.SetSeriesVisibility(vm.DeviceAddress, visible);
+                },
+                SoloSensor);
+
+            if (_persistedHiddenSensors.Contains(info.DeviceAddress))
+            {
+                sensorVm.IsVisible = false;
+                Chart.SetSeriesVisibility(info.DeviceAddress, false);
+            }
+
+            if (!string.IsNullOrEmpty(searchQuery))
+            {
+                sensorVm.IsVisibleInSidebar =
+                    sensorVm.DisplayName.Contains(searchQuery, StringComparison.OrdinalIgnoreCase)
+                    || sensorVm.DeviceProfile.Contains(searchQuery, StringComparison.OrdinalIgnoreCase);
+            }
+
             _sensorLookup.Add(info.DeviceAddress, sensorVm);
             Sensors.Add(sensorVm);
         }
@@ -586,6 +871,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
+        ThemePaletteManager.ThemeApplied -= OnThemeApplied;
         _timerService.Dispose();
         EnOcean.Dispose();
         TelegramInspector.Dispose();

@@ -9,21 +9,15 @@
 
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
-            <!-- Row 0: Fixed 44px Fluent Command Ribbon -->
             <RowDefinition Height="44" />
-            <!-- Row 1: Dedicated Dismissible Fluent InfoBar (wraps cleanly, NEVER breaks splitters) -->
             <RowDefinition Height="Auto" />
-            <!-- Row 2: Multi-Dongle Cards Strip -->
             <RowDefinition Height="Auto" />
-            <!-- Row 3: Main Virtualized DataGrid + Right EEP Inspector -->
             <RowDefinition x:Name="TelegramsRow" Height="*" MinHeight="150" />
-            <!-- Row 4: Tactile Horizontal GridSplitter (always accessible when drawer is open) -->
             <RowDefinition Height="Auto" />
-            <!-- Row 5: Collapsible Bi-Directional ERP1/ERP2/ESP3 Transmit Studio -->
-            <RowDefinition x:Name="TransmitStudioRow" Height="190" MinHeight="110" MaxHeight="420" />
+            <RowDefinition x:Name="TransmitStudioRow" Height="204" MinHeight="115" MaxHeight="420" />
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Crisp 44px Top Ribbon (Grid-based so controls NEVER collide or overflow) -->
+        <!-- Row 0: Fluent Command Ribbon -->
         <Border Grid.Row="0"
                 Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
@@ -36,7 +30,6 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left: Compact Service Pill + Scan + Live Counters -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Border CornerRadius="12"
                             Padding="8,3"
@@ -63,8 +56,7 @@
                             </Ellipse>
                             <TextBlock Text="{Binding ServicePillText}"
                                        Style="{StaticResource TabularValueTextStyle}"
-                                       FontSize="11.5"
-                                       FontWeight="SemiBold" />
+                                       FontSize="11.5" FontWeight="SemiBold" />
                         </StackPanel>
                     </Border>
 
@@ -87,10 +79,9 @@
                     <TextBlock Text="TX" Style="{StaticResource MutedLabelTextStyle}" Margin="0,0,4,0" />
                     <TextBlock Text="{Binding TxCountDisplay, StringFormat={}{0:N0}}"
                                Style="{StaticResource TabularValueTextStyle}"
-                               FontSize="11.5" FontWeight="SemiBold" Margin="0,0,10,0" />
+                               FontSize="11.5" FontWeight="SemiBold" Margin="0,0,8,0" />
                 </StackPanel>
 
-                <!-- Center: Collapsible Android Sync telemetry (trims gracefully on narrow screens) -->
                 <TextBlock Grid.Column="1"
                            Text="{Binding AndroidSyncSummary}"
                            Style="{StaticResource MutedLabelTextStyle}"
@@ -100,26 +91,36 @@
                            Margin="4,0,8,0"
                            VerticalAlignment="Center" />
 
-                <!-- Right: Dongle Filter + Live Search + Pause + Clear + Inspector Toggle -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ComboBox Width="130" Height="26" FontSize="11.5" Margin="0,0,6,0"
+                    <ComboBox Width="112" Height="25" FontSize="11" Margin="0,0,4,0"
                               ItemsSource="{Binding DongleFilterOptions}"
                               SelectedItem="{Binding SelectedDongleFilter}" />
 
-                    <TextBox Width="150" Height="26" FontSize="11.5" Padding="7,0"
-                             VerticalContentAlignment="Center" Margin="0,0,6,0"
+                    <TextBox Width="124" Height="25" FontSize="11" Padding="6,0"
+                             VerticalContentAlignment="Center" Margin="0,0,4,0"
                              Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
-                             ToolTip="Filter by Sender ID, EEP profile, RORG, summary, or hex" />
+                             ToolTip="Filter by Sender ID, EEP profile, RORG, summary, or hex (debounced)" />
 
-                    <ToggleButton Content="Pause"
+                    <ToggleButton Content="Pause" Height="25" Padding="7,0" FontSize="11"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
-                                  IsChecked="{Binding IsCapturePaused}" />
+                                  IsChecked="{Binding IsCapturePaused}"
+                                  ToolTip="Pause live packet appending while keeping counters active" />
 
-                    <Button Content="Clear"
+                    <ToggleButton Content="Auto" Height="25" Padding="7,0" FontSize="11"
+                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
+                                  IsChecked="{Binding IsAutoScrollEnabled}"
+                                  ToolTip="Auto-scroll to latest incoming telegram" />
+
+                    <Button Content="Clear" Height="25" Padding="6,0" FontSize="11"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Command="{Binding ClearLogCommand}" />
 
-                    <ToggleButton Content="Inspector"
+                    <Button Content="CSV" Height="25" Padding="6,0" FontSize="11"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding ExportCsvCommand}"
+                            ToolTip="Export displayed EnOcean telegrams to CSV" />
+
+                    <ToggleButton Content="Inspector" Height="25" Padding="7,0" FontSize="11"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding IsInspectorExpanded}"
                                   ToolTip="Show / Hide Packet &amp; EEP Inspector Pane" />
@@ -127,7 +128,7 @@
             </Grid>
         </Border>
 
-        <!-- Row 1: Modern Fluent InfoBar Notification Banner (non-blocking, wraps cleanly, dismissible) -->
+        <!-- Row 1: Dismissible Fluent InfoBar Notification Banner -->
         <Border Grid.Row="1"
                 Padding="12,7"
                 BorderThickness="0,0,0,1"
@@ -155,7 +156,6 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Severity Dot -->
                 <Ellipse Grid.Column="0" Width="8" Height="8" Margin="0,4,10,0" VerticalAlignment="Top">
                     <Ellipse.Style>
                         <Style TargetType="Ellipse">
@@ -172,15 +172,18 @@
                     </Ellipse.Style>
                 </Ellipse>
 
-                <!-- Wrapping Title + Message (strictly constrained to * column) -->
                 <TextBlock Grid.Column="1" TextWrapping="Wrap" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,12,0">
                     <Run Text="{Binding NotificationTitle, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource LiveValueBrush}" />
                     <Run Text="  " />
                     <Run Text="{Binding NotificationMessage, Mode=OneWay}" Foreground="{DynamicResource MutedLabelBrush}" />
                 </TextBlock>
 
-                <!-- Inline Retry + Dismiss Buttons -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Setup Guide"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Height="24"
+                            Margin="0,0,4,0"
+                            Command="{Binding OpenSetupGuideCommand}" />
                     <Button Content="Retry"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Height="24"
@@ -196,153 +199,95 @@
             </Grid>
         </Border>
 
-        <!-- Row 2: Multi-Dongle Horizontal Strip -->
+        <!-- Row 2: Compact Active Target Dongle Bar (hidden when no dongles are attached) -->
         <Border Grid.Row="2"
-                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="10,6"
-                MaxHeight="74">
-            <Grid>
-                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding Dongles}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type vm:DongleCardViewModel}">
-                                <Border CornerRadius="6"
-                                        Padding="10,5"
-                                        Margin="0,0,8,0"
-                                        MinWidth="220"
-                                        BorderThickness="1"
-                                        Cursor="Hand">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorSecondaryBrush}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource DividerStrokeColorDefaultBrush}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                                    <Setter Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <Border.InputBindings>
-                                        <MouseBinding MouseAction="LeftClick"
-                                                      Command="{Binding DataContext.SelectDongleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                      CommandParameter="{Binding}" />
-                                    </Border.InputBindings>
-                                    <Grid>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto" />
-                                            <RowDefinition Height="Auto" />
-                                        </Grid.RowDefinitions>
-                                        <DockPanel Grid.Row="0" LastChildFill="False">
-                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                    <Ellipse.Style>
-                                                        <Style TargetType="Ellipse">
-                                                            <Setter Property="Fill" Value="{DynamicResource BusySyncDotBrush}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsStreaming}" Value="True">
-                                                                    <Setter Property="Fill" Value="{DynamicResource LiveSyncDotBrush}" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Ellipse.Style>
-                                                </Ellipse>
-                                                <TextBlock Text="{Binding SerialNumber}"
-                                                           Style="{StaticResource TabularValueTextStyle}"
-                                                           FontSize="12" FontWeight="SemiBold" />
-                                                <Border CornerRadius="3" Padding="5,1" Margin="6,0,0,0"
-                                                        Background="{DynamicResource ControlFillColorDefaultBrush}">
-                                                    <TextBlock Text="{Binding DeviceFamily}" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
-                                                </Border>
-                                            </StackPanel>
-
-                                            <Button DockPanel.Dock="Right"
-                                                    Style="{StaticResource CompactToolbarButtonStyle}"
-                                                    Height="20" MinWidth="38" FontSize="10" Padding="5,0" Margin="8,0,0,0"
-                                                    Command="{Binding DataContext.ToggleDongleStreamingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}">
-                                                <Button.Content>
-                                                    <TextBlock>
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Text" Value="Start" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsStreaming}" Value="True">
-                                                                        <Setter Property="Text" Value="Stop" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </Button.Content>
-                                            </Button>
-                                        </DockPanel>
-
-                                        <DockPanel Grid.Row="1" Margin="0,3,0,0" LastChildFill="False">
-                                            <TextBlock DockPanel.Dock="Left"
-                                                       Text="{Binding BandAndProtocol}"
-                                                       Style="{StaticResource MutedLabelTextStyle}"
-                                                       FontSize="10.5" />
-                                            <TextBlock DockPanel.Dock="Right"
-                                                       Text="{Binding MetaLine, Mode=OneWay}"
-                                                       Style="{StaticResource MutedLabelTextStyle}"
-                                                       Typography.NumeralAlignment="Tabular"
-                                                       FontSize="10.5" Margin="10,0,0,0" />
-                                        </DockPanel>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-
-                <TextBlock Text="No FTDI EnOcean USB dongles detected — plug in USB 300 / 310 / 400J / 500U / 515 / EOP 350 and click Scan USB"
-                           FontSize="11.5" Margin="4,4" TextTrimming="CharacterEllipsis">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource MutedLabelTextStyle}">
+                Padding="12,5">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorBaseBrush}" />
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding SelectedDongle}" Value="{x:Null}">
                             <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Dongles.Count}" Value="0">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </Grid>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="ACTIVE DONGLE" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,8,0" />
+                    <TextBlock Text="{Binding TargetDongleSummary, Mode=OneWay}"
+                               Style="{StaticResource TabularValueTextStyle}"
+                               FontSize="11.5" FontWeight="SemiBold" />
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SelectedDongle.BandAndProtocol, Mode=OneWay, FallbackValue=''}"
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               FontSize="11" Margin="0,0,10,0" />
+                    <TextBlock Text="{Binding SelectedDongle.MetaLine, Mode=OneWay, FallbackValue=''}"
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               Typography.NumeralAlignment="Tabular"
+                               FontSize="11" Margin="0,0,10,0" />
+                    <Button Height="23" Padding="10,0" FontSize="11"
+                            Command="{Binding ToggleDongleStreamingCommand}"
+                            CommandParameter="{Binding SelectedDongle}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SubtleActionButtonStyle}">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedDongle}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <TextBlock>
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Start Streaming" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedDongle.IsStreaming}" Value="True">
+                                            <Setter Property="Text" Value="Stop Streaming" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
         </Border>
 
-        <!-- Row 3: Live Virtualized DataGrid + Always-Accessible Vertical GridSplitter + Collapsible EEP Inspector -->
+        <!-- Row 3: Virtualized DataGrid + Vertical GridSplitter + EEP Inspector -->
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="TelegramsCol" Width="*" MinWidth="260" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition x:Name="EepInspectorCol" Width="310" MinWidth="210" MaxWidth="520" />
+                <ColumnDefinition x:Name="EepInspectorCol" Width="320" MinWidth="220" MaxWidth="520" />
             </Grid.ColumnDefinitions>
 
-            <!-- High-Performance Virtualized DataGrid (bounded inside Col 0 with clean scrollbars) -->
             <Grid Grid.Column="0" ClipToBounds="True">
-                <DataGrid BorderThickness="0"
+                <DataGrid x:Name="TelegramsGrid"
+                          BorderThickness="0"
                           AutoGenerateColumns="False"
                           IsReadOnly="True"
                           CanUserAddRows="False"
                           CanUserDeleteRows="False"
+                          CanUserSortColumns="False"
                           SelectionMode="Single"
                           HeadersVisibility="Column"
                           GridLinesVisibility="Horizontal"
+                          RowHeight="26"
                           EnableRowVirtualization="True"
                           EnableColumnVirtualization="True"
                           VirtualizingPanel.IsVirtualizing="True"
                           VirtualizingPanel.VirtualizationMode="Recycling"
+                          VirtualizingPanel.ScrollUnit="Item"
                           ScrollViewer.IsDeferredScrollingEnabled="True"
+                          ScrollViewer.CanContentScroll="True"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
                           ScrollViewer.VerticalScrollBarVisibility="Auto"
                           FontSize="11.5"
@@ -392,14 +337,18 @@
                     </DataGrid.Columns>
                 </DataGrid>
 
-                <!-- Non-hit-testable empty state overlay (never blocks clicking or resizing) -->
-                <TextBlock Text="Waiting for EnOcean ERP1 / ERP2 / ESP3 telegrams…"
-                           IsHitTestVisible="False"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           FontSize="12">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource MutedLabelTextStyle}">
+                <!-- Helpful 4-step empty state overlay -->
+                <Border IsHitTestVisible="False"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        MaxWidth="420"
+                        Padding="18,14"
+                        CornerRadius="8"
+                        Background="{DynamicResource CardSurfaceBrush}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="1">
+                    <Border.Style>
+                        <Style TargetType="Border">
                             <Setter Property="Visibility" Value="Collapsed" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding DisplayedTelegrams.Count}" Value="0">
@@ -407,16 +356,27 @@
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
-                    </TextBlock.Style>
-                </TextBlock>
+                    </Border.Style>
+                    <StackPanel>
+                        <TextBlock Text="Waiting for EnOcean ERP1 / ERP2 / ESP3 telegrams"
+                                   FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource LiveValueBrush}"
+                                   Margin="0,0,0,8" />
+                        <TextBlock Text="1. Confirm CoreService status at top-left is Connected." Style="{StaticResource MutedLabelTextStyle}" Margin="0,0,0,3" />
+                        <TextBlock Text="2. Plug in an EnOcean USB dongle and click Start in the sidebar." Style="{StaticResource MutedLabelTextStyle}" Margin="0,0,0,3" />
+                        <TextBlock Text="3. Press a physical EnOcean switch / trigger a sensor teach-in." Style="{StaticResource MutedLabelTextStyle}" Margin="0,0,0,3" />
+                        <TextBlock Text="4. Or send a test packet from the Transmit Studio below." Style="{StaticResource MutedLabelTextStyle}" />
+                    </StackPanel>
+                </Border>
             </Grid>
 
-            <!-- Tactile Fluent Vertical GridSplitter (Panel.ZIndex=20, explicit Columns + PreviousAndNext) -->
-            <GridSplitter Grid.Column="1"
+            <GridSplitter x:Name="EepInspectorSplitter"
+                          Grid.Column="1"
                           Style="{StaticResource FluentVerticalSplitterStyle}"
+                          DragCompleted="OnEepInspectorSplitterDragCompleted"
                           Visibility="{Binding IsInspectorExpanded, Converter={StaticResource BoolToVis}}" />
 
-            <!-- Right DolphinView-Style EEP & Packet Inspector -->
+            <!-- Right Packet & EEP Inspector -->
             <Border Grid.Column="2"
                     Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
                     Padding="10,8"
@@ -426,14 +386,23 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Text="PACKET &amp; EEP INSPECTOR" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,6" />
 
+                    <!-- Plain-English Packet Guidance Callout -->
+                    <Border Grid.Row="1" Style="{StaticResource TipCalloutBorderStyle}" Padding="8,6" Margin="0,0,0,8">
+                        <TextBlock Text="{Binding SelectedPacketGuidance, Mode=OneWay}"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource LiveValueBrush}"
+                                   TextWrapping="Wrap" />
+                    </Border>
+
                     <!-- EEP Profile Assignment -->
-                    <StackPanel Grid.Row="1" Margin="0,0,0,8">
+                    <StackPanel Grid.Row="2" Margin="0,0,0,8">
                         <TextBlock Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,3" TextTrimming="CharacterEllipsis">
                             <Run Text="Assign EEP to Sender " />
                             <Run Text="{Binding SelectedTelegram.SenderHex, Mode=OneWay, FallbackValue=—}" Foreground="{DynamicResource LiveValueBrush}" FontWeight="SemiBold" />
@@ -457,21 +426,33 @@
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
                             <Button Grid.Column="1" Content="Apply" Margin="4,0,0,0"
-                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Style="{StaticResource SubtleActionButtonStyle}"
+                                    Height="26" Padding="10,0"
                                     Command="{Binding AssignSelectedEepProfileCommand}" />
                         </Grid>
                     </StackPanel>
 
                     <!-- Decoded Physical Fields Grid -->
-                    <DataGrid Grid.Row="2"
+                    <DataGrid Grid.Row="3"
+                              BorderThickness="0"
                               AutoGenerateColumns="False"
                               IsReadOnly="True"
                               CanUserAddRows="False"
+                              CanUserDeleteRows="False"
+                              CanUserSortColumns="False"
                               HeadersVisibility="Column"
                               GridLinesVisibility="Horizontal"
+                              RowHeight="26"
                               EnableRowVirtualization="True"
+                              EnableColumnVirtualization="True"
+                              VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling"
+                              VirtualizingPanel.ScrollUnit="Item"
+                              ScrollViewer.IsDeferredScrollingEnabled="True"
+                              ScrollViewer.CanContentScroll="True"
                               ScrollViewer.HorizontalScrollBarVisibility="Auto"
                               FontSize="11.5"
+                              Typography.NumeralAlignment="Tabular"
                               ItemsSource="{Binding SelectedPacketFields}">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Field" Binding="{Binding Name, Mode=OneWay}" Width="110" />
@@ -480,20 +461,29 @@
                         </DataGrid.Columns>
                     </DataGrid>
 
-                    <!-- Raw ESP3 Frame Footer -->
-                    <StackPanel Grid.Row="3" Margin="0,6,0,0">
-                        <TextBlock Text="RAW ESP3 FRAME" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,2" />
+                    <!-- Raw ESP3 Frame Footer + Copy Hex -->
+                    <StackPanel Grid.Row="4" Margin="0,6,0,0">
+                        <DockPanel Margin="0,0,0,3">
+                            <Button DockPanel.Dock="Right"
+                                    Content="Copy Hex"
+                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="20" FontSize="10" Padding="6,0"
+                                    Command="{Binding CopySelectedRawFrameCommand}"
+                                    IsEnabled="{Binding HasSelectedTelegram, Mode=OneWay}" />
+                            <TextBlock Text="RAW ESP3 FRAME" Style="{StaticResource SectionHeaderTextStyle}" />
+                        </DockPanel>
                         <TextBox IsReadOnly="True" FontFamily="Consolas" FontSize="10.5"
-                                 TextWrapping="Wrap" MaxHeight="44" VerticalScrollBarVisibility="Auto"
+                                 TextWrapping="Wrap" MaxHeight="48" VerticalScrollBarVisibility="Auto"
                                  Text="{Binding SelectedTelegram.RawFrameHex, Mode=OneWay}" />
                     </StackPanel>
                 </Grid>
             </Border>
         </Grid>
 
-        <!-- Row 4: Tactile Fluent Horizontal GridSplitter (Panel.ZIndex=20, explicit Rows + PreviousAndNext) -->
-        <GridSplitter Grid.Row="4"
+        <GridSplitter x:Name="TransmitStudioSplitter"
+                      Grid.Row="4"
                       Style="{StaticResource FluentHorizontalSplitterStyle}"
+                      DragCompleted="OnTransmitStudioSplitterDragCompleted"
                       Visibility="{Binding IsTransmitDrawerExpanded, Converter={StaticResource BoolToVis}}" />
 
         <!-- Row 5: Bi-Directional ERP1 / ERP2 / ESP3 Command Studio -->
@@ -508,7 +498,6 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <!-- Studio Header Bar (Grid-based so status pill NEVER overlaps tabs) -->
                 <Grid Grid.Row="0" Margin="10,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -553,7 +542,6 @@
                                      CommandParameter="2" />
                     </StackPanel>
 
-                    <!-- Trimmed Last Command Feedback (never overflows or covers tabs!) -->
                     <TextBlock Grid.Column="1"
                                Text="{Binding LastCommandResultText}"
                                ToolTip="{Binding LastCommandResultText}"
@@ -576,108 +564,139 @@
                     </TextBlock>
 
                     <CheckBox Grid.Column="2" Content="Await RESP" IsChecked="{Binding AwaitEsp3Response}"
-                              FontSize="11" VerticalAlignment="Center" />
+                              FontSize="11" VerticalAlignment="Center"
+                              ToolTip="Wait for the USB dongle's ESP3 Response acknowledgement packet (recommended)" />
                 </Grid>
 
-                <!-- Scrollable Studio Body Tabs -->
                 <ScrollViewer Grid.Row="1"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               Visibility="{Binding IsTransmitDrawerExpanded, Converter={StaticResource BoolToVis}}">
-                    <TabControl SelectedIndex="{Binding SelectedTransmitTabIndex}"
-                                BorderThickness="0,1,0,0"
-                                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                                Background="Transparent"
-                                Padding="12,8">
-                        <!-- Tab 0: ERP1 Transmit -->
-                        <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
-                            <WrapPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="EEP Preset" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <ComboBox Width="250" Height="26" FontSize="11"
-                                              ItemsSource="{Binding Erp1Presets}"
-                                              SelectedItem="{Binding SelectedErp1Preset}"
-                                              DisplayMemberPath="Name" />
-                                </StackPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="RORG (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <TextBox Width="60" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1RorgHex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="Payload (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <TextBox Width="180" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1PayloadHex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="Sender ID (4B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <TextBox Width="96" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1SenderIdHex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="Status" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <TextBox Width="48" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1StatusHex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="Optional (7B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <TextBox Width="140" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1OptionalHex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                                <Button Content="Send ERP1" Height="26" Margin="0,15,0,6" Padding="14,0"
-                                        Command="{Binding SendErp1Command}" />
-                            </WrapPanel>
-                        </TabItem>
+                    <StackPanel Margin="12,6,12,8">
+                        <TextBlock Text="{Binding ActiveTransmitTabHelp, Mode=OneWay}"
+                                   Style="{StaticResource MutedLabelTextStyle}"
+                                   FontSize="10.5"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,0,0,6" />
 
-                        <!-- Tab 1: ERP2 Transmit -->
-                        <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
-                            <WrapPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="ERP2 Telegram Type" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <ComboBox Width="136" Height="26" FontSize="11"
-                                              ItemsSource="{Binding AvailableErp2Types}"
-                                              SelectedItem="{Binding Erp2TelegramType}" />
+                        <TabControl SelectedIndex="{Binding SelectedTransmitTabIndex}"
+                                    BorderThickness="0,1,0,0"
+                                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                                    Background="Transparent"
+                                    Padding="0,8,0,0">
+                            <!-- Tab 0: ERP1 Transmit -->
+                            <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="EEP Preset" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <ComboBox Width="250" Height="26" FontSize="11"
+                                                      ItemsSource="{Binding Erp1Presets}"
+                                                      SelectedItem="{Binding SelectedErp1Preset}"
+                                                      DisplayMemberPath="Name" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="RORG (1B Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="76" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1RorgHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Payload (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="175" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1PayloadHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Sender ID (4B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="96" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1SenderIdHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Status (1B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="60" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1StatusHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Optional (7B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="138" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp1OptionalHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <Button Content="Send ERP1"
+                                                Style="{StaticResource AccentActionButtonStyle}"
+                                                Height="26" Margin="0,15,0,6" Padding="14,0"
+                                                Command="{Binding SendErp1Command}" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding Erp1ValidationError, Mode=OneWay}"
+                                               Foreground="{DynamicResource ErrorAccentBrush}"
+                                               FontSize="10.5"
+                                               Visibility="{Binding HasErp1Error, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="Originator ID (3/4/6B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <TextBox Width="125" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp2OriginatorIdHex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="Destination ID (opt 4B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <TextBox Width="125" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp2DestinationIdHex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                                <StackPanel Margin="0,0,10,6">
-                                    <TextBlock Text="Data Payload (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                    <TextBox Width="210" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp2PayloadHex, UpdateSourceTrigger=PropertyChanged}" />
-                                </StackPanel>
-                                <Button Content="Send ERP2" Height="26" Margin="0,15,0,6" Padding="14,0"
-                                        Command="{Binding SendErp2Command}" />
-                            </WrapPanel>
-                        </TabItem>
+                            </TabItem>
 
-                        <!-- Tab 2: ESP3 Common & Raw Commands -->
-                        <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
-                            <StackPanel>
-                                <WrapPanel>
-                                    <StackPanel Margin="0,0,10,6">
-                                        <TextBlock Text="ESP3 Common Command" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                        <ComboBox Width="230" Height="26" FontSize="11"
-                                                  ItemsSource="{Binding AvailableEsp3Commands}"
-                                                  SelectedItem="{Binding SelectedEsp3Command}"
-                                                  DisplayMemberPath="Name" />
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,10,6">
-                                        <TextBlock Text="Parameters (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                        <TextBox Width="180" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Esp3ParametersHex, UpdateSourceTrigger=PropertyChanged}" />
-                                    </StackPanel>
-                                    <StackPanel Margin="0,0,10,6">
-                                        <TextBlock Text="Or Raw ESP3 Frame (Hex, starts with 55)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                        <TextBox Width="240" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Esp3RawFrameHex, UpdateSourceTrigger=PropertyChanged}" />
-                                    </StackPanel>
-                                    <Button Content="Send ESP3" Height="26" Margin="0,15,0,6" Padding="14,0"
-                                            Command="{Binding SendEsp3CommandCommand}" />
-                                </WrapPanel>
-                                <TextBlock Text="{Binding SelectedEsp3Command.Description}"
-                                           Style="{StaticResource MutedLabelTextStyle}"
-                                           FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0" />
-                            </StackPanel>
-                        </TabItem>
-                    </TabControl>
+                            <!-- Tab 1: ERP2 Transmit -->
+                            <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="ERP2 Telegram Type" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <ComboBox Width="136" Height="26" FontSize="11"
+                                                      ItemsSource="{Binding AvailableErp2Types}"
+                                                      SelectedItem="{Binding Erp2TelegramType}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Originator ID (3/4/6B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="125" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp2OriginatorIdHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Destination ID (opt 4B)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="125" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp2DestinationIdHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Data Payload (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="210" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Erp2PayloadHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <Button Content="Send ERP2"
+                                                Style="{StaticResource AccentActionButtonStyle}"
+                                                Height="26" Margin="0,15,0,6" Padding="14,0"
+                                                Command="{Binding SendErp2Command}" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding Erp2ValidationError, Mode=OneWay}"
+                                               Foreground="{DynamicResource ErrorAccentBrush}"
+                                               FontSize="10.5"
+                                               Visibility="{Binding HasErp2Error, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
+                            </TabItem>
+
+                            <!-- Tab 2: ESP3 Common & Raw Commands -->
+                            <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
+                                <StackPanel>
+                                    <WrapPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="ESP3 Common Command" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <ComboBox Width="230" Height="26" FontSize="11"
+                                                      ItemsSource="{Binding AvailableEsp3Commands}"
+                                                      SelectedItem="{Binding SelectedEsp3Command}"
+                                                      DisplayMemberPath="Name" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Parameters (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="180" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Esp3ParametersHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Or Raw ESP3 Frame (Hex, starts with 55)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="240" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Esp3RawFrameHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <Button Content="Send ESP3"
+                                                Style="{StaticResource AccentActionButtonStyle}"
+                                                Height="26" Margin="0,15,0,6" Padding="14,0"
+                                                Command="{Binding SendEsp3CommandCommand}" />
+                                    </WrapPanel>
+                                    <TextBlock Text="{Binding Esp3ValidationError, Mode=OneWay}"
+                                               Foreground="{DynamicResource ErrorAccentBrush}"
+                                               FontSize="10.5"
+                                               Margin="0,0,0,2"
+                                               Visibility="{Binding HasEsp3Error, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{Binding SelectedEsp3Command.Description}"
+                                               Style="{StaticResource MutedLabelTextStyle}"
+                                               FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </TabItem>
+                        </TabControl>
+                    </StackPanel>
                 </ScrollViewer>
             </Grid>
         </Border>

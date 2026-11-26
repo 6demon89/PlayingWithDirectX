@@ -1,8 +1,9 @@
-using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
+using System.Diagnostics;
+using System.Windows;
 
 namespace DataGathering.WPF.ViewModels;
 
@@ -12,9 +13,21 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
     private const int ParallelFilterThreshold = 8_192;
 
     private readonly IDispatcherService _dispatcher;
+    private readonly ICsvExportService? _csvExportService;
     private readonly IndexedLogCollection<LoggedTelegramEntry> _telegrams = new();
     private CancellationTokenSource? _filterCts;
     private bool _disposed;
+
+    public IReadOnlyList<string> CategoryOptions { get; } =
+    [
+        "All Fields",
+        "Temperature",
+        "Humidity",
+        "Illumination",
+        "Power",
+        "Motion & Magnet",
+        "Security"
+    ];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RowCountSummary))]
@@ -22,6 +35,9 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RowCountSummary))]
+    [NotifyPropertyChangedFor(nameof(HasNoRows))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateText))]
+    [NotifyPropertyChangedFor(nameof(CanExport))]
     private int _displayedCount;
 
     [ObservableProperty]
@@ -32,19 +48,47 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RowCountSummary))]
+    [NotifyPropertyChangedFor(nameof(HasActiveFilter))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateText))]
     private string _filterText = string.Empty;
 
-    public IndexedLogCollection<LoggedTelegramEntry> DisplayedTelegrams => _telegrams;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RowCountSummary))]
+    [NotifyPropertyChangedFor(nameof(HasActiveFilter))]
+    [NotifyPropertyChangedFor(nameof(EmptyStateText))]
+    private string _selectedCategory = "All Fields";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedEntry))]
+    private LoggedTelegramEntry? _selectedEntry;
+
+    [ObservableProperty]
+    private string _actionFeedback = string.Empty;
+
+    public IndexedLogCollection<LoggedTelegramEntry> DisplayedTelegrams => _telegrams;
     public IndexedLogCollection<LoggedTelegramEntry> AllTelegrams => _telegrams;
 
-    public string RowCountSummary => string.IsNullOrWhiteSpace(FilterText)
-        ? $"{TotalCount:N0} rows"
-        : $"{DisplayedCount:N0} / {TotalCount:N0} rows";
+    public bool HasActiveFilter =>
+        !string.IsNullOrWhiteSpace(FilterText)
+        || (!string.Equals(SelectedCategory, "All Fields", StringComparison.Ordinal)
+            && !string.Equals(SelectedCategory, "All", StringComparison.Ordinal));
 
-    public TelegramInspectorViewModel(IDispatcherService dispatcher)
+    public bool HasNoRows => DisplayedCount == 0;
+    public bool HasSelectedEntry => SelectedEntry.HasValue;
+    public bool CanExport => DisplayedCount > 0 && _csvExportService is not null;
+
+    public string RowCountSummary => HasActiveFilter
+        ? $"{DisplayedCount:N0} / {TotalCount:N0}"
+        : $"{TotalCount:N0} rows";
+
+    public string EmptyStateText => TotalCount == 0
+        ? "No BLE telegrams in this time window. Switch to Week / All Data, or load Sample Data."
+        : "No BLE telegrams match your current search or category filter.";
+
+    public TelegramInspectorViewModel(IDispatcherService dispatcher, ICsvExportService? csvExportService = null)
     {
         _dispatcher = dispatcher;
+        _csvExportService = csvExportService;
     }
 
     public void ReplaceAll(IReadOnlyList<LoggedTelegramEntry> telegrams)
@@ -52,8 +96,9 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         CancelPendingFilter();
         _telegrams.ReplaceAll(telegrams);
         TotalCount = _telegrams.TotalCount;
+        SelectedEntry = null;
 
-        if (string.IsNullOrWhiteSpace(FilterText))
+        if (!HasActiveFilter)
         {
             IsFiltering = false;
             DisplayedCount = _telegrams.Count;
@@ -61,7 +106,7 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         else
         {
             DisplayedCount = _telegrams.Count;
-            ScheduleFilter(FilterText);
+            ScheduleFilter(FilterText, SelectedCategory);
         }
     }
 
@@ -73,20 +118,25 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         int startSourceIndex = _telegrams.AddRange(telegrams);
         TotalCount = _telegrams.TotalCount;
 
-        if (string.IsNullOrWhiteSpace(FilterText))
+        if (!HasActiveFilter)
         {
             DisplayedCount = _telegrams.Count;
             return;
         }
 
         string query = FilterText.Trim();
-        _telegrams.AppendFilteredMatches(startSourceIndex, item => item.Matches(query));
+        string category = SelectedCategory;
+        _telegrams.AppendFilteredMatches(startSourceIndex, item => item.Matches(query, category));
         DisplayedCount = _telegrams.Count;
     }
 
-    partial void OnFilterTextChanged(string value)
+    partial void OnFilterTextChanged(string value) => TriggerFilter();
+
+    partial void OnSelectedCategoryChanged(string value) => TriggerFilter();
+
+    private void TriggerFilter()
     {
-        if (string.IsNullOrWhiteSpace(value))
+        if (!HasActiveFilter)
         {
             CancelPendingFilter();
             IsFiltering = false;
@@ -95,16 +145,68 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
             return;
         }
 
-        ScheduleFilter(value);
+        ScheduleFilter(FilterText, SelectedCategory);
+    }
+
+    [RelayCommand]
+    private void SelectCategory(string? category)
+    {
+        if (!string.IsNullOrEmpty(category))
+            SelectedCategory = category;
     }
 
     [RelayCommand]
     private void ToggleExpanded() => IsExpanded = !IsExpanded;
 
     [RelayCommand]
-    private void ClearFilter() => FilterText = string.Empty;
+    private void ClearFilter()
+    {
+        FilterText = string.Empty;
+        SelectedCategory = "All Fields";
+    }
 
-    private void ScheduleFilter(string rawQuery)
+    [RelayCommand]
+    private void CopySelectedRow()
+    {
+        if (!SelectedEntry.HasValue)
+            return;
+
+        LoggedTelegramEntry entry = SelectedEntry.Value;
+        string text = $"{entry.TimestampDisplay}\t{entry.DeviceAddress}\t{entry.RssiDisplay}\t{entry.Property}\t{entry.Value}";
+        try
+        {
+            Clipboard.SetText(text);
+            ActionFeedback = "Copied";
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Clipboard copy failed: {0}", ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportCsvAsync()
+    {
+        if (_csvExportService is null || _telegrams.Count == 0)
+            return;
+
+        try
+        {
+            string? path = await _csvExportService.ExportBleTelegramsAsync(_telegrams, CancellationToken.None).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                await _dispatcher.InvokeAsync(() =>
+                    ActionFeedback = $"Exported {_telegrams.Count:N0}").ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("CSV export failed: {0}", ex);
+            await _dispatcher.InvokeAsync(() => ActionFeedback = "Export failed").ConfigureAwait(false);
+        }
+    }
+
+    private void ScheduleFilter(string rawQuery, string category)
     {
         if (_disposed)
             return;
@@ -116,10 +218,15 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         (LoggedTelegramEntry[] items, int count) = _telegrams.CaptureSnapshot();
         IsFiltering = true;
 
-        _ = RunFilterAsync(items, count, query, cts.Token);
+        _ = RunFilterAsync(items, count, query, category, cts.Token);
     }
 
-    private async Task RunFilterAsync(LoggedTelegramEntry[] items, int count, string query, CancellationToken ct)
+    private async Task RunFilterAsync(
+        LoggedTelegramEntry[] items,
+        int count,
+        string query,
+        string category,
+        CancellationToken ct)
     {
         try
         {
@@ -136,7 +243,7 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
                     var matched = new List<int>(Math.Min(count, 1024));
                     for (int i = 0; i < count; i++)
                     {
-                        if (items[i].Matches(query))
+                        if (items[i].Matches(query, category))
                             matched.Add(i);
                     }
                     return (matched.ToArray(), matched.Count);
@@ -157,7 +264,7 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
                         if ((i & 4095) == 0)
                             ct.ThrowIfCancellationRequested();
 
-                        if (items[i].Matches(query))
+                        if (items[i].Matches(query, category))
                             local.Add(i);
                     }
 
@@ -218,4 +325,3 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         CancelPendingFilter();
     }
 }
-

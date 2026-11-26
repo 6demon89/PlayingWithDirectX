@@ -18,143 +18,306 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Instrument Title Header (aligned cleanly with 44px KPI strip) -->
+            <!-- Aligned 44px Brand Header + Collapse Toggle (Ctrl+B) -->
             <Border Grid.Row="0"
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,0,0,1"
-                    Padding="14,0">
-                <DockPanel VerticalAlignment="Center" LastChildFill="False">
-                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border Width="8" Height="8" CornerRadius="4"
-                                Background="{DynamicResource AccentFillColorDefaultBrush}"
-                                Margin="0,0,8,0" VerticalAlignment="Center" />
-                        <TextBlock Text="DataGathering"
-                                   FontSize="13.5"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource LiveValueBrush}"
-                                   VerticalAlignment="Center" />
-                        <TextBlock Text="0x03DA"
-                                   FontSize="10.5"
-                                   Typography.NumeralAlignment="Tabular"
-                                   Foreground="{DynamicResource MutedLabelBrush}"
-                                   Margin="6,1,0,0"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
+                    Padding="8,0">
+                <Grid VerticalAlignment="Center">
+                    <DockPanel LastChildFill="True"
+                               Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
+                        <Button DockPanel.Dock="Right"
+                                Style="{StaticResource CompactToolbarButtonStyle}"
+                                Width="28" Height="28" Padding="0"
+                                Command="{Binding ToggleSidebarCommand}"
+                                ToolTip="Collapse Sidebar (Ctrl+B)">
+                            <Path Width="13" Height="13" Stretch="Uniform"
+                                  Fill="{DynamicResource MutedLabelBrush}"
+                                  Data="M3,4H21V6H3V4M3,11H15V13H3V11M3,18H21V20H3V18Z" />
+                        </Button>
 
-                    <Button DockPanel.Dock="Right"
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="24" Height="24" CornerRadius="6"
+                                    Background="{DynamicResource AccentSoftSurfaceBrush}"
+                                    BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    Margin="2,0,8,0">
+                                <Path Width="12" Height="12" Stretch="Uniform"
+                                      Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                                      Data="M3,17L9,11L13,15L21,7V12H23V4H15V6H20L13,13L9,9L2,16L3,17Z" />
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="DataGathering"
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource LiveValueBrush}" />
+                                <TextBlock Text="BLE · EnOcean 0x03DA"
+                                           FontSize="9.5"
+                                           Foreground="{DynamicResource MutedLabelBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Button Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource BoolToVis}}"
                             Style="{StaticResource CompactToolbarButtonStyle}"
-                            Command="{Binding RefreshCommand}"
-                            ToolTip="Refresh Telemetry Now">
-                        <Path Width="12" Height="12" Stretch="Uniform"
+                            Width="30" Height="28" Padding="0"
+                            HorizontalAlignment="Center"
+                            Command="{Binding ToggleSidebarCommand}"
+                            ToolTip="Expand Sidebar (Ctrl+B)">
+                        <Path Width="13" Height="13" Stretch="Uniform"
                               Fill="{DynamicResource MutedLabelBrush}"
-                              Data="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" />
+                              Data="M3,4H21V6H3V4M3,11H21V13H3V11M3,18H21V20H3V18Z" />
                     </Button>
-                </DockPanel>
+                </Grid>
             </Border>
 
-            <!-- Workspace Mode Switcher (BLE Charts vs EnOcean DolphinView Live) -->
+            <!-- Primary Navigation Rail -->
             <Border Grid.Row="1"
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,0,0,1"
-                    Padding="10,7">
-                <UniformGrid Columns="2">
-                    <RadioButton Content="BLE Charts"
-                                 GroupName="PrimaryWorkspace"
-                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
-                                 IsChecked="{Binding IsBleWorkspaceSelected, Mode=OneWay}"
-                                 Command="{Binding SelectBleWorkspaceCommand}" />
+                    Padding="4,6">
+                <StackPanel>
                     <RadioButton GroupName="PrimaryWorkspace"
-                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                 Style="{StaticResource NavRailItemStyle}"
+                                 IsChecked="{Binding IsBleWorkspaceSelected, Mode=OneWay}"
+                                 Command="{Binding SelectBleWorkspaceCommand}"
+                                 ToolTip="BLE Telemetry Charts &amp; Log (Ctrl+1)">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="15" Height="15" Stretch="Uniform"
+                                  HorizontalAlignment="Center"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  Data="M14.88,16.29L13,18.17V14.41M13,5.83L14.88,7.71L13,9.58M17.71,7.71L12,2H11V9.58L6.41,5L5,6.41L10.59,12L5,17.58L6.41,19L11,14.41V22H12L17.71,16.29L13.41,12L17.71,7.71Z" />
+                            <TextBlock Grid.Column="1" Text="BLE Telemetry" Margin="10,0,6,0" FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}" />
+                            <Border Grid.Column="2" CornerRadius="8" Padding="6,1"
+                                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                    Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="{Binding Sensors.Count, Mode=OneWay}"
+                                           FontSize="10" Typography.NumeralAlignment="Tabular"
+                                           Foreground="{DynamicResource TemperatureAccentBrush}" />
+                            </Border>
+                        </Grid>
+                    </RadioButton>
+
+                    <RadioButton GroupName="PrimaryWorkspace"
+                                 Style="{StaticResource NavRailItemStyle}"
                                  IsChecked="{Binding IsEnOceanWorkspaceSelected, Mode=OneWay}"
-                                 Command="{Binding SelectEnOceanWorkspaceCommand}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="EnOcean" VerticalAlignment="Center" />
-                            <Border CornerRadius="8" Padding="5,0" Margin="5,0,0,0"
-                                    Background="{DynamicResource ControlFillColorDefaultBrush}">
+                                 Command="{Binding SelectEnOceanWorkspaceCommand}"
+                                 ToolTip="EnOcean Live USB Dongles &amp; Transmit Studio (Ctrl+2)">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="15" Height="15" Stretch="Uniform"
+                                  HorizontalAlignment="Center"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  Data="M12,2A10,10 0 0,0 2,12C2,15.69 4,18.9 7,20.66L8,18.92C5.6,17.5 4,14.94 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12C20,14.94 18.4,17.5 16,18.92L17,20.66C20,18.9 22,15.69 22,12A10,10 0 0,0 12,2M12,6A6,6 0 0,0 6,12C6,14.22 7.21,16.15 9,17.19L10,15.45C8.8,14.76 8,13.47 8,12A4,4 0 0,1 12,8A4,4 0 0,1 16,12C16,13.47 15.2,14.76 14,15.45L15,17.19C16.79,16.15 18,14.22 18,12A6,6 0 0,0 12,6M12,10A2,2 0 0,0 10,12A2,2 0 0,0 12,14A2,2 0 0,0 14,12A2,2 0 0,0 12,10Z" />
+                            <TextBlock Grid.Column="1" Text="EnOcean Live" Margin="10,0,6,0" FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}" />
+                            <Border Grid.Column="2" CornerRadius="8" Padding="6,1"
+                                    Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                    Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="{Binding EnOcean.Dongles.Count, Mode=OneWay}"
                                            FontSize="10" Typography.NumeralAlignment="Tabular"
                                            Foreground="{DynamicResource LiveSyncDotBrush}" />
                             </Border>
-                        </StackPanel>
+                        </Grid>
                     </RadioButton>
-                </UniformGrid>
+
+                    <RadioButton GroupName="PrimaryWorkspace"
+                                 Style="{StaticResource NavRailItemStyle}"
+                                 IsChecked="{Binding IsHelpWorkspaceSelected, Mode=OneWay}"
+                                 Command="{Binding SelectHelpWorkspaceCommand}"
+                                 ToolTip="Getting Started Guide, Shortcuts &amp; Glossary (Ctrl+3)">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="15" Height="15" Stretch="Uniform"
+                                  HorizontalAlignment="Center"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  Data="M11,18H13V16H11V18M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,6A4,4 0 0,0 8,10H10A2,2 0 0,1 12,8A2,2 0 0,1 14,10C14,12 11,11.75 11,15H13C13,12.75 16,12.5 16,10A4,4 0 0,0 12,6Z" />
+                            <TextBlock Grid.Column="1" Text="Guide &amp; Help" Margin="10,0,6,0" FontSize="12"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}" />
+                        </Grid>
+                    </RadioButton>
+                </StackPanel>
             </Border>
 
-            <!-- Unified Sensor Sidebar & Legend (no heavy GroupBox borders; stepped proximity spacing) -->
-            <Grid Grid.Row="2" Margin="10,12,10,8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+            <!-- Contextual Middle Region -->
+            <Grid Grid.Row="2" Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
 
-                <DockPanel Grid.Row="0" Margin="4,0,2,8">
-                    <Button DockPanel.Dock="Right"
-                            Content="Show all"
-                            Style="{StaticResource CompactToolbarButtonStyle}"
-                            Height="22"
-                            FontSize="10.5"
-                            Foreground="{DynamicResource MutedLabelBrush}"
-                            Command="{Binding ShowAllSensorsCommand}" />
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="SENSORS" Style="{StaticResource SectionHeaderTextStyle}" />
-                        <TextBlock Text="{Binding Sensors.Count, Mode=OneWay}"
-                                   Style="{StaticResource MutedLabelTextStyle}"
-                                   Typography.NumeralAlignment="Tabular"
-                                   FontSize="10.5"
-                                   Margin="6,0,0,0" />
-                    </StackPanel>
-                </DockPanel>
+                <!-- Context 0: Virtualized BLE Sensor Legend + Search + Solo + Multi-Field Live Readout -->
+                <Grid Margin="8,8,8,6" Visibility="{Binding IsBleWorkspaceSelected, Converter={StaticResource BoolToVis}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                <Grid Grid.Row="1">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <ItemsControl ItemsSource="{Binding Sensors}">
-                            <ItemsControl.ItemTemplate>
+                    <DockPanel Grid.Row="0" Margin="2,0,0,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="All"
+                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="21" FontSize="10.5" Padding="6,0"
+                                    Foreground="{DynamicResource MutedLabelBrush}"
+                                    Command="{Binding ShowAllSensorsCommand}"
+                                    ToolTip="Show all sensors on chart" />
+                            <Button Content="None"
+                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="21" FontSize="10.5" Padding="6,0"
+                                    Foreground="{DynamicResource MutedLabelBrush}"
+                                    Command="{Binding HideAllSensorsCommand}"
+                                    ToolTip="Hide all sensors on chart" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="BLE SENSORS" Style="{StaticResource SectionHeaderTextStyle}" />
+                            <TextBlock Text="{Binding Sensors.Count, Mode=OneWay}"
+                                       Style="{StaticResource MutedLabelTextStyle}"
+                                       Typography.NumeralAlignment="Tabular"
+                                       FontSize="10.5"
+                                       Margin="6,0,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Grid Grid.Row="1" Margin="0,0,0,6">
+                        <TextBox Height="25"
+                                 FontSize="11.5"
+                                 Padding="7,0,24,0"
+                                 VerticalContentAlignment="Center"
+                                 Text="{Binding SensorSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Filter sensors by MAC address or profile" />
+                        <TextBlock Text="Filter sensors…"
+                                   IsHitTestVisible="False"
+                                   FontSize="11"
+                                   Margin="8,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource MutedLabelBrush}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasSensorSearchText}" Value="False">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Button Content="✕"
+                                HorizontalAlignment="Right"
+                                Style="{StaticResource CompactToolbarButtonStyle}"
+                                Width="22" Height="22" Padding="0" Margin="0,0,2,0"
+                                Command="{Binding ClearSensorSearchCommand}"
+                                Visibility="{Binding HasSensorSearchText, Converter={StaticResource BoolToVis}}" />
+                    </Grid>
+
+                    <Grid Grid.Row="2">
+                        <ListBox ItemsSource="{Binding Sensors}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.CanContentScroll="True"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling"
+                                 VirtualizingPanel.ScrollUnit="Pixel">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Visibility" Value="{Binding IsVisibleInSidebar, Converter={StaticResource BoolToVis}}" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <ContentPresenter />
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
                                 <DataTemplate DataType="{x:Type vm:SensorSeriesViewModel}">
                                     <ToggleButton Style="{StaticResource SensorRowToggleStyle}"
+                                                  Padding="7,6"
                                                   IsChecked="{Binding IsVisible, Mode=TwoWay}"
-                                                  ToolTip="{Binding DeviceAddress}">
+                                                  ToolTip="{Binding FullTooltip, Mode=OneWay}">
                                         <Grid>
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto" />
-                                                <RowDefinition Height="3" />
+                                                <RowDefinition Height="2" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="2" />
                                                 <RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
 
-                                            <!-- Line 1: Trace color swatch + short ID/alias + AES-128-CCM auth icon -->
+                                            <!-- Line 1: Color swatch + MAC Address + Solo + Auth Shield -->
                                             <Grid Grid.Row="0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
 
                                                 <Border Grid.Column="0"
-                                                        Width="10" Height="10"
+                                                        Width="9" Height="9"
                                                         CornerRadius="2.5"
                                                         Background="{Binding SeriesBrush}"
-                                                        Margin="0,0,8,0"
+                                                        Margin="0,0,7,0"
                                                         VerticalAlignment="Center" />
 
                                                 <TextBlock Grid.Column="1"
                                                            Text="{Binding DisplayName, Mode=OneWay}"
                                                            Style="{StaticResource TabularValueTextStyle}"
-                                                           FontSize="12"
+                                                           FontSize="11.5"
                                                            FontWeight="SemiBold"
                                                            TextTrimming="CharacterEllipsis" />
 
-                                                <Border Grid.Column="2"
+                                                <Button Grid.Column="2"
+                                                        Content="Solo"
+                                                        Style="{StaticResource CompactToolbarButtonStyle}"
+                                                        Height="17" MinWidth="28" Padding="4,0" Margin="3,0,2,0"
+                                                        FontSize="9.5"
+                                                        Foreground="{DynamicResource MutedLabelBrush}"
+                                                        Command="{Binding SoloCommand}"
+                                                        ToolTip="Isolate this sensor on the chart (click again to show all)" />
+
+                                                <Border Grid.Column="3"
                                                         Background="Transparent"
-                                                        Padding="4,1,0,1"
+                                                        Padding="2,1,0,1"
                                                         ToolTip="{Binding AuthTooltip, Mode=OneWay}"
                                                         VerticalAlignment="Center">
-                                                    <Path Width="12" Height="12" Stretch="Uniform"
+                                                    <Path Width="11.5" Height="11.5" Stretch="Uniform"
                                                           Fill="{Binding AuthBadgeBrush, Mode=OneWay}"
                                                           Data="{Binding AuthGlyphData, Mode=OneWay}" />
                                                 </Border>
                                             </Grid>
 
-                                            <!-- Line 2: Muted device profile + live RSSI (dBm) + time since last packet (tnum) -->
-                                            <Grid Grid.Row="2" Margin="18,0,0,0">
+                                            <!-- Line 2: Live Physical Readings (Temp · Hum · Lux) -->
+                                            <TextBlock Grid.Row="2"
+                                                       Margin="16,0,0,0"
+                                                       Text="{Binding PrimaryTelemetryLine, Mode=OneWay}"
+                                                       Style="{StaticResource TabularValueTextStyle}"
+                                                       FontSize="10.5"
+                                                       TextTrimming="CharacterEllipsis" />
+
+                                            <!-- Line 3: Voltage/Magnet + Signal dot + RSSI + Age -->
+                                            <Grid Grid.Row="4" Margin="16,0,0,0">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
@@ -162,75 +325,253 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <TextBlock Grid.Column="0"
-                                                           Text="{Binding DeviceProfile, Mode=OneWay}"
-                                                           Style="{StaticResource MutedLabelTextStyle}"
-                                                           FontSize="10.5"
-                                                           TextTrimming="CharacterEllipsis" />
-
-                                                <TextBlock Grid.Column="1"
-                                                           Text="{Binding RssiDisplay, Mode=OneWay}"
+                                                           Text="{Binding SecondaryTelemetryLine, Mode=OneWay}"
                                                            Style="{StaticResource MutedLabelTextStyle}"
                                                            Typography.NumeralAlignment="Tabular"
-                                                           FontSize="10.5"
-                                                           Margin="8,0,0,0" />
+                                                           FontSize="10"
+                                                           TextTrimming="CharacterEllipsis" />
+
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="5,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            ToolTip="{Binding RssiQualityLabel, Mode=OneWay}">
+                                                    <Ellipse Width="6" Height="6" Fill="{Binding RssiBrush, Mode=OneWay}"
+                                                             Margin="0,0,3,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding RssiDisplay, Mode=OneWay}"
+                                                               Style="{StaticResource MutedLabelTextStyle}"
+                                                               Typography.NumeralAlignment="Tabular"
+                                                               FontSize="10" />
+                                                </StackPanel>
 
                                                 <TextBlock Grid.Column="2"
                                                            Text="{Binding LastPacketAgeDisplay, Mode=OneWay}"
                                                            Style="{StaticResource MutedLabelTextStyle}"
                                                            Typography.NumeralAlignment="Tabular"
-                                                           FontSize="10.5"
-                                                           Margin="8,0,0,0" />
+                                                           FontSize="10"
+                                                           Margin="6,0,0,0" />
                                             </Grid>
                                         </Grid>
                                     </ToggleButton>
                                 </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
 
-                    <TextBlock Text="No sensors in range"
-                               FontSize="11.5"
-                               HorizontalAlignment="Center"
-                               VerticalAlignment="Center">
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Sensors.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="No sensors in this range"
+                                       Style="{StaticResource MutedLabelTextStyle}"
+                                       FontSize="11.5"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,0,0,6" />
+                            <Button Content="Try Sample Data"
+                                    Style="{StaticResource SubtleActionButtonStyle}"
+                                    Height="25" FontSize="11"
+                                    Command="{Binding LoadDemoDataCommand}" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Grid.Row="3"
+                               Text="Click sensor to toggle · Solo to isolate"
+                               FontSize="10"
+                               Margin="4,5,4,0"
+                               TextTrimming="CharacterEllipsis">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource MutedLabelTextStyle}">
-                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Setter Property="Visibility" Value="Visible" />
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding Sensors.Count}" Value="0">
-                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Setter Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
                 </Grid>
+
+                <!-- Context 1: EnOcean USB Dongles Panel -->
+                <Grid Margin="8,8,8,6" Visibility="{Binding IsEnOceanWorkspaceSelected, Converter={StaticResource BoolToVis}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="2,0,0,8">
+                        <Button DockPanel.Dock="Right"
+                                Content="Scan USB"
+                                Style="{StaticResource CompactToolbarButtonStyle}"
+                                Height="22" FontSize="10.5"
+                                Command="{Binding EnOcean.ScanDevicesCommand}" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="USB DONGLES" Style="{StaticResource SectionHeaderTextStyle}" />
+                            <TextBlock Text="{Binding EnOcean.Dongles.Count, Mode=OneWay}"
+                                       Style="{StaticResource MutedLabelTextStyle}"
+                                       Typography.NumeralAlignment="Tabular"
+                                       FontSize="10.5"
+                                       Margin="6,0,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Grid Grid.Row="1">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding EnOcean.Dongles}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:DongleCardViewModel}">
+                                        <Border CornerRadius="7" Padding="9,7" Margin="0,0,0,6" BorderThickness="1" Cursor="Hand">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource CardSurfaceBrush}" />
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                                            <Setter Property="Background" Value="{DynamicResource AccentSoftSurfaceBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Border.InputBindings>
+                                                <MouseBinding MouseAction="LeftClick"
+                                                              Command="{Binding DataContext.EnOcean.SelectDongleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                              CommandParameter="{Binding}" />
+                                            </Border.InputBindings>
+                                            <StackPanel>
+                                                <DockPanel LastChildFill="False">
+                                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                            <Ellipse.Style>
+                                                                <Style TargetType="Ellipse">
+                                                                    <Setter Property="Fill" Value="{DynamicResource BusySyncDotBrush}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsStreaming}" Value="True">
+                                                                            <Setter Property="Fill" Value="{DynamicResource LiveSyncDotBrush}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Ellipse.Style>
+                                                        </Ellipse>
+                                                        <TextBlock Text="{Binding SerialNumber}"
+                                                                   Style="{StaticResource TabularValueTextStyle}"
+                                                                   FontSize="12" FontWeight="SemiBold" />
+                                                    </StackPanel>
+
+                                                    <Button DockPanel.Dock="Right"
+                                                            Style="{StaticResource CompactToolbarButtonStyle}"
+                                                            Height="20" MinWidth="40" FontSize="10" Padding="6,0"
+                                                            Command="{Binding DataContext.EnOcean.ToggleDongleStreamingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            CommandParameter="{Binding}">
+                                                        <TextBlock>
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Setter Property="Text" Value="Start" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsStreaming}" Value="True">
+                                                                            <Setter Property="Text" Value="Stop" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </Button>
+                                                </DockPanel>
+
+                                                <TextBlock Text="{Binding DeviceFamily}"
+                                                           FontSize="10.5"
+                                                           Foreground="{DynamicResource LiveValueBrush}"
+                                                           Margin="13,2,0,0" />
+                                                <TextBlock Text="{Binding BandAndProtocol}"
+                                                           Style="{StaticResource MutedLabelTextStyle}"
+                                                           FontSize="10"
+                                                           Margin="13,2,0,0" />
+                                                <TextBlock Text="{Binding MetaLine, Mode=OneWay}"
+                                                           Style="{StaticResource MutedLabelTextStyle}"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           FontSize="10"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="13,2,0,0" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <Border VerticalAlignment="Top" Margin="0,4,0,0">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource TipCalloutBorderStyle}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding EnOcean.Dongles.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <TextBlock Text="No USB Dongles Found" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="Plug in an EnOcean FTDI transceiver (USB 300, 310, 400J, 500U, 515, or EOP 350), ensure DataGathering.CoreService is running, and click Scan USB."
+                                           Style="{StaticResource MutedLabelTextStyle}"
+                                           FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <Button Content="Open Setup Guide"
+                                        Style="{StaticResource SubtleActionButtonStyle}"
+                                        Height="24" FontSize="10.5"
+                                        Command="{Binding OpenHelpTopicCommand}"
+                                        CommandParameter="2" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+
+                <!-- Context 2: Help Center Quick-Jump Topics -->
+                <StackPanel Margin="8,10,8,6" Visibility="{Binding IsHelpWorkspaceSelected, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="GUIDE SECTIONS" Style="{StaticResource SectionHeaderTextStyle}" Margin="4,0,0,8" />
+                    <RadioButton Content="Quick Start" GroupName="HelpSidebarJump"
+                                 Style="{StaticResource NavRailItemStyle}"
+                                 IsChecked="{Binding Help.IsQuickStartSelected, Mode=OneWay}"
+                                 Command="{Binding Help.SelectSectionCommand}" CommandParameter="0" />
+                    <RadioButton Content="Charts &amp; Shortcuts" GroupName="HelpSidebarJump"
+                                 Style="{StaticResource NavRailItemStyle}"
+                                 IsChecked="{Binding Help.IsChartsShortcutsSelected, Mode=OneWay}"
+                                 Command="{Binding Help.SelectSectionCommand}" CommandParameter="1" />
+                    <RadioButton Content="EnOcean &amp; EEP" GroupName="HelpSidebarJump"
+                                 Style="{StaticResource NavRailItemStyle}"
+                                 IsChecked="{Binding Help.IsEnOceanGuideSelected, Mode=OneWay}"
+                                 Command="{Binding Help.SelectSectionCommand}" CommandParameter="2" />
+                    <RadioButton Content="Glossary" GroupName="HelpSidebarJump"
+                                 Style="{StaticResource NavRailItemStyle}"
+                                 IsChecked="{Binding Help.IsGlossarySelected, Mode=OneWay}"
+                                 Command="{Binding Help.SelectSectionCommand}" CommandParameter="3" />
+                    <RadioButton Content="Troubleshooting" GroupName="HelpSidebarJump"
+                                 Style="{StaticResource NavRailItemStyle}"
+                                 IsChecked="{Binding Help.IsTroubleshootingSelected, Mode=OneWay}"
+                                 Command="{Binding Help.SelectSectionCommand}" CommandParameter="4" />
+                </StackPanel>
             </Grid>
 
-            <!-- Clean Sidebar Footer: Live sync status + compact DB folder-open button (path in tooltip) -->
+            <!-- Footer -->
             <Border Grid.Row="3"
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,1,0,0"
-                    Padding="12,8">
+                    Padding="8,7">
                 <StackPanel>
                     <ProgressBar IsIndeterminate="True"
                                  Height="2"
                                  Margin="0,0,0,6"
                                  Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
 
-                    <DockPanel LastChildFill="True" VerticalAlignment="Center">
-                        <Button DockPanel.Dock="Right"
-                                Style="{StaticResource CompactToolbarButtonStyle}"
-                                Width="24" Height="24" Padding="4"
-                                Command="{Binding OpenDatabaseFolderCommand}"
-                                ToolTip="{Binding DbPath, Mode=OneWay, StringFormat=Open SQLite DB folder: {0}}">
-                            <Path Width="13" Height="13" Stretch="Uniform"
-                                  Fill="{DynamicResource MutedLabelBrush}"
-                                  Data="M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z" />
-                        </Button>
-
+                    <StackPanel Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal"
                                     VerticalAlignment="Center"
                                     Background="Transparent"
+                                    Margin="2,0,0,6"
                                     ToolTip="{Binding SyncIndicatorTooltip, Mode=OneWay}">
                             <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
                                 <Ellipse.Style>
@@ -244,14 +585,65 @@
                                     </Style>
                                 </Ellipse.Style>
                             </Ellipse>
-
                             <TextBlock Text="{Binding SyncIndicatorText, Mode=OneWay}"
                                        Style="{StaticResource MutedLabelTextStyle}"
                                        Typography.NumeralAlignment="Tabular"
-                                       FontSize="11"
+                                       FontSize="10.5"
                                        TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                    </DockPanel>
+
+                        <UniformGrid Columns="4">
+                            <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="25"
+                                    Command="{Binding RefreshCommand}"
+                                    ToolTip="Refresh Telemetry Now (F5)">
+                                <Path Width="12" Height="12" Stretch="Uniform"
+                                      Fill="{DynamicResource MutedLabelBrush}"
+                                      Data="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" />
+                            </Button>
+                            <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="25"
+                                    Command="{Binding CycleThemeCommand}"
+                                    ToolTip="{Binding ThemeTooltip, Mode=OneWay}">
+                                <TextBlock Text="{Binding ThemeLabel, Mode=OneWay}" FontSize="10.5"
+                                           Foreground="{DynamicResource MutedLabelBrush}" />
+                            </Button>
+                            <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="25"
+                                    Command="{Binding OpenDatabaseFolderCommand}"
+                                    ToolTip="{Binding DbPath, Mode=OneWay, StringFormat=Open SQLite DB folder: {0}}">
+                                <Path Width="12" Height="12" Stretch="Uniform"
+                                      Fill="{DynamicResource MutedLabelBrush}"
+                                      Data="M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z" />
+                            </Button>
+                            <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="25"
+                                    Command="{Binding ToggleHelpDrawerCommand}"
+                                    ToolTip="Toggle Quick Reference Drawer (F1)">
+                                <TextBlock Text="?" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentFillColorDefaultBrush}" />
+                            </Button>
+                        </UniformGrid>
+                    </StackPanel>
+
+                    <StackPanel Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource BoolToVis}}"
+                                HorizontalAlignment="Center">
+                        <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                                Width="30" Height="26" Margin="0,0,0,4"
+                                Command="{Binding RefreshCommand}"
+                                ToolTip="Refresh Telemetry Now (F5)">
+                            <Path Width="12" Height="12" Stretch="Uniform"
+                                  Fill="{DynamicResource MutedLabelBrush}"
+                                  Data="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" />
+                        </Button>
+                        <Button Style="{StaticResource CompactToolbarButtonStyle}"
+                                Width="30" Height="26"
+                                Command="{Binding ToggleHelpDrawerCommand}"
+                                ToolTip="Toggle Quick Reference Drawer (F1)">
+                            <TextBlock Text="?" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentFillColorDefaultBrush}" />
+                        </Button>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>

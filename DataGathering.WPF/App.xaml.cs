@@ -4,7 +4,6 @@ using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 using DataGathering.WPF.ViewModels;
 using DataGathering.WPF.Views;
-using System.Diagnostics;
 using System.Windows;
 
 namespace DataGathering.WPF;
@@ -32,6 +31,7 @@ public partial class App : Application
         IDispatcherService dispatcher = new WpfDispatcherService(Dispatcher);
         IPeriodicTimerService timer = new WpfPeriodicTimerService();
         IShellService shellService = new WpfShellService();
+        ICsvExportService csvExportService = new WpfCsvExportService();
 
         _mainViewModel = new MainViewModel(
             repository,
@@ -42,7 +42,8 @@ public partial class App : Application
             new TemperaturAxis(),
             new HumidityAxis(),
             shellService,
-            coreServiceClient: _coreServiceClient);
+            coreServiceClient: _coreServiceClient,
+            csvExportService: csvExportService);
 
         var mainWindow = new MainWindow(_mainViewModel);
         MainWindow = mainWindow;

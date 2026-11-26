@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Globalization;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using DataGathering.Charts;
 using DataGathering.Pipes;
+using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 using UARTLib;
 
@@ -66,7 +68,7 @@ public sealed partial class DongleCardViewModel : ObservableObject
 public sealed class EnOceanTelegramRow
 {
     public DateTime TimestampLocal { get; init; }
-    public string TimeDisplay => TimestampLocal.ToString("HH:mm:ss.fff");
+    public string TimeDisplay { get; init; } = string.Empty;
     public string Direction { get; init; } = "RX";
     public bool IsTx => string.Equals(Direction, "TX", StringComparison.OrdinalIgnoreCase);
     public string SerialNumber { get; init; } = string.Empty;
@@ -91,21 +93,25 @@ public sealed record Erp1PresetItem(string Name, byte Rorg, string PayloadHex, b
 
 /// <summary>
 /// High-performance DolphinView-grade EnOcean workbench ViewModel.
-/// Uses lock-free background ingestion + 60ms coalesced UI batch flushing + bounded ring buffer
-/// and a non-intrusive Fluent InfoBar notification channel so errors never disrupt layout or GridSplitters.
+/// Uses lock-free background ingestion, 60ms coalesced UI batch flushing, an O(1) bounded ring buffer,
+/// debounced off-thread filtering, live hex validation, and plain-English guidance for newer users.
 /// </summary>
 public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDisposable
 {
     private const int MaxStoredRows = 5000;
+    private const int FilterDebounceMs = 120;
+    private const int AsyncFilterThreshold = 256;
     private static readonly TimeSpan UiFlushInterval = TimeSpan.FromMilliseconds(60);
 
     private readonly ICoreServiceClient? _client;
     private readonly IDispatcherService _dispatcher;
     private readonly IPeriodicTimerService _flushTimer;
+    private readonly ICsvExportService? _csvExportService;
+    private readonly Action? _openSetupGuide;
     private readonly ConcurrentQueue<EnOceanTelegramRow> _incomingQueue = new();
-    private readonly List<EnOceanTelegramRow> _allRows = new(1024);
     private readonly Dictionary<string, DongleCardViewModel> _dongleMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _disposeCts = new();
+    private CancellationTokenSource? _filterCts;
     private int _disposed;
     private int _isConnecting;
     private int _isAutoReconnecting;
@@ -113,7 +119,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private long _totalTxCount;
 
     public ObservableCollection<DongleCardViewModel> Dongles { get; } = new();
-    public BatchObservableCollection<EnOceanTelegramRow> DisplayedTelegrams { get; } = new();
+    public BoundedLogCollection<EnOceanTelegramRow> DisplayedTelegrams { get; } = new(MaxStoredRows);
     public ObservableCollection<EepFieldDto> SelectedPacketFields { get; } = new();
     public ObservableCollection<string> DongleFilterOptions { get; } = new() { "All Dongles (*)" };
 
@@ -133,7 +139,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         new("D2-01 Switch Output OFF 0% (D2-01-01)", 0xD2, "010000", 0x00, "D2-01-01")
     };
 
-    // Compact top-bar connection pill (always short, never overflows!)
+    // Compact top-bar connection pill
     [ObservableProperty] private bool _isServiceConnected;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanReconnect))]
@@ -143,7 +149,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [ObservableProperty] private string _servicePillTooltip = "DataGathering.CoreService NamedPipe status";
     [ObservableProperty] private string _androidSyncSummary = "Sync: —";
 
-    // Dedicated Fluent InfoBar notification banner (dismissible, wraps cleanly, never affects GridSplitters)
+    // Dedicated Fluent InfoBar notification banner
     [ObservableProperty] private bool _isNotificationVisible;
     [ObservableProperty] private string _notificationTitle = string.Empty;
     [ObservableProperty] private string _notificationMessage = string.Empty;
@@ -158,10 +164,18 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
     // Layout & Capture state
     [ObservableProperty] private bool _isCapturePaused;
+    [ObservableProperty] private bool _isAutoScrollEnabled = true;
     [ObservableProperty] private string _filterText = string.Empty;
     [ObservableProperty] private string _selectedDongleFilter = "All Dongles (*)";
-    [ObservableProperty] private DongleCardViewModel? _selectedDongle;
-    [ObservableProperty] private EnOceanTelegramRow? _selectedTelegram;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TargetDongleSummary))]
+    private DongleCardViewModel? _selectedDongle;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedTelegram))]
+    [NotifyPropertyChangedFor(nameof(SelectedPacketGuidance))]
+    private EnOceanTelegramRow? _selectedTelegram;
+
     [ObservableProperty] private EepProfileInfo? _selectedAssignProfile;
     [ObservableProperty] private long _rxCountDisplay;
     [ObservableProperty] private long _txCountDisplay;
@@ -172,11 +186,40 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [NotifyPropertyChangedFor(nameof(IsErp1TabSelected))]
     [NotifyPropertyChangedFor(nameof(IsErp2TabSelected))]
     [NotifyPropertyChangedFor(nameof(IsEsp3TabSelected))]
+    [NotifyPropertyChangedFor(nameof(ActiveTransmitTabHelp))]
     private int _selectedTransmitTabIndex;
 
     public bool IsErp1TabSelected => SelectedTransmitTabIndex == 0;
     public bool IsErp2TabSelected => SelectedTransmitTabIndex == 1;
     public bool IsEsp3TabSelected => SelectedTransmitTabIndex == 2;
+    public bool HasSelectedTelegram => SelectedTelegram is not null;
+
+    public string TargetDongleSummary => SelectedDongle is not null
+        ? $"Target: {SelectedDongle.SerialNumber} ({SelectedDongle.Frequency})"
+        : "Target: No dongle detected";
+
+    public string ActiveTransmitTabHelp => SelectedTransmitTabIndex switch
+    {
+        0 => "ERP1: Classic sub-1 GHz telegrams (RPS F6, 1BS D5, 4BS A5, VLD D2). Pick an EEP preset to auto-fill RORG and payload.",
+        1 => "ERP2: Compact sub-1 GHz framing with 3/4/6-byte Originator ID and optional Destination ID.",
+        _ => "ESP3 Commands: Send dongle maintenance commands (e.g. Read Version, Base ID) or a raw 0x55-prefixed ESP3 frame."
+    };
+
+    public string SelectedPacketGuidance
+    {
+        get
+        {
+            if (SelectedTelegram is null)
+                return "Click any telegram row in the log to decode its physical fields, inspect raw ESP3 bytes, or assign an EEP profile.";
+
+            if (string.IsNullOrWhiteSpace(SelectedTelegram.ProfileId))
+                return "No EEP profile assigned yet for this sender. Select a matching RORG-FUNC-TYPE profile below and click Apply to decode values.";
+
+            return string.IsNullOrWhiteSpace(SelectedTelegram.ProfileTitle)
+                ? $"Decoded using EEP {SelectedTelegram.ProfileId} from sender {SelectedTelegram.SenderHex}."
+                : $"{SelectedTelegram.ProfileId} — {SelectedTelegram.ProfileTitle}";
+        }
+    }
 
     [ObservableProperty] private string _lastCommandResultText = "Ready";
     [ObservableProperty] private bool _lastCommandSucceeded = true;
@@ -201,6 +244,23 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [ObservableProperty] private string _esp3RawFrameHex = string.Empty;
     [ObservableProperty] private bool _awaitEsp3Response = true;
 
+    // Live Hex Validation Feedback
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasErp1Error))]
+    private string _erp1ValidationError = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasErp2Error))]
+    private string _erp2ValidationError = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasEsp3Error))]
+    private string _esp3ValidationError = string.Empty;
+
+    public bool HasErp1Error => !string.IsNullOrEmpty(Erp1ValidationError);
+    public bool HasErp2Error => !string.IsNullOrEmpty(Erp2ValidationError);
+    public bool HasEsp3Error => !string.IsNullOrEmpty(Esp3ValidationError);
+
     public IReadOnlyList<Erp2TelegramType> AvailableErp2Types { get; } = new[]
     {
         Erp2TelegramType.Rps,
@@ -214,11 +274,15 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     public EnOceanWorkbenchViewModel(
         ICoreServiceClient? client,
         IDispatcherService dispatcher,
-        IPeriodicTimerService? flushTimer = null)
+        IPeriodicTimerService? flushTimer = null,
+        ICsvExportService? csvExportService = null,
+        Action? openSetupGuide = null)
     {
         _client = client;
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _flushTimer = flushTimer ?? new WpfPeriodicTimerService();
+        _csvExportService = csvExportService;
+        _openSetupGuide = openSetupGuide;
 
         SelectedEsp3Command = AvailableEsp3Commands[0];
         SelectedErp1Preset = Erp1Presets[0];
@@ -237,6 +301,9 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         }
 
         _flushTimer.Start(UiFlushInterval, FlushIncomingQueueAsync);
+        ValidateErp1Inputs();
+        ValidateErp2Inputs();
+        ValidateEsp3Inputs();
     }
 
     partial void OnSelectedErp1PresetChanged(Erp1PresetItem? value)
@@ -247,11 +314,25 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         Erp1StatusHex = value.Status.ToString("X2");
     }
 
+    partial void OnErp1RorgHexChanged(string value) => ValidateErp1Inputs();
+    partial void OnErp1PayloadHexChanged(string value) => ValidateErp1Inputs();
+    partial void OnErp1SenderIdHexChanged(string value) => ValidateErp1Inputs();
+    partial void OnErp1StatusHexChanged(string value) => ValidateErp1Inputs();
+    partial void OnErp1OptionalHexChanged(string value) => ValidateErp1Inputs();
+
+    partial void OnErp2OriginatorIdHexChanged(string value) => ValidateErp2Inputs();
+    partial void OnErp2DestinationIdHexChanged(string value) => ValidateErp2Inputs();
+    partial void OnErp2PayloadHexChanged(string value) => ValidateErp2Inputs();
+
     partial void OnSelectedEsp3CommandChanged(Esp3CommandDescriptor? value)
     {
         if (value is null) return;
         Esp3ParametersHex = value.DefaultParametersHex;
+        ValidateEsp3Inputs();
     }
+
+    partial void OnEsp3ParametersHexChanged(string value) => ValidateEsp3Inputs();
+    partial void OnEsp3RawFrameHexChanged(string value) => ValidateEsp3Inputs();
 
     partial void OnSelectedDongleChanged(DongleCardViewModel? value)
     {
@@ -279,8 +360,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             SelectedAssignProfile = matching;
     }
 
-    partial void OnFilterTextChanged(string value) => RebuildFilteredView();
-    partial void OnSelectedDongleFilterChanged(string value) => RebuildFilteredView();
+    partial void OnFilterTextChanged(string value) => ScheduleFilter(debounce: true);
+    partial void OnSelectedDongleFilterChanged(string value) => ScheduleFilter(debounce: false);
 
     [RelayCommand]
     private void SelectTransmitTab(string? tabIndex)
@@ -294,6 +375,45 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
     [RelayCommand]
     private void ToggleInspector() => IsInspectorExpanded = !IsInspectorExpanded;
+
+    [RelayCommand]
+    private void OpenSetupGuide() => _openSetupGuide?.Invoke();
+
+    [RelayCommand]
+    private void CopySelectedRawFrame()
+    {
+        if (SelectedTelegram is null || string.IsNullOrWhiteSpace(SelectedTelegram.RawFrameHex))
+            return;
+
+        try
+        {
+            Clipboard.SetText(SelectedTelegram.RawFrameHex);
+            SetCommandFeedback(true, "Copied raw ESP3 frame to clipboard");
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Clipboard copy failed: {0}", ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExportCsvAsync()
+    {
+        if (_csvExportService is null || DisplayedTelegrams.Count == 0)
+            return;
+
+        try
+        {
+            IReadOnlyList<EnOceanTelegramRow> snapshot = DisplayedTelegrams.CaptureDisplayedSnapshot();
+            string? path = await _csvExportService.ExportEnOceanTelegramsAsync(snapshot, CancellationToken.None).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(path))
+                SetCommandFeedback(true, $"Exported {snapshot.Count:N0} EnOcean telegrams");
+        }
+        catch (Exception ex)
+        {
+            ReportCommandError("CSV Export Failed", ex.Message);
+        }
+    }
 
     [RelayCommand]
     public async Task ConnectAndRefreshAsync()
@@ -436,8 +556,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [RelayCommand]
     private void ClearLog()
     {
+        CancelPendingFilter();
         while (_incomingQueue.TryDequeue(out _)) { }
-        _allRows.Clear();
         DisplayedTelegrams.Clear();
         SelectedTelegram = null;
         Interlocked.Exchange(ref _totalRxCount, 0);
@@ -480,7 +600,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
                     foreach (var f in SelectedTelegram.DecodedFields)
                         SelectedPacketFields.Add(f);
 
-                    RebuildFilteredView();
+                    OnPropertyChanged(nameof(SelectedPacketGuidance));
+                    DisplayedTelegrams.RebuildFilterSynchronously(CreateFilterPredicate());
                     SetCommandFeedback(true, $"Assigned {SelectedAssignProfile.ProfileId} to {SelectedTelegram.SenderHex}");
                 }
             }
@@ -495,6 +616,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private async Task SendErp1Async()
     {
         if (!EnsureTargetDongle(out string serial)) return;
+        ValidateErp1Inputs();
+        if (HasErp1Error)
+        {
+            ReportCommandError("Invalid ERP1 Hex Input", Erp1ValidationError);
+            return;
+        }
 
         try
         {
@@ -526,6 +653,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private async Task SendErp2Async()
     {
         if (!EnsureTargetDongle(out string serial)) return;
+        ValidateErp2Inputs();
+        if (HasErp2Error)
+        {
+            ReportCommandError("Invalid ERP2 Hex Input", Erp2ValidationError);
+            return;
+        }
 
         try
         {
@@ -559,6 +692,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private async Task SendEsp3CommandAsync()
     {
         if (!EnsureTargetDongle(out string serial)) return;
+        ValidateEsp3Inputs();
+        if (HasEsp3Error)
+        {
+            ReportCommandError("Invalid ESP3 Hex Input", Esp3ValidationError);
+            return;
+        }
 
         try
         {
@@ -593,6 +732,105 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         {
             ReportCommandError("ESP3 Command Failed", ex.Message);
         }
+    }
+
+    private void ValidateErp1Inputs()
+    {
+        if (!ValidateHex(Erp1RorgHex, [1], allowEmpty: false, out string err))
+            Erp1ValidationError = $"RORG: {err}";
+        else if (!ValidateHex(Erp1PayloadHex, null, allowEmpty: false, out err))
+            Erp1ValidationError = $"Payload: {err}";
+        else if (!ValidateHex(Erp1SenderIdHex, [4], allowEmpty: false, out err))
+            Erp1ValidationError = $"Sender ID: {err}";
+        else if (!ValidateHex(Erp1StatusHex, [1], allowEmpty: true, out err))
+            Erp1ValidationError = $"Status: {err}";
+        else if (!ValidateHex(Erp1OptionalHex, [7], allowEmpty: true, out err))
+            Erp1ValidationError = $"Optional: {err}";
+        else
+            Erp1ValidationError = string.Empty;
+    }
+
+    private void ValidateErp2Inputs()
+    {
+        if (!ValidateHex(Erp2OriginatorIdHex, [3, 4, 6], allowEmpty: false, out string err))
+            Erp2ValidationError = $"Originator ID: {err}";
+        else if (!ValidateHex(Erp2DestinationIdHex, [4], allowEmpty: true, out err))
+            Erp2ValidationError = $"Destination ID: {err}";
+        else if (!ValidateHex(Erp2PayloadHex, null, allowEmpty: false, out err))
+            Erp2ValidationError = $"Payload: {err}";
+        else
+            Erp2ValidationError = string.Empty;
+    }
+
+    private void ValidateEsp3Inputs()
+    {
+        if (!string.IsNullOrWhiteSpace(Esp3RawFrameHex))
+        {
+            if (!ValidateHex(Esp3RawFrameHex, null, allowEmpty: false, out string err))
+                Esp3ValidationError = $"Raw Frame: {err}";
+            else if (!CleanHex(Esp3RawFrameHex).StartsWith("55", StringComparison.OrdinalIgnoreCase))
+                Esp3ValidationError = "Raw ESP3 frame must start with sync byte 55";
+            else
+                Esp3ValidationError = string.Empty;
+            return;
+        }
+
+        if (!ValidateHex(Esp3ParametersHex, null, allowEmpty: true, out string paramErr))
+            Esp3ValidationError = $"Parameters: {paramErr}";
+        else
+            Esp3ValidationError = string.Empty;
+    }
+
+    private static bool ValidateHex(string? raw, int[]? allowedByteCounts, bool allowEmpty, out string error)
+    {
+        string cleaned = CleanHex(raw);
+        if (cleaned.Length == 0)
+        {
+            if (allowEmpty)
+            {
+                error = string.Empty;
+                return true;
+            }
+            error = "required hex bytes";
+            return false;
+        }
+
+        if ((cleaned.Length & 1) != 0)
+        {
+            error = "even number of hex digits required";
+            return false;
+        }
+
+        for (int i = 0; i < cleaned.Length; i++)
+        {
+            if (!Uri.IsHexDigit(cleaned[i]))
+            {
+                error = $"invalid hex character '{cleaned[i]}'";
+                return false;
+            }
+        }
+
+        if (allowedByteCounts is not null)
+        {
+            int byteCount = cleaned.Length / 2;
+            bool match = false;
+            for (int i = 0; i < allowedByteCounts.Length; i++)
+            {
+                if (allowedByteCounts[i] == byteCount)
+                {
+                    match = true;
+                    break;
+                }
+            }
+            if (!match)
+            {
+                error = $"expected {string.Join("/", allowedByteCounts)} byte(s)";
+                return false;
+            }
+        }
+
+        error = string.Empty;
+        return true;
     }
 
     private bool EnsureTargetDongle(out string serial)
@@ -662,27 +900,32 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         _incomingQueue.Enqueue(ToRow(dto));
     }
 
-    private static EnOceanTelegramRow ToRow(Esp3PacketDto dto) => new()
+    private static EnOceanTelegramRow ToRow(Esp3PacketDto dto)
     {
-        TimestampLocal = dto.TimestampUtc.ToLocalTime(),
-        Direction = dto.Direction,
-        SerialNumber = dto.SerialNumber,
-        Protocol = dto.Protocol,
-        PacketType = dto.PacketType,
-        PacketTypeName = dto.PacketTypeName,
-        RorgDisplay = string.IsNullOrEmpty(dto.RorgName) ? dto.PacketTypeName : $"{dto.RorgName} ({dto.RorgHex})",
-        SenderHex = dto.SenderHex,
-        DestinationHex = dto.DestinationHex,
-        ProfileId = dto.ProfileId,
-        ProfileTitle = dto.ProfileTitle,
-        RssiDisplay = dto.RssiDbm.HasValue ? $"{dto.RssiDbm.Value} dBm" : "—",
-        Summary = dto.Summary,
-        DataHex = dto.DataHex,
-        OptionalDataHex = dto.OptionalDataHex,
-        RawFrameHex = dto.RawFrameHex,
-        IsTeachIn = dto.IsTeachIn,
-        DecodedFields = dto.DecodedFields ?? new List<EepFieldDto>()
-    };
+        DateTime local = dto.TimestampUtc.ToLocalTime();
+        return new EnOceanTelegramRow
+        {
+            TimestampLocal = local,
+            TimeDisplay = local.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture),
+            Direction = dto.Direction,
+            SerialNumber = dto.SerialNumber,
+            Protocol = dto.Protocol,
+            PacketType = dto.PacketType,
+            PacketTypeName = dto.PacketTypeName,
+            RorgDisplay = string.IsNullOrEmpty(dto.RorgName) ? dto.PacketTypeName : $"{dto.RorgName} ({dto.RorgHex})",
+            SenderHex = dto.SenderHex,
+            DestinationHex = dto.DestinationHex,
+            ProfileId = dto.ProfileId,
+            ProfileTitle = dto.ProfileTitle,
+            RssiDisplay = dto.RssiDbm.HasValue ? $"{dto.RssiDbm.Value} dBm" : "—",
+            Summary = dto.Summary,
+            DataHex = dto.DataHex,
+            OptionalDataHex = dto.OptionalDataHex,
+            RawFrameHex = dto.RawFrameHex,
+            IsTeachIn = dto.IsTeachIn,
+            DecodedFields = dto.DecodedFields ?? new List<EepFieldDto>()
+        };
+    }
 
     private async Task FlushIncomingQueueAsync(CancellationToken cancellationToken)
     {
@@ -704,63 +947,118 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             TxCountDisplay = tx;
 
             if (drained.Count == 0) return;
-
-            _allRows.AddRange(drained);
-            if (_allRows.Count > MaxStoredRows)
-            {
-                int overflow = _allRows.Count - MaxStoredRows;
-                _allRows.RemoveRange(0, overflow);
-                RebuildFilteredView();
-                return;
-            }
-
-            var matched = new List<EnOceanTelegramRow>(drained.Count);
-            foreach (var r in drained)
-            {
-                if (MatchesFilter(r))
-                    matched.Add(r);
-            }
-
-            if (matched.Count > 0)
-            {
-                if (DisplayedTelegrams.Count + matched.Count > MaxStoredRows)
-                    RebuildFilteredView();
-                else
-                    DisplayedTelegrams.AddRange(matched);
-            }
+            DisplayedTelegrams.AppendBatch(drained, CreateFilterPredicate());
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private void RebuildFilteredView()
+    private Func<EnOceanTelegramRow, bool>? CreateFilterPredicate()
     {
-        var filtered = new List<EnOceanTelegramRow>(_allRows.Count);
-        foreach (var r in _allRows)
-        {
-            if (MatchesFilter(r))
-                filtered.Add(r);
-        }
-        DisplayedTelegrams.ReplaceAll(filtered);
+        string dongleFilter = SelectedDongleFilter;
+        string query = FilterText.Trim();
+        bool hasDongleFilter = !string.IsNullOrEmpty(dongleFilter) &&
+                               !dongleFilter.StartsWith("All Dongles", StringComparison.OrdinalIgnoreCase);
+        bool hasTextFilter = query.Length > 0;
+
+        if (!hasDongleFilter && !hasTextFilter)
+            return null;
+
+        return row => MatchesFilter(row, hasDongleFilter ? dongleFilter : null, query);
     }
 
-    private bool MatchesFilter(EnOceanTelegramRow row)
+    private void ScheduleFilter(bool debounce)
     {
-        if (!string.IsNullOrEmpty(SelectedDongleFilter) &&
-            !SelectedDongleFilter.StartsWith("All Dongles", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(row.SerialNumber, SelectedDongleFilter, StringComparison.OrdinalIgnoreCase))
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        CancelPendingFilter();
+
+        Func<EnOceanTelegramRow, bool>? predicate = CreateFilterPredicate();
+        if (predicate is null)
         {
-            return false;
+            DisplayedTelegrams.ApplyFilter(null, 0);
+            return;
         }
 
-        if (string.IsNullOrWhiteSpace(FilterText))
+        if (!debounce && DisplayedTelegrams.TotalCount <= AsyncFilterThreshold)
+        {
+            DisplayedTelegrams.RebuildFilterSynchronously(predicate);
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _filterCts = cts;
+        EnOceanTelegramRow[] snapshot = DisplayedTelegrams.CaptureSnapshot();
+        _ = RunFilterAsync(snapshot, predicate, debounce ? FilterDebounceMs : 0, cts.Token);
+    }
+
+    private async Task RunFilterAsync(
+        EnOceanTelegramRow[] snapshot,
+        Func<EnOceanTelegramRow, bool> predicate,
+        int delayMs,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (delayMs > 0)
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+
+            int[] indices = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var matched = new List<int>(Math.Min(snapshot.Length, 512));
+                for (int i = 0; i < snapshot.Length; i++)
+                {
+                    if ((i & 511) == 0)
+                        ct.ThrowIfCancellationRequested();
+                    if (predicate(snapshot[i]))
+                        matched.Add(i);
+                }
+                return matched.ToArray();
+            }, ct).ConfigureAwait(false);
+
+            ct.ThrowIfCancellationRequested();
+
+            await _dispatcher.InvokeAsync(() =>
+            {
+                if (ct.IsCancellationRequested || Volatile.Read(ref _disposed) != 0)
+                    return;
+
+                // Reconcile if new items arrived while filtering off-thread
+                if (DisplayedTelegrams.TotalCount == snapshot.Length)
+                    DisplayedTelegrams.ApplyFilter(indices, indices.Length);
+                else
+                    DisplayedTelegrams.RebuildFilterSynchronously(predicate);
+            }, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void CancelPendingFilter()
+    {
+        if (_filterCts is not null)
+        {
+            _filterCts.Cancel();
+            _filterCts.Dispose();
+            _filterCts = null;
+        }
+    }
+
+    private static bool MatchesFilter(EnOceanTelegramRow row, string? dongleSerial, string query)
+    {
+        if (dongleSerial is not null && !string.Equals(row.SerialNumber, dongleSerial, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (string.IsNullOrEmpty(query))
             return true;
 
-        string q = FilterText.Trim();
-        return row.SenderHex.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               row.ProfileId.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               row.Summary.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               row.RorgDisplay.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               row.SerialNumber.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               row.DataHex.Contains(q, StringComparison.OrdinalIgnoreCase);
+        return row.SenderHex.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               row.ProfileId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               row.Summary.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               row.RorgDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               row.SerialNumber.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               row.DataHex.Contains(query, StringComparison.OrdinalIgnoreCase);
     }
 
     private void SyncDongleList(IReadOnlyList<DongleInfoDto> devices)
@@ -796,6 +1094,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
         if (SelectedDongle is null || !seen.Contains(SelectedDongle.SerialNumber))
             SelectedDongle = Dongles.FirstOrDefault();
+
+        OnPropertyChanged(nameof(TargetDongleSummary));
     }
 
     private void OnPipeDeviceConnected(DongleInfoDto dto)
@@ -816,6 +1116,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
                 SelectedDongle ??= card;
             }
             ServicePillText = $"Connected · {Dongles.Count}";
+            OnPropertyChanged(nameof(TargetDongleSummary));
         });
     }
 
@@ -831,6 +1132,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
                     SelectedDongle = Dongles.FirstOrDefault();
             }
             ServicePillText = $"Connected · {Dongles.Count}";
+            OnPropertyChanged(nameof(TargetDongleSummary));
         });
     }
 
@@ -919,6 +1221,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
+        CancelPendingFilter();
         _disposeCts.Cancel();
         _flushTimer.Dispose();
         _disposeCts.Dispose();

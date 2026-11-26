@@ -8,12 +8,21 @@
         xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}"
-        Title="DataGathering — EnOcean BLE &amp; ERP/ESP3 Telemetry Workbench"
-        Width="1360"
-        Height="820"
+        Title="DataGathering — EnOcean BLE &amp; ERP/ESP3 Telemetry Studio"
+        Width="1380"
+        Height="840"
         MinWidth="960"
-        MinHeight="560"
+        MinHeight="580"
         WindowStartupLocation="CenterScreen">
+
+    <Window.InputBindings>
+        <KeyBinding Key="F1" Command="{Binding ToggleHelpDrawerCommand}" />
+        <KeyBinding Key="B" Modifiers="Control" Command="{Binding ToggleSidebarCommand}" />
+        <KeyBinding Key="F5" Command="{Binding RefreshCommand}" />
+        <KeyBinding Key="D1" Modifiers="Control" Command="{Binding SelectBleWorkspaceCommand}" />
+        <KeyBinding Key="D2" Modifiers="Control" Command="{Binding SelectEnOceanWorkspaceCommand}" />
+        <KeyBinding Key="D3" Modifiers="Control" Command="{Binding SelectHelpWorkspaceCommand}" />
+    </Window.InputBindings>
 
     <i:Interaction.Triggers>
         <i:EventTrigger EventName="Loaded">
@@ -23,42 +32,64 @@
 
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="256" />
-            <ColumnDefinition Width="*" />
+            <ColumnDefinition x:Name="SidebarCol" Width="248" MinWidth="48" MaxWidth="340" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition x:Name="MainWorkspaceCol" Width="*" MinWidth="560" />
+            <ColumnDefinition x:Name="HelpDrawerCol" Width="0" />
         </Grid.ColumnDefinitions>
 
-        <!-- Left Unified Sensor Sidebar & Legend -->
+        <!-- Column 0: Resizable & Collapsible Navigation Rail + Contextual Sensor/Dongle Panel -->
         <views:NavigationSidebarView Grid.Column="0" DataContext="{Binding}" />
 
-        <!-- Right High-Density Telemetry Workbench (BLE Vortice D3D11 + EnOcean DolphinView Live) -->
-        <Grid Grid.Column="1">
+        <!-- Column 1: Tactile Sidebar Width Splitter -->
+        <GridSplitter x:Name="SidebarSplitter"
+                      Grid.Column="1"
+                      Style="{StaticResource FluentVerticalSplitterStyle}"
+                      DragCompleted="OnSidebarSplitterDragCompleted"
+                      Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}" />
+
+        <!-- Column 2: Main Telemetry Workbench -->
+        <Grid Grid.Column="2">
             <!-- Workspace 0: Hardware-Accelerated BLE Telemetry & Charts -->
             <Grid Visibility="{Binding IsBleWorkspaceSelected, Converter={StaticResource BoolToVis}}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="44" />
-                    <RowDefinition x:Name="BleChartRow" Height="*" MinHeight="260" />
+                    <RowDefinition x:Name="BleChartRow" Height="*" MinHeight="240" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition x:Name="BleInspectorRow" Height="190" MinHeight="100" MaxHeight="480" />
                 </Grid.RowDefinitions>
 
-                <!-- Compact 44px Top KPI Summary Strip -->
-                <views:TelemetrySummaryView Grid.Row="0" DataContext="{Binding Summary}" />
+                <!-- Aligned 44px Interactive BLE KPI Strip -->
+                <views:TelemetrySummaryView Grid.Row="0" DataContext="{Binding}" />
 
-                <!-- Unified 40px Header + Hardware-Accelerated Vortice Chart Viewport -->
+                <!-- Airspace-Free Single-Host Chart Viewport -->
                 <views:ChartWorkspaceView Grid.Row="1" DataContext="{Binding Chart}" />
 
-                <!-- Resizable Divider -->
-                <GridSplitter Grid.Row="2"
+                <!-- Resizable Horizontal Divider -->
+                <GridSplitter x:Name="InspectorSplitter"
+                              Grid.Row="2"
                               Style="{StaticResource FluentHorizontalSplitterStyle}"
+                              DragCompleted="OnInspectorSplitterDragCompleted"
                               Visibility="{Binding TelegramInspector.IsExpanded, Converter={StaticResource BoolToVis}}" />
 
-                <!-- Collapsible Bottom Telegram Inspector Drawer -->
+                <!-- Collapsible Bottom BLE Telegram Log Drawer -->
                 <views:TelegramInspectorView Grid.Row="3" DataContext="{Binding TelegramInspector}" />
             </Grid>
 
             <!-- Workspace 1: Modern Fluent DolphinView Multi-Dongle EnOcean Workbench -->
-            <views:EnOceanWorkbenchView DataContext="{Binding EnOcean}"
-                                        Visibility="{Binding IsEnOceanWorkspaceSelected, Converter={StaticResource BoolToVis}}" />
+            <Grid Visibility="{Binding IsEnOceanWorkspaceSelected, Converter={StaticResource BoolToVis}}">
+                <views:EnOceanWorkbenchView DataContext="{Binding EnOcean}" />
+            </Grid>
+
+            <!-- Workspace 2: Interactive Getting Started, Shortcuts, Glossary & Troubleshooting -->
+            <Grid Visibility="{Binding IsHelpWorkspaceSelected, Converter={StaticResource BoolToVis}}">
+                <views:HelpCenterView DataContext="{Binding}" />
+            </Grid>
         </Grid>
+
+        <!-- Column 3: Airspace-Safe Contextual Quick Help Drawer -->
+        <views:ContextualHelpDrawerView Grid.Column="3"
+                                        DataContext="{Binding}"
+                                        Visibility="{Binding IsHelpDrawerOpen, Converter={StaticResource BoolToVis}}" />
     </Grid>
 </Window>

@@ -13,16 +13,23 @@ public sealed partial class ChartWorkspaceViewModel : ObservableObject
     private readonly Func<DataRange, Task> _selectRangeAsync;
     private readonly Func<DateTime, DateTime, Task> _applyCustomRangeAsync;
     private readonly Action _toggleInspector;
+    private readonly Action? _loadSampleData;
+    private readonly Action? _openGuide;
 
     public IAxisPreprocessor XAxisTime { get; }
     public IAxisPreprocessor YAxisTemperature { get; }
     public IAxisPreprocessor YAxisHumidity { get; }
+    public IAxisPreprocessor YAxisIllumination { get; }
+    public IAxisPreprocessor YAxisVoltage { get; }
+    public IAxisPreprocessor YAxisRssi { get; }
 
     public BatchObservableCollection<ChartItem> ChartItemsTemperature { get; } = new();
     public BatchObservableCollection<ChartItem> ChartItemsHumidity { get; } = new();
+    public BatchObservableCollection<ChartItem> ChartItemsIllumination { get; } = new();
+    public BatchObservableCollection<ChartItem> ChartItemsVoltage { get; } = new();
+    public BatchObservableCollection<ChartItem> ChartItemsRssi { get; } = new();
 
-    public ChartCommandRouter TemperatureRouter { get; } = new();
-    public ChartCommandRouter HumidityRouter { get; } = new();
+    public ChartCommandRouter ChartRouter { get; } = new();
 
     public IReadOnlySet<string> HiddenSeriesKeys => _hiddenSeries;
     public IReadOnlyList<float> LineThicknessOptions { get; } = [1f, 2f, 3f, 5f];
@@ -39,13 +46,26 @@ public sealed partial class ChartWorkspaceViewModel : ObservableObject
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ActiveZoomDisplay))]
+    [NotifyPropertyChangedFor(nameof(ActiveChartItems))]
+    [NotifyPropertyChangedFor(nameof(ActiveYAxis))]
     [NotifyPropertyChangedFor(nameof(ActivePointCountDisplay))]
     [NotifyPropertyChangedFor(nameof(IsTemperatureTabSelected))]
     [NotifyPropertyChangedFor(nameof(IsHumidityTabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsIlluminationTabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsVoltageTabSelected))]
+    [NotifyPropertyChangedFor(nameof(IsRssiTabSelected))]
+    [NotifyPropertyChangedFor(nameof(HasActiveChannelData))]
+    [NotifyPropertyChangedFor(nameof(ShowNativeChartHost))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     private int _selectedTabIndex;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowNativeChartHost))]
+    private bool _isWorkspaceActive = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Is12HoursRangeSelected))]
+    [NotifyPropertyChangedFor(nameof(Is24HoursRangeSelected))]
     [NotifyPropertyChangedFor(nameof(IsTodayRangeSelected))]
     [NotifyPropertyChangedFor(nameof(IsWeekRangeSelected))]
     [NotifyPropertyChangedFor(nameof(IsAllRangeSelected))]
@@ -87,6 +107,9 @@ public sealed partial class ChartWorkspaceViewModel : ObservableObject
     private bool _showPerformanceOverlay;
 
     [ObservableProperty]
+    private bool _autoFitYOnZoom;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ActiveInteractionMode))]
     private bool _isMeasureMode;
 
@@ -97,12 +120,7 @@ public sealed partial class ChartWorkspaceViewModel : ObservableObject
     private float _lineThickness = 2f;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ActiveZoomDisplay))]
-    private string _temperatureZoomDisplay = "1.0×";
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ActiveZoomDisplay))]
-    private string _humidityZoomDisplay = "1.0×";
+    private string _activeZoomDisplay = "1.0×";
 
     [ObservableProperty]
     private int _seriesFilterVersion;
@@ -112,20 +130,45 @@ public sealed partial class ChartWorkspaceViewModel : ObservableObject
 
     public bool IsTemperatureTabSelected => SelectedTabIndex == 0;
     public bool IsHumidityTabSelected => SelectedTabIndex == 1;
+    public bool IsIlluminationTabSelected => SelectedTabIndex == 2;
+    public bool IsVoltageTabSelected => SelectedTabIndex == 3;
+    public bool IsRssiTabSelected => SelectedTabIndex == 4;
 
-    public bool IsTodayRangeSelected => SelectedRange is DataRange.Today or DataRange.Last24Hours or DataRange.Last12Hours;
+    public BatchObservableCollection<ChartItem> ActiveChartItems => SelectedTabIndex switch
+    {
+        1 => ChartItemsHumidity,
+        2 => ChartItemsIllumination,
+        3 => ChartItemsVoltage,
+        4 => ChartItemsRssi,
+        _ => ChartItemsTemperature
+    };
+
+    public IAxisPreprocessor ActiveYAxis => SelectedTabIndex switch
+    {
+        1 => YAxisHumidity,
+        2 => YAxisIllumination,
+        3 => YAxisVoltage,
+        4 => YAxisRssi,
+        _ => YAxisTemperature
+    };
+
+    public bool HasIlluminationData => ChartItemsIllumination.Count > 0;
+    public bool HasVoltageData => ChartItemsVoltage.Count > 0;
+    public bool HasRssiData => ChartItemsRssi.Count > 0;
+
+    public bool HasActiveChannelData => ActiveChartItems.Count > 0;
+    public bool ShowNativeChartHost => IsWorkspaceActive && HasActiveChannelData;
+    public bool ShowEmptyState => !HasActiveChannelData;
+
+    public bool Is12HoursRangeSelected => SelectedRange == DataRange.Last12Hours;
+    public bool Is24HoursRangeSelected => SelectedRange == DataRange.Last24Hours;
+    public bool IsTodayRangeSelected => SelectedRange == DataRange.Today;
     public bool IsWeekRangeSelected => SelectedRange == DataRange.ThisWeek;
     public bool IsAllRangeSelected => SelectedRange == DataRange.All;
     public bool IsCustomRangeSelected => SelectedRange == DataRange.Custom;
     public bool HasCustomRangeError => !string.IsNullOrEmpty(CustomRangeError);
 
-    public string ActiveZoomDisplay => SelectedTabIndex == 0 ? TemperatureZoomDisplay : HumidityZoomDisplay;
-
-    public string ActivePointCountDisplay => SelectedTabIndex == 0
-        ? $"{ChartItemsTemperature.Count:N0} pts"
-        : $"{ChartItemsHumidity.Count:N0} pts";
-
-    private ChartCommandRouter ActiveRouter => SelectedTabIndex == 0 ? TemperatureRouter : HumidityRouter;
+    public string ActivePointCountDisplay => $"{ActiveChartItems.Count:N0} pts";
 
     public ChartWorkspaceViewModel(
         IAxisPreprocessor xAxisTime,
@@ -133,17 +176,41 @@ public sealed partial class ChartWorkspaceViewModel : ObservableObject
         IAxisPreprocessor yAxisHumidity,
         Func<DataRange, Task> selectRangeAsync,
         Func<DateTime, DateTime, Task> applyCustomRangeAsync,
-        Action toggleInspector)
+        Action toggleInspector,
+        Action? loadSampleData = null,
+        Action? openGuide = null,
+        IAxisPreprocessor? yAxisIllumination = null,
+        IAxisPreprocessor? yAxisVoltage = null,
+        IAxisPreprocessor? yAxisRssi = null)
     {
         XAxisTime = xAxisTime;
         YAxisTemperature = yAxisTemperature;
         YAxisHumidity = yAxisHumidity;
+        YAxisIllumination = yAxisIllumination ?? new IlluminationAxis();
+        YAxisVoltage = yAxisVoltage ?? new VoltageAxis();
+        YAxisRssi = yAxisRssi ?? new RssiAxis();
         _selectRangeAsync = selectRangeAsync;
         _applyCustomRangeAsync = applyCustomRangeAsync;
         _toggleInspector = toggleInspector;
+        _loadSampleData = loadSampleData;
+        _openGuide = openGuide;
     }
 
-    public void NotifyDataCountsChanged() => OnPropertyChanged(nameof(ActivePointCountDisplay));
+    partial void OnSelectedTabIndexChanged(int value)
+    {
+        ChartRouter.RequestResetView();
+    }
+
+    public void NotifyDataCountsChanged()
+    {
+        OnPropertyChanged(nameof(ActivePointCountDisplay));
+        OnPropertyChanged(nameof(HasIlluminationData));
+        OnPropertyChanged(nameof(HasVoltageData));
+        OnPropertyChanged(nameof(HasRssiData));
+        OnPropertyChanged(nameof(HasActiveChannelData));
+        OnPropertyChanged(nameof(ShowNativeChartHost));
+        OnPropertyChanged(nameof(ShowEmptyState));
+    }
 
     public void SetSeriesVisibility(string deviceAddress, bool isVisible)
     {
@@ -171,25 +238,48 @@ public sealed partial class ChartWorkspaceViewModel : ObservableObject
     private void SelectHumidityTab() => SelectedTabIndex = 1;
 
     [RelayCommand]
-    private void PanLeft() => ActiveRouter.RequestPanLeft();
+    private void SelectIlluminationTab() => SelectedTabIndex = 2;
 
     [RelayCommand]
-    private void PanRight() => ActiveRouter.RequestPanRight();
+    private void SelectVoltageTab() => SelectedTabIndex = 3;
 
     [RelayCommand]
-    private void ZoomIn() => ActiveRouter.RequestZoomIn();
+    private void SelectRssiTab() => SelectedTabIndex = 4;
 
     [RelayCommand]
-    private void ZoomOut() => ActiveRouter.RequestZoomOut();
+    private void PanLeft() => ChartRouter.RequestPanLeft();
 
     [RelayCommand]
-    private void ResetView() => ActiveRouter.RequestResetView();
+    private void PanRight() => ChartRouter.RequestPanRight();
 
     [RelayCommand]
-    private void FitYToVisible() => ActiveRouter.RequestFitYToVisible();
+    private void ZoomIn() => ChartRouter.RequestZoomIn();
 
     [RelayCommand]
-    private void UndoZoom() => ActiveRouter.RequestUndoZoom();
+    private void ZoomOut() => ChartRouter.RequestZoomOut();
+
+    [RelayCommand]
+    private void ResetView() => ChartRouter.RequestResetView();
+
+    [RelayCommand]
+    private void FitYToVisible() => ChartRouter.RequestFitYToVisible();
+
+    [RelayCommand]
+    private void UndoZoom() => ChartRouter.RequestUndoZoom();
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task Select12HoursAsync()
+    {
+        CustomRangeError = string.Empty;
+        return _selectRangeAsync(DataRange.Last12Hours);
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task Select24HoursAsync()
+    {
+        CustomRangeError = string.Empty;
+        return _selectRangeAsync(DataRange.Last24Hours);
+    }
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task SelectTodayAsync()
@@ -210,6 +300,45 @@ public sealed partial class ChartWorkspaceViewModel : ObservableObject
     {
         CustomRangeError = string.Empty;
         return _selectRangeAsync(DataRange.All);
+    }
+
+    [RelayCommand]
+    private void SelectCustom()
+    {
+        CustomRangeError = string.Empty;
+        SelectedRange = DataRange.Custom;
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task ShowAllDataFromEmptyAsync() => SelectAllAsync();
+
+    [RelayCommand]
+    private void LoadSampleData() => _loadSampleData?.Invoke();
+
+    [RelayCommand]
+    private void OpenGuide() => _openGuide?.Invoke();
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task SetCustomLast1HourAsync() => ApplyQuickWindowAsync(DateTime.Now.AddHours(-1), DateTime.Now);
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task SetCustomLast6HoursAsync() => ApplyQuickWindowAsync(DateTime.Now.AddHours(-6), DateTime.Now);
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task SetCustomYesterdayAsync()
+    {
+        DateTime yesterday = DateTime.Today.AddDays(-1);
+        return ApplyQuickWindowAsync(yesterday, yesterday.AddDays(1).AddSeconds(-1));
+    }
+
+    private Task ApplyQuickWindowAsync(DateTime from, DateTime to)
+    {
+        CustomFromDate = from.Date;
+        CustomFromTimeText = from.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        CustomToDate = to.Date;
+        CustomToTimeText = to.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        CustomRangeError = string.Empty;
+        return _applyCustomRangeAsync(from, to);
     }
 
     [RelayCommand(AllowConcurrentExecutions = true)]

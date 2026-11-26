@@ -1,6 +1,8 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using DataGathering.WPF.ViewModels;
 
 namespace DataGathering.WPF.Views;
@@ -9,8 +11,9 @@ public partial class EnOceanWorkbenchView : UserControl
 {
     private const double CollapsedTransmitHeight = 36;
     private EnOceanWorkbenchViewModel? _subscribedViewModel;
-    private double _savedTransmitHeight = 190;
-    private double _savedInspectorWidth = 310;
+    private double _savedTransmitHeight = 204;
+    private double _savedInspectorWidth = 320;
+    private int _lastAutoScrollCount;
 
     public EnOceanWorkbenchView()
     {
@@ -35,6 +38,28 @@ public partial class EnOceanWorkbenchView : UserControl
         DetachViewModel();
     }
 
+    private void OnEepInspectorSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_subscribedViewModel is null || !_subscribedViewModel.IsInspectorExpanded)
+            return;
+
+        double clamped = Math.Clamp(EepInspectorCol.ActualWidth, 220, 520);
+        _savedInspectorWidth = clamped;
+        EepInspectorCol.Width = new GridLength(clamped, GridUnitType.Pixel);
+        TelegramsCol.Width = new GridLength(1, GridUnitType.Star);
+    }
+
+    private void OnTransmitStudioSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_subscribedViewModel is null || !_subscribedViewModel.IsTransmitDrawerExpanded)
+            return;
+
+        double clamped = Math.Clamp(TransmitStudioRow.ActualHeight, 115, 420);
+        _savedTransmitHeight = clamped;
+        TransmitStudioRow.Height = new GridLength(clamped, GridUnitType.Pixel);
+        TelegramsRow.Height = new GridLength(1, GridUnitType.Star);
+    }
+
     private void AttachViewModel(EnOceanWorkbenchViewModel? vm)
     {
         if (ReferenceEquals(_subscribedViewModel, vm))
@@ -46,6 +71,7 @@ public partial class EnOceanWorkbenchView : UserControl
 
         _subscribedViewModel = vm;
         vm.PropertyChanged += OnViewModelPropertyChanged;
+        vm.DisplayedTelegrams.CollectionChanged += OnTelegramsCollectionChanged;
         ApplyTransmitRowState(vm.IsTransmitDrawerExpanded);
         ApplyInspectorColumnState(vm.IsInspectorExpanded);
     }
@@ -56,7 +82,30 @@ public partial class EnOceanWorkbenchView : UserControl
             return;
 
         _subscribedViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _subscribedViewModel.DisplayedTelegrams.CollectionChanged -= OnTelegramsCollectionChanged;
         _subscribedViewModel = null;
+    }
+
+    private void OnTelegramsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedViewModel is null)
+            return;
+
+        int count = _subscribedViewModel.DisplayedTelegrams.Count;
+        if (count == 0)
+        {
+            _lastAutoScrollCount = 0;
+            return;
+        }
+
+        if (!_subscribedViewModel.IsAutoScrollEnabled || _subscribedViewModel.IsCapturePaused)
+            return;
+
+        if (count == _lastAutoScrollCount || TelegramsGrid.IsMouseOver)
+            return;
+
+        _lastAutoScrollCount = count;
+        TelegramsGrid.ScrollIntoView(_subscribedViewModel.DisplayedTelegrams[count - 1]);
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -76,7 +125,7 @@ public partial class EnOceanWorkbenchView : UserControl
 
         if (!isExpanded)
         {
-            if (TransmitStudioRow.ActualHeight >= 110)
+            if (TransmitStudioRow.ActualHeight >= 115)
                 _savedTransmitHeight = TransmitStudioRow.ActualHeight;
 
             TransmitStudioRow.MinHeight = CollapsedTransmitHeight;
@@ -85,7 +134,7 @@ public partial class EnOceanWorkbenchView : UserControl
             return;
         }
 
-        TransmitStudioRow.MinHeight = 110;
+        TransmitStudioRow.MinHeight = 115;
         TransmitStudioRow.MaxHeight = 420;
         TransmitStudioRow.Height = new GridLength(Math.Clamp(_savedTransmitHeight, 120, 420), GridUnitType.Pixel);
     }
@@ -96,7 +145,7 @@ public partial class EnOceanWorkbenchView : UserControl
 
         if (!isExpanded)
         {
-            if (EepInspectorCol.ActualWidth >= 210)
+            if (EepInspectorCol.ActualWidth >= 220)
                 _savedInspectorWidth = EepInspectorCol.ActualWidth;
 
             EepInspectorCol.MinWidth = 0;
@@ -105,8 +154,8 @@ public partial class EnOceanWorkbenchView : UserControl
             return;
         }
 
-        EepInspectorCol.MinWidth = 210;
+        EepInspectorCol.MinWidth = 220;
         EepInspectorCol.MaxWidth = 520;
-        EepInspectorCol.Width = new GridLength(Math.Clamp(_savedInspectorWidth, 210, 520), GridUnitType.Pixel);
+        EepInspectorCol.Width = new GridLength(Math.Clamp(_savedInspectorWidth, 220, 520), GridUnitType.Pixel);
     }
 }

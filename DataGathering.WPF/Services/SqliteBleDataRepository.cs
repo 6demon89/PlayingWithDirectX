@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using DataGathering.DataContext;
 using DataGathering.WPF.Models;
 using Microsoft.Data.Sqlite;
@@ -11,16 +12,25 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
     private readonly DataStorage? _sharedStorage;
     private readonly string _databasePath;
     private readonly SemaphoreSlim _dbLock = new(1, 1);
-    private int _disposed;
-
     private readonly string _connectionString;
+    private int _schemaEnsured;
+    private int _disposed;
 
     public string DatabasePath => _databasePath;
 
     public SqliteBleDataRepository(string? databasePath = null)
     {
-        using var initial = new DataStorage(databasePath);
-        _databasePath = initial.Path;
+        if (!string.IsNullOrWhiteSpace(databasePath))
+        {
+            _databasePath = databasePath;
+        }
+        else
+        {
+            string pathForSystem = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string dataDirectory = Path.Combine(pathForSystem, "DataGathering");
+            _databasePath = Path.Combine(dataDirectory, "products.db");
+        }
+
         _connectionString = $"Data Source={_databasePath};Default Timeout=5;Pooling=True";
     }
 
@@ -29,15 +39,34 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
         ArgumentNullException.ThrowIfNull(storage);
         _sharedStorage = storage;
         _databasePath = storage.Path;
+        _schemaEnsured = 1;
         _connectionString = $"Data Source={_databasePath};Default Timeout=5;Pooling=True";
+    }
+
+    private void EnsureSchemaInitialized()
+    {
+        if (Volatile.Read(ref _schemaEnsured) != 0)
+            return;
+
+        if (_sharedStorage is null)
+        {
+            string? directory = Path.GetDirectoryName(_databasePath);
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                Directory.CreateDirectory(directory);
+
+            using var storage = new DataStorage(_databasePath);
+        }
+
+        Volatile.Write(ref _schemaEnsured, 1);
     }
 
     private async Task<SqliteConnection> OpenDirectConnectionAsync(CancellationToken cancellationToken)
     {
+        EnsureSchemaInitialized();
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         using var pragma = connection.CreateCommand();
-        pragma.CommandText = "PRAGMA busy_timeout=5000;";
+        pragma.CommandText = "PRAGMA busy_timeout=5000; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384;";
         await pragma.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         return connection;
     }
@@ -135,13 +164,33 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
             sql.Append(" ORDER BY RecievedAt ASC, Id ASC;");
             cmd.CommandText = sql.ToString();
 
+            var devicePool = new HashSet<string>(StringComparer.Ordinal);
             var results = new List<BleAdvertisementProjection>(1024);
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 int id = reader.GetInt32(0);
                 DateTime receivedAt = ReadDateTime(reader, 1);
-                string deviceAddress = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+
+                string deviceAddress;
+                if (reader.IsDBNull(2))
+                {
+                    deviceAddress = string.Empty;
+                }
+                else
+                {
+                    string rawAddress = reader.GetString(2);
+                    if (devicePool.TryGetValue(rawAddress, out string? interned))
+                    {
+                        deviceAddress = interned;
+                    }
+                    else
+                    {
+                        devicePool.Add(rawAddress);
+                        deviceAddress = rawAddress;
+                    }
+                }
+
                 int rssi = reader.IsDBNull(3) ? 0 : reader.GetInt32(3);
                 byte[] advertisementData = reader.IsDBNull(4)
                     ? Array.Empty<byte>()
@@ -160,17 +209,16 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
 
     private static DateTime ReadDateTime(SqliteDataReader reader, int ordinal)
     {
-        try
-        {
-            return reader.GetDateTime(ordinal);
-        }
-        catch (FormatException)
+        if (reader.GetFieldType(ordinal) == typeof(string))
         {
             string raw = reader.GetString(ordinal);
-            return DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime parsed)
-                ? parsed
-                : DateTime.Parse(raw, CultureInfo.CurrentCulture);
+            if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime parsed))
+                return parsed;
+            if (DateTime.TryParse(raw, CultureInfo.CurrentCulture, DateTimeStyles.None, out DateTime currentParsed))
+                return currentParsed;
         }
+
+        return reader.GetDateTime(ordinal);
     }
 
     public void Dispose()
@@ -190,4 +238,3 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
         }
     }
 }
-

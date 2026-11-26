@@ -3,174 +3,252 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             xmlns:charts="clr-namespace:DataGathering.Charts.Controls;assembly=DataGathering.Charts"
              xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:ChartWorkspaceViewModel, IsDesignTimeCreatable=False}">
 
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" MinHeight="40" />
+            <RowDefinition Height="38" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Single Unified Header Bar: Channel Tabs + Timeline/Range Controls + Chart Type & Fluent Toggles -->
+        <!-- Row 0: Single Unified 38px Chart Header (Channel Tabs + Range Presets + Key Controls + Options Popup) -->
         <Border Grid.Row="0"
                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="12,6">
-            <DockPanel LastChildFill="False" VerticalAlignment="Center">
+                Padding="10,0">
+            <Grid VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
 
-                <!-- Left: Channel Tabs + Navigation -->
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                    <RadioButton Content="Temperature"
-                                 GroupName="ChannelTabs"
-                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
-                                 IsChecked="{Binding IsTemperatureTabSelected, Mode=OneWay}"
-                                 Command="{Binding SelectTemperatureTabCommand}" />
-                    <RadioButton Content="Humidity"
-                                 GroupName="ChannelTabs"
-                                 Style="{StaticResource HeaderSegmentRadioButtonStyle}"
-                                 IsChecked="{Binding IsHumidityTabSelected, Mode=OneWay}"
-                                 Command="{Binding SelectHumidityTabCommand}" />
+                <!-- Left: 5 BLE Sensor Channels + Time Range Presets -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border CornerRadius="5"
+                            Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Content="Temp" GroupName="ChannelTabs"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="8,0" FontSize="11.5"
+                                         IsChecked="{Binding IsTemperatureTabSelected, Mode=OneWay}"
+                                         Command="{Binding SelectTemperatureTabCommand}"
+                                         ToolTip="Temperature (°C)" />
+                            <RadioButton Content="Humidity" GroupName="ChannelTabs"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="8,0" FontSize="11.5"
+                                         IsChecked="{Binding IsHumidityTabSelected, Mode=OneWay}"
+                                         Command="{Binding SelectHumidityTabCommand}"
+                                         ToolTip="Relative Humidity (% r.h.)" />
+                            <RadioButton Content="Light" GroupName="ChannelTabs"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="8,0" FontSize="11.5"
+                                         IsChecked="{Binding IsIlluminationTabSelected, Mode=OneWay}"
+                                         Command="{Binding SelectIlluminationTabCommand}"
+                                         ToolTip="Illumination (lx)" />
+                            <RadioButton Content="Power" GroupName="ChannelTabs"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="8,0" FontSize="11.5"
+                                         IsChecked="{Binding IsVoltageTabSelected, Mode=OneWay}"
+                                         Command="{Binding SelectVoltageTabCommand}"
+                                         ToolTip="Battery / Storage Capacitor Voltage (mV)" />
+                            <RadioButton Content="RSSI" GroupName="ChannelTabs"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="8,0" FontSize="11.5"
+                                         IsChecked="{Binding IsRssiTabSelected, Mode=OneWay}"
+                                         Command="{Binding SelectRssiTabCommand}"
+                                         ToolTip="BLE Signal Strength (dBm)" />
+                        </StackPanel>
+                    </Border>
 
-                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="10,0" />
+                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="7,0" />
 
-                    <!-- Timeline Navigation & Zoom Controls -->
-                    <Button Content="‹"
-                            FontSize="14"
-                            Style="{StaticResource CompactToolbarButtonStyle}"
-                            Command="{Binding PanLeftCommand}"
-                            ToolTip="Pan Left (Arrow Left)" />
-                    <Button Content="›"
-                            FontSize="14"
-                            Style="{StaticResource CompactToolbarButtonStyle}"
-                            Command="{Binding PanRightCommand}"
-                            ToolTip="Pan Right (Arrow Right)" />
-                    <Button Content="Reset"
+                    <Border CornerRadius="5"
+                            Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Content="12h" GroupName="TimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding Is12HoursRangeSelected, Mode=OneWay}"
+                                         Command="{Binding Select12HoursCommand}"
+                                         ToolTip="Rolling last 12 hours" />
+                            <RadioButton Content="24h" GroupName="TimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding Is24HoursRangeSelected, Mode=OneWay}"
+                                         Command="{Binding Select24HoursCommand}"
+                                         ToolTip="Rolling last 24 hours" />
+                            <RadioButton Content="Today" GroupName="TimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="7,0" FontSize="11"
+                                         IsChecked="{Binding IsTodayRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectTodayCommand}"
+                                         ToolTip="Today from 00:00 local time" />
+                            <RadioButton Content="Week" GroupName="TimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding IsWeekRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectWeekCommand}"
+                                         ToolTip="Current Monday-to-Sunday week" />
+                            <RadioButton Content="All" GroupName="TimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding IsAllRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectAllCommand}"
+                                         ToolTip="All recorded BLE packets in SQLite" />
+                            <RadioButton Content="Custom" GroupName="TimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding IsCustomRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectCustomCommand}"
+                                         ToolTip="Pick custom From → To date/time range" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Right: Primary Viewport Controls + Airspace-Safe Popup Options -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Reset" Height="25" FontSize="11"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Command="{Binding ResetViewCommand}"
-                            ToolTip="Reset Zoom &amp; Pan (Double-Click / R / Home)" />
-                    <Button Content="Fit Y"
+                            ToolTip="Reset Zoom &amp; Pan (R / Home / Double-Click)" />
+                    <Button Content="Fit Y" Height="25" FontSize="11"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Command="{Binding FitYToVisibleCommand}"
-                            ToolTip="Fit Y-Axis to Visible X Range (F)" />
-                    <Button Content="+"
+                            ToolTip="Fit Y-Axis to visible X window (F)" />
+                    <Button Content="+" Height="25" MinWidth="24"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Command="{Binding ZoomInCommand}"
                             ToolTip="Zoom In (Mouse Wheel Up)" />
-                    <Button Content="−"
+                    <Button Content="−" Height="25" MinWidth="24"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Command="{Binding ZoomOutCommand}"
                             ToolTip="Zoom Out (Mouse Wheel Down)" />
 
                     <TextBlock Text="{Binding ActiveZoomDisplay, Mode=OneWay}"
                                Style="{StaticResource TabularValueTextStyle}"
-                               FontSize="11.5"
-                               FontWeight="SemiBold"
-                               Margin="6,0,0,0"
-                               ToolTip="Current Zoom Factor (X · Y)" />
-                </StackPanel>
+                               FontSize="11" FontWeight="SemiBold"
+                               Margin="4,0,6,0"
+                               ToolTip="Current viewport zoom factor" />
 
-                <!-- Right: Chart Type, Toggles & Line Width -->
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding ActivePointCountDisplay, Mode=OneWay}"
-                               Style="{StaticResource MutedLabelTextStyle}"
-                               Typography.NumeralAlignment="Tabular"
-                               FontSize="11"
-                               Margin="0,0,8,0" />
-
-                    <ComboBox Width="92"
-                              Height="26"
-                              FontSize="11.5"
-                              Margin="0,0,6,0"
-                              ItemsSource="{Binding ChartTypeOptions}"
-                              SelectedItem="{Binding SelectedChartType, Mode=TwoWay}"
-                              ToolTip="GPU Chart Type (Zero-Aggregation Vertex Pulling)" />
-
-                    <ToggleButton Content="Measure"
+                    <ToggleButton Content="Measure" Height="25" FontSize="11" Padding="6,0" Margin="1,0"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding IsMeasureMode, Mode=TwoWay}"
-                                  ToolTip="Toggle Delta Ruler Tool (M / Alt+Drag / Middle-Drag)" />
-                    <ToggleButton Content="Minimap"
-                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
-                                  IsChecked="{Binding ShowMinimap, Mode=TwoWay}"
-                                  ToolTip="Toggle Overview Range Scrubber" />
-                    <ToggleButton Content="FPS"
-                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
-                                  IsChecked="{Binding ShowPerformanceOverlay, Mode=TwoWay}"
-                                  ToolTip="Toggle Live FPS &amp; Raw Point Count HUD (P)" />
-                    <ToggleButton Content="Grid"
-                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
-                                  IsChecked="{Binding ShowGrid, Mode=TwoWay}"
-                                  ToolTip="Toggle Background Grid (G)" />
-                    <ToggleButton Content="Crosshair"
+                                  ToolTip="Delta Ruler (M / Alt+Drag)" />
+                    <ToggleButton Content="Crosshair" Height="25" FontSize="11" Padding="6,0" Margin="1,0"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding ShowCrosshair, Mode=TwoWay}"
-                                  ToolTip="Toggle Crosshair &amp; Multi-Series Tracker (C)" />
-                    <ToggleButton Content="Inspector"
+                                  ToolTip="Crosshair &amp; multi-series tracker (C)" />
+                    <ToggleButton Content="Log" Height="25" FontSize="11" Padding="6,0" Margin="1,0"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding IsInspectorVisible, Mode=OneWay}"
                                   Command="{Binding ToggleInspectorCommand}"
-                                  ToolTip="Toggle Bottom Telegram Inspector Drawer" />
+                                  ToolTip="Show / Hide bottom BLE Telegram Log" />
 
-                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="6,0" />
+                    <!-- Options Popup Toggle (top-level HWND Popup floats cleanly over D3DChartHost) -->
+                    <ToggleButton x:Name="ChartOptionsToggle"
+                                  Content="Options ▾"
+                                  Height="25" FontSize="11" Padding="7,0" Margin="3,0,0,0"
+                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
+                                  ToolTip="Chart render style, line width, minimap, grid, FPS HUD, and pan/undo" />
 
-                    <ComboBox Width="60"
-                              Height="26"
-                              FontSize="11.5"
-                              Typography.NumeralAlignment="Tabular"
-                              ItemsSource="{Binding LineThicknessOptions}"
-                              SelectedItem="{Binding LineThickness, Mode=TwoWay}"
-                              ToolTip="Trace Width (GPU Vertex-Pulled Anti-Aliased Lines)">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding StringFormat={}{0:0} px}" Typography.NumeralAlignment="Tabular" />
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
+                    <Popup IsOpen="{Binding IsChecked, ElementName=ChartOptionsToggle, Mode=TwoWay}"
+                           PlacementTarget="{Binding ElementName=ChartOptionsToggle}"
+                           Placement="Bottom"
+                           StaysOpen="False"
+                           AllowsTransparency="True">
+                        <Border Background="{DynamicResource CardSurfaceBrush}"
+                                BorderBrush="{DynamicResource CardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                MinWidth="230"
+                                Margin="0,4,0,0">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Text="{Binding ActivePointCountDisplay, Mode=OneWay}"
+                                               Style="{StaticResource MutedLabelTextStyle}"
+                                               Typography.NumeralAlignment="Tabular"
+                                               FontSize="10.5" />
+                                    <TextBlock Text="CHART OPTIONS" Style="{StaticResource SectionHeaderTextStyle}" />
+                                </DockPanel>
 
-                    <Border Background="Transparent"
-                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="11"
-                            Width="22"
-                            Height="22"
-                            Margin="6,0,0,0"
-                            Cursor="Help">
-                        <Border.ToolTip>
-                            <ToolTip>
-                                <StackPanel Margin="2">
-                                    <TextBlock Text="Viewport &amp; Analysis Controls" FontWeight="SemiBold" Margin="0,0,0,4" />
-                                    <TextBlock Text="• Mouse Wheel: Zoom at cursor (Ctrl = X only, Shift = Y only)" />
-                                    <TextBlock Text="• Left-Drag: Pan viewport · Drag Axis Gutters: Scale X or Y" />
-                                    <TextBlock Text="• Right-Drag: Box zoom region" />
-                                    <TextBlock Text="• Alt+Left-Drag / Middle-Drag / M: Delta Ruler (ΔX, ΔY, Slope)" />
-                                    <TextBlock Text="• Ctrl+Click: Pin callout annotation · Del: Clear pins" />
-                                    <TextBlock Text="• Backspace / Mouse Side Buttons: Undo / Redo Zoom" />
-                                    <TextBlock Text="• F: Fit Y to visible X · P: FPS HUD · R / Home / Double-Click: Reset" />
-                                </StackPanel>
-                            </ToolTip>
-                        </Border.ToolTip>
-                        <TextBlock Text="?"
-                                   FontSize="11"
-                                   FontWeight="SemiBold"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource MutedLabelBrush}" />
-                    </Border>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Style" Style="{StaticResource MutedLabelTextStyle}" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" Width="118" Height="25" FontSize="11"
+                                              ItemsSource="{Binding ChartTypeOptions}"
+                                              SelectedItem="{Binding SelectedChartType, Mode=TwoWay}" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Line Width" Style="{StaticResource MutedLabelTextStyle}" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" Width="118" Height="25" FontSize="11"
+                                              Typography.NumeralAlignment="Tabular"
+                                              ItemsSource="{Binding LineThicknessOptions}"
+                                              SelectedItem="{Binding LineThickness, Mode=TwoWay}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding StringFormat={}{0:0} px}" Typography.NumeralAlignment="Tabular" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </Grid>
+
+                                <CheckBox Content="Auto-Fit Y on Zoom / Pan" FontSize="11.5" Margin="0,0,0,6"
+                                          IsChecked="{Binding AutoFitYOnZoom, Mode=TwoWay}" />
+                                <CheckBox Content="Show Minimap Scrubber" FontSize="11.5" Margin="0,0,0,6"
+                                          IsChecked="{Binding ShowMinimap, Mode=TwoWay}" />
+                                <CheckBox Content="Show Gridlines (G)" FontSize="11.5" Margin="0,0,0,6"
+                                          IsChecked="{Binding ShowGrid, Mode=TwoWay}" />
+                                <CheckBox Content="Show GPU FPS HUD (P)" FontSize="11.5" Margin="0,0,0,10"
+                                          IsChecked="{Binding ShowPerformanceOverlay, Mode=TwoWay}" />
+
+                                <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,0,0,8" />
+
+                                <UniformGrid Columns="3">
+                                    <Button Content="‹ Pan" Height="25" FontSize="11" Margin="0,0,3,0"
+                                            Style="{StaticResource SubtleActionButtonStyle}"
+                                            Command="{Binding PanLeftCommand}" />
+                                    <Button Content="Pan ›" Height="25" FontSize="11" Margin="1.5,0"
+                                            Style="{StaticResource SubtleActionButtonStyle}"
+                                            Command="{Binding PanRightCommand}" />
+                                    <Button Content="Undo" Height="25" FontSize="11" Margin="3,0,0,0"
+                                            Style="{StaticResource SubtleActionButtonStyle}"
+                                            Command="{Binding UndoZoomCommand}" />
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
                 </StackPanel>
-            </DockPanel>
+            </Grid>
         </Border>
 
-        <!-- Dedicated DateTime Stamp Filter Strip (Row 1 — avoids HwndHost airspace overlap) -->
+        <!-- Row 1: Collapsible Custom DateTime Filter Strip -->
         <Border Grid.Row="1"
                 Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="12,6">
+                Padding="10,5"
+                Visibility="{Binding IsCustomRangeSelected, Converter={StaticResource BoolToVis}}">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -178,105 +256,39 @@
                 </Grid.ColumnDefinitions>
 
                 <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Range"
-                               Style="{StaticResource MutedLabelTextStyle}"
-                               FontSize="11"
-                               VerticalAlignment="Center"
-                               Margin="0,2,8,2" />
-
-                    <Border CornerRadius="5"
-                            Background="{DynamicResource ControlFillColorDefaultBrush}"
-                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            Padding="2"
-                            Margin="0,2,10,2">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton Content="Today"
-                                         GroupName="TimelineRange"
-                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
-                                         Padding="9,0"
-                                         IsChecked="{Binding IsTodayRangeSelected, Mode=OneWay}"
-                                         Command="{Binding SelectTodayCommand}" />
-                            <RadioButton Content="This Week"
-                                         GroupName="TimelineRange"
-                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
-                                         Padding="9,0"
-                                         IsChecked="{Binding IsWeekRangeSelected, Mode=OneWay}"
-                                         Command="{Binding SelectWeekCommand}" />
-                            <RadioButton Content="All Data"
-                                         GroupName="TimelineRange"
-                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
-                                         Padding="9,0"
-                                         IsChecked="{Binding IsAllRangeSelected, Mode=OneWay}"
-                                         Command="{Binding SelectAllCommand}" />
-                            <RadioButton Content="Custom"
-                                         GroupName="TimelineRange"
-                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
-                                         Padding="9,0"
-                                         IsChecked="{Binding IsCustomRangeSelected, Mode=OneWay}"
-                                         Command="{Binding ApplyCustomRangeCommand}" />
-                        </StackPanel>
-                    </Border>
-
-                    <TextBlock Text="From"
-                               Style="{StaticResource MutedLabelTextStyle}"
-                               FontSize="11"
-                               VerticalAlignment="Center"
-                               Margin="0,2,5,2" />
-                    <DatePicker Width="124"
-                                MinHeight="28"
-                                Height="28"
-                                FontSize="11.5"
-                                VerticalContentAlignment="Center"
-                                Margin="0,2,4,2"
+                    <TextBlock Text="From" Style="{StaticResource MutedLabelTextStyle}" FontSize="11" Margin="0,2,4,2" />
+                    <DatePicker Width="118" Height="25" FontSize="11" VerticalContentAlignment="Center" Margin="0,2,4,2"
                                 SelectedDate="{Binding CustomFromDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                    <TextBox Width="74"
-                             MinHeight="28"
-                             Height="28"
-                             FontSize="11.5"
-                             Margin="0,2,10,2"
-                             Padding="6,0"
-                             VerticalContentAlignment="Center"
-                             Typography.NumeralAlignment="Tabular"
+                    <TextBox Width="70" Height="25" FontSize="11" Margin="0,2,8,2" Padding="5,0"
+                             VerticalContentAlignment="Center" Typography.NumeralAlignment="Tabular"
                              Text="{Binding CustomFromTimeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="From Time (HH:mm:ss)" />
 
-                    <TextBlock Text="To"
-                               Style="{StaticResource MutedLabelTextStyle}"
-                               FontSize="11"
-                               VerticalAlignment="Center"
-                               Margin="0,2,5,2" />
-                    <DatePicker Width="124"
-                                MinHeight="28"
-                                Height="28"
-                                FontSize="11.5"
-                                VerticalContentAlignment="Center"
-                                Margin="0,2,4,2"
+                    <TextBlock Text="To" Style="{StaticResource MutedLabelTextStyle}" FontSize="11" Margin="0,2,4,2" />
+                    <DatePicker Width="118" Height="25" FontSize="11" VerticalContentAlignment="Center" Margin="0,2,4,2"
                                 SelectedDate="{Binding CustomToDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                    <TextBox Width="74"
-                             MinHeight="28"
-                             Height="28"
-                             FontSize="11.5"
-                             Margin="0,2,8,2"
-                             Padding="6,0"
-                             VerticalContentAlignment="Center"
-                             Typography.NumeralAlignment="Tabular"
+                    <TextBox Width="70" Height="25" FontSize="11" Margin="0,2,6,2" Padding="5,0"
+                             VerticalContentAlignment="Center" Typography.NumeralAlignment="Tabular"
                              Text="{Binding CustomToTimeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="To Time (HH:mm:ss)" />
 
                     <Button Content="Apply"
-                            Style="{StaticResource CompactToolbarButtonStyle}"
-                            Height="28"
-                            MinHeight="28"
-                            Padding="12,0"
-                            Margin="0,2,8,2"
-                            Background="{DynamicResource ControlFillColorDefaultBrush}"
-                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                            Command="{Binding ApplyCustomRangeCommand}"
-                            ToolTip="Load logged data and charts for the custom From → To window" />
+                            Style="{StaticResource AccentActionButtonStyle}"
+                            Height="25" Padding="10,0" FontSize="11" Margin="0,2,8,2"
+                            Command="{Binding ApplyCustomRangeCommand}" />
+
+                    <Button Content="1h" Style="{StaticResource SubtleActionButtonStyle}"
+                            Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,3,2"
+                            Command="{Binding SetCustomLast1HourCommand}" />
+                    <Button Content="6h" Style="{StaticResource SubtleActionButtonStyle}"
+                            Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,3,2"
+                            Command="{Binding SetCustomLast6HoursCommand}" />
+                    <Button Content="Yesterday" Style="{StaticResource SubtleActionButtonStyle}"
+                            Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,8,2"
+                            Command="{Binding SetCustomYesterdayCommand}" />
 
                     <TextBlock Text="{Binding CustomRangeError, Mode=OneWay}"
-                               Foreground="#FFFF6B6B"
+                               Foreground="{DynamicResource ErrorAccentBrush}"
                                FontSize="11"
                                VerticalAlignment="Center"
                                Margin="0,2,8,2"
@@ -287,59 +299,61 @@
                            Text="{Binding ActiveRangeSummary, Mode=OneWay}"
                            Style="{StaticResource MutedLabelTextStyle}"
                            Typography.NumeralAlignment="Tabular"
-                           FontSize="11"
+                           FontSize="10.5"
                            VerticalAlignment="Center"
-                           Margin="10,0,0,0" />
+                           Margin="8,0,0,0" />
             </Grid>
         </Border>
 
-        <!-- Hardware-Accelerated Vortice D3D11 Chart Engine (DataGathering.Charts) -->
-        <TabControl Grid.Row="2"
-                    SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}"
-                    ItemContainerStyle="{StaticResource HeaderlessTabItemStyle}"
-                    BorderThickness="0"
-                    Padding="0"
-                    Background="Transparent">
-            <TabItem>
-                <charts:D3DChartHost
-                    ChartItemCollection="{Binding ChartItemsTemperature, Mode=OneWay}"
-                    ChartType="{Binding SelectedChartType, Mode=OneWay}"
-                    LineThickness="{Binding LineThickness, Mode=OneWay}"
-                    ShowGrid="{Binding ShowGrid, Mode=OneWay}"
-                    ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
-                    ShowMinimap="{Binding ShowMinimap, Mode=OneWay}"
-                    ShowPerformanceOverlay="{Binding ShowPerformanceOverlay, Mode=OneWay}"
-                    InteractionMode="{Binding ActiveInteractionMode, Mode=OneWay}"
-                    ShowLegend="False"
-                    SyncGroup="TelemetryCharts"
-                    HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
-                    SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
-                    CommandRouter="{Binding TemperatureRouter, Mode=OneWay}"
-                    ZoomLevelDisplay="{Binding TemperatureZoomDisplay, Mode=TwoWay}"
-                    RenderIndependantlyFromDataFlow="False"
-                    XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
-                    YValueDisplayFormat="{Binding YAxisTemperature, Mode=OneWay}" />
-            </TabItem>
-            <TabItem>
-                <charts:D3DChartHost
-                    ChartItemCollection="{Binding ChartItemsHumidity, Mode=OneWay}"
-                    ChartType="{Binding SelectedChartType, Mode=OneWay}"
-                    LineThickness="{Binding LineThickness, Mode=OneWay}"
-                    ShowGrid="{Binding ShowGrid, Mode=OneWay}"
-                    ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
-                    ShowMinimap="{Binding ShowMinimap, Mode=OneWay}"
-                    ShowPerformanceOverlay="{Binding ShowPerformanceOverlay, Mode=OneWay}"
-                    InteractionMode="{Binding ActiveInteractionMode, Mode=OneWay}"
-                    ShowLegend="False"
-                    SyncGroup="TelemetryCharts"
-                    HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
-                    SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
-                    CommandRouter="{Binding HumidityRouter, Mode=OneWay}"
-                    ZoomLevelDisplay="{Binding HumidityZoomDisplay, Mode=TwoWay}"
-                    RenderIndependantlyFromDataFlow="False"
-                    XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
-                    YValueDisplayFormat="{Binding YAxisHumidity, Mode=OneWay}" />
-            </TabItem>
-        </TabControl>
+        <!-- Row 2: Deterministic Hardware-Accelerated Chart Host + Empty State Onboarding -->
+        <Grid Grid.Row="2">
+            <Border x:Name="ChartHostContainer"
+                    ClipToBounds="True"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Visibility="{Binding ShowNativeChartHost, Converter={StaticResource BoolToVis}}" />
+
+            <Border Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="460"
+                    Margin="24"
+                    Style="{StaticResource FluentCardStyle}"
+                    Padding="24,20">
+                <StackPanel>
+                    <Border Width="38" Height="38" CornerRadius="9"
+                            Background="{DynamicResource AccentSoftSurfaceBrush}"
+                            HorizontalAlignment="Left"
+                            Margin="0,0,0,12">
+                        <Path Width="18" Height="18" Stretch="Uniform"
+                              Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                              Data="M3,17L9,11L13,15L21,7V12H23V4H15V6H20L13,13L9,9L2,16L3,17Z" />
+                    </Border>
+                    <TextBlock Text="No BLE telemetry in this range"
+                               FontSize="15.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource LiveValueBrush}"
+                               Margin="0,0,0,6" />
+                    <TextBlock Text="The active time window has no points for this channel. Load all recorded SQLite history, try 24h of realistic in-memory STM 550B sample data, or open the Getting Started guide."
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               FontSize="12" TextWrapping="Wrap" LineHeight="18"
+                               Margin="0,0,0,16" />
+
+                    <WrapPanel Orientation="Horizontal">
+                        <Button Content="Show All Data"
+                                Style="{StaticResource AccentActionButtonStyle}"
+                                Margin="0,0,8,6"
+                                Command="{Binding ShowAllDataFromEmptyCommand}" />
+                        <Button Content="Try Sample Data"
+                                Style="{StaticResource SubtleActionButtonStyle}"
+                                Margin="0,0,8,6"
+                                Command="{Binding LoadSampleDataCommand}" />
+                        <Button Content="Quick Guide"
+                                Style="{StaticResource SubtleActionButtonStyle}"
+                                Margin="0,0,0,6"
+                                Command="{Binding OpenGuideCommand}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </UserControl>
