@@ -1,14 +1,16 @@
 using System.Collections.Concurrent;
+using System.Text;
 using DataGathering.Pipes;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using UARTLib;
+using UARTLib.Protocols;
 
 namespace DataGathering.CoreService;
 
 /// <summary>
-/// DolphinView-grade multi-dongle FTDI EnOcean coordinator.
-/// Simultaneously discovers, tracks, persists, and performs bi-directional ESP3 communication across multiple FTDI dongles.
+/// Multi-dongle FTDI coordinator driven by a loadable JSON <see cref="ProtocolDefinition"/>.
+/// Simultaneously discovers, tracks, persists, and performs bi-directional UART/protocol communication across multiple FTDI dongles.
 /// </summary>
 public sealed class MultiDongleCoordinator : IDisposable
 {
@@ -31,6 +33,7 @@ public sealed class MultiDongleCoordinator : IDisposable
     private readonly ConcurrentDictionary<string, DongleTelemetry> _telemetry = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _reconcileCts;
     private Task? _reconcileTask;
+    private string? _activeProtocolFilePath;
     private bool _started;
     private bool _disposed;
 
@@ -41,7 +44,10 @@ public sealed class MultiDongleCoordinator : IDisposable
     public event Action<string>? DeviceDisconnected;
     public event Action<DongleInfoDto>? DeviceStatusChanged;
     public event Action<string, string>? DeviceError;
+    public event Action<ProtocolProfileInfoDto>? ProtocolChanged;
 
+    public ProtocolDefinition ActiveProtocol => _ftdiManager.ActiveProtocol;
+    public string? ActiveProtocolFilePath => _activeProtocolFilePath;
     public int ConnectedDongleCount => _ftdiManager.ConnectedDeviceCount;
     public int StreamingDongleCount => _telemetry.Values.Count(t => t.IsStreaming);
 
@@ -58,6 +64,11 @@ public sealed class MultiDongleCoordinator : IDisposable
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
+        _activeProtocolFilePath = !string.IsNullOrWhiteSpace(_options.ProtocolProfilePath)
+            ? _options.ProtocolProfilePath
+            : ProtocolDefinitionLoader.ResolveBuiltInPath(_ftdiManager.ActiveProtocol.Id);
+
+        _deviceMonitor.SetProtocolDefinition(_ftdiManager.ActiveProtocol);
         WireManagerEvents();
     }
 
@@ -65,7 +76,7 @@ public sealed class MultiDongleCoordinator : IDisposable
     {
         _ftdiManager.OnDataReceived += HandleRawDataReceived;
         _ftdiManager.OnDataSent += HandleRawDataSent;
-        _ftdiManager.OnTelegramReceived += HandleTelegramReceived;
+        _ftdiManager.OnProtocolPacketReceived += HandleProtocolPacketReceived;
         _ftdiManager.OnDeviceStarted += HandleDeviceStarted;
         _ftdiManager.OnDeviceStopped += HandleDeviceStopped;
         _ftdiManager.OnDeviceDisconnected += HandleManagerDeviceDisconnected;
@@ -118,6 +129,72 @@ public sealed class MultiDongleCoordinator : IDisposable
         }
     }
 
+    public ProtocolProfileInfoDto GetActiveProtocolInfo(bool includeJson = true) =>
+        ToProtocolInfoDto(_ftdiManager.ActiveProtocol, _activeProtocolFilePath, includeJson);
+
+    public IReadOnlyList<ProtocolProfileInfoDto> ListAvailableProtocols()
+    {
+        var discovered = ProtocolDefinitionLoader.DiscoverProfiles(_options.ProtocolProfilesDirectory);
+        var list = discovered
+            .Select(item => ToProtocolInfoDto(item.Definition, item.FilePath, includeJson: false))
+            .ToList();
+
+        if (!list.Any(p => string.Equals(p.Id, ActiveProtocol.Id, StringComparison.OrdinalIgnoreCase)))
+            list.Insert(0, GetActiveProtocolInfo(includeJson: false));
+
+        return list;
+    }
+
+    /// <summary>
+    /// Dynamically loads a protocol JSON definition, updates hardware/FTDI filtering on the observer,
+    /// switches the UART/framing engine, and optionally re-scans connected FTDI dongles.
+    /// </summary>
+    public async Task<ProtocolProfileInfoDto> LoadProtocolAsync(
+        LoadProtocolRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(request);
+
+        ProtocolDefinition definition;
+        string? resolvedPath = null;
+
+        if (!string.IsNullOrWhiteSpace(request.ProtocolJson))
+        {
+            definition = ProtocolDefinitionLoader.LoadFromJson(request.ProtocolJson);
+            resolvedPath = request.FilePath;
+        }
+        else if (!string.IsNullOrWhiteSpace(request.FilePath))
+        {
+            resolvedPath = File.Exists(request.FilePath)
+                ? request.FilePath
+                : ProtocolDefinitionLoader.ResolveBuiltInPath(request.FilePath);
+
+            if (resolvedPath is null)
+                throw new FileNotFoundException($"Protocol profile '{request.FilePath}' was not found.", request.FilePath);
+
+            definition = ProtocolDefinitionLoader.LoadFromFile(resolvedPath);
+        }
+        else
+        {
+            throw new ArgumentException("Either FilePath or ProtocolJson must be provided.", nameof(request));
+        }
+
+        _deviceMonitor.SetProtocolDefinition(definition);
+        _ftdiManager.LoadProtocolDefinition(definition);
+        _activeProtocolFilePath = resolvedPath;
+        _telemetry.Clear();
+
+        var info = GetActiveProtocolInfo(includeJson: true);
+        _logger.LogInformation("Loaded protocol profile '{ProtocolId}' ({ProtocolName}).", definition.Id, definition.Name);
+        ProtocolChanged?.Invoke(info);
+
+        if (request.RescanDevices)
+            await ScanAndConnectAllAsync(cancellationToken).ConfigureAwait(false);
+
+        return info;
+    }
+
     private async Task RunReconciliationLoopAsync(CancellationToken cancellationToken)
     {
         TimeSpan interval = TimeSpan.FromSeconds(Math.Max(2, _options.ReconciliationIntervalSeconds));
@@ -147,13 +224,14 @@ public sealed class MultiDongleCoordinator : IDisposable
     }
 
     /// <summary>
-    /// Scans all connected FTDI USB devices, identifies EnOcean dongles, persists metadata, and optionally starts streaming.
+    /// Scans all connected FTDI USB devices matching the active protocol, probes each,
+    /// persists metadata, and optionally starts streaming.
     /// </summary>
     public async Task<IReadOnlyList<DongleInfoDto>> ScanAndConnectAllAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var discovered = _ftdiManager.DiscoverAndConnectAllEnOceanDevices();
+        var discovered = _ftdiManager.DiscoverAndConnectAllDevices();
         var results = new List<DongleInfoDto>(discovered.Count);
 
         foreach (var dongle in discovered)
@@ -222,6 +300,86 @@ public sealed class MultiDongleCoordinator : IDisposable
     public IReadOnlyList<DongleInfoDto> GetDevices()
     {
         return _ftdiManager.GetConnectedDevices().Select(ToDongleDto).ToList();
+    }
+
+    public async Task<Esp3PacketDto?> SendProtocolCommandAsync(
+        ProtocolCommandRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(request.SerialNumber))
+            throw new ArgumentException("SerialNumber is required.", nameof(request));
+
+        var protocol = ActiveProtocol;
+        var codec = new ProtocolFrameCodec(protocol);
+        var decoder = new ProtocolPacketDecoder(protocol);
+        TimeSpan timeout = TimeSpan.FromMilliseconds(Math.Clamp(request.TimeoutMs <= 0 ? 1000 : request.TimeoutMs, 50, 30_000));
+
+        ProtocolFrame txFrame;
+        byte[] wireBytes;
+
+        if (!string.IsNullOrWhiteSpace(request.RawFrameHex))
+        {
+            wireBytes = ParseHex(request.RawFrameHex);
+            var parser = new ProtocolStreamParser(protocol.Communication.Framing, protocol.Id);
+            ProtocolFrame? parsed = null;
+            parser.FrameReceived += (_, f) => parsed ??= f;
+            parser.Feed(wireBytes);
+            txFrame = parsed ?? new ProtocolFrame
+            {
+                ProtocolId = protocol.Id,
+                PacketType = request.PacketType ?? 0,
+                Data = wireBytes,
+                RawFrame = wireBytes
+            };
+        }
+        else if (!string.IsNullOrWhiteSpace(request.TextCommand))
+        {
+            wireBytes = codec.EncodeTextFrame(request.TextCommand);
+            txFrame = new ProtocolFrame
+            {
+                ProtocolId = protocol.Id,
+                PacketType = request.PacketType ?? 0,
+                Data = Encoding.UTF8.GetBytes(request.TextCommand),
+                RawFrame = wireBytes
+            };
+        }
+        else if (!string.IsNullOrWhiteSpace(request.CommandId))
+        {
+            var cmd = protocol.FindCommand(request.CommandId)
+                ?? throw new KeyNotFoundException($"Command '{request.CommandId}' not found in protocol '{protocol.Id}'.");
+            byte[]? parameters = request.ParametersHex is null ? null : ParseHex(request.ParametersHex);
+            byte[]? optional = request.OptionalDataHex is null ? null : ParseHex(request.OptionalDataHex);
+            (txFrame, wireBytes) = codec.BuildCommand(cmd, parameters, optional);
+        }
+        else
+        {
+            byte packetType = request.PacketType ?? 0;
+            byte[] data = ParseHex(request.DataHex);
+            byte[] opt = ParseHex(request.OptionalDataHex);
+            wireBytes = codec.EncodeFrame(packetType, data, opt);
+            txFrame = new ProtocolFrame
+            {
+                ProtocolId = protocol.Id,
+                PacketType = packetType,
+                Data = data,
+                OptionalData = opt,
+                RawFrame = wireBytes
+            };
+        }
+
+        var decodedTx = decoder.Decode(txFrame, "TX");
+        EmitSentDecodedPacket(request.SerialNumber, decodedTx);
+
+        var respDecoded = await _ftdiManager.SendRawFrameAsync(
+            request.SerialNumber,
+            wireBytes,
+            request.AwaitResponse,
+            timeout,
+            cancellationToken).ConfigureAwait(false);
+
+        return respDecoded is null ? null : ToPacketDto(request.SerialNumber, respDecoded, "RX");
     }
 
     public async Task<Esp3PacketDto?> SendEsp3Async(SendEsp3RequestDto request, CancellationToken cancellationToken = default)
@@ -353,13 +511,13 @@ public sealed class MultiDongleCoordinator : IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to persist FTDI EnOcean device {Serial}.", dongle.SerialNumber);
+            _logger.LogError(ex, "Failed to persist FTDI device {Serial}.", dongle.SerialNumber);
         }
 
         if (_options.AutoStartDevices)
             _ftdiManager.StartDeviceCommunication(dongle.SerialNumber);
 
-        _logger.LogInformation("Connected EnOcean dongle {Serial}: {Info}", dongle.SerialNumber, dongle);
+        _logger.LogInformation("Connected FTDI device {Serial} ({Protocol}): {Info}", dongle.SerialNumber, dongle.ProtocolId, dongle);
     }
 
     private void HandleHotPlugConnected(string serial)
@@ -425,22 +583,37 @@ public sealed class MultiDongleCoordinator : IDisposable
         Volatile.Write(ref stats.LastActivityTicks, DateTime.UtcNow.Ticks);
     }
 
-    private void HandleTelegramReceived(string serial, Esp3Packet packet)
+    private void HandleProtocolPacketReceived(string serial, DecodedProtocolPacket decoded)
     {
         var stats = _telemetry.GetOrAdd(serial, _ => new DongleTelemetry());
         Interlocked.Increment(ref stats.RxPackets);
         Volatile.Write(ref stats.LastActivityTicks, DateTime.UtcNow.Ticks);
 
-        Esp3PacketReceived?.Invoke(ToPacketDto(serial, packet, "RX"));
+        Esp3PacketReceived?.Invoke(ToPacketDto(serial, decoded, "RX"));
     }
 
     private void EmitSentPacket(string serial, Esp3Packet packet)
+    {
+        var frame = new ProtocolFrame
+        {
+            ProtocolId = ActiveProtocol.Id,
+            PacketType = packet.PacketType,
+            Data = packet.Data,
+            OptionalData = packet.OptionalData,
+            RawFrame = packet.ToBytes(),
+            IsResponse = packet.IsResponse
+        };
+        var decoded = new ProtocolPacketDecoder(ActiveProtocol).Decode(frame, "TX");
+        EmitSentDecodedPacket(serial, decoded);
+    }
+
+    private void EmitSentDecodedPacket(string serial, DecodedProtocolPacket decoded)
     {
         var stats = _telemetry.GetOrAdd(serial, _ => new DongleTelemetry());
         Interlocked.Increment(ref stats.TxPackets);
         Volatile.Write(ref stats.LastActivityTicks, DateTime.UtcNow.Ticks);
 
-        Esp3PacketSent?.Invoke(ToPacketDto(serial, packet, "TX"));
+        Esp3PacketSent?.Invoke(ToPacketDto(serial, decoded, "TX"));
     }
 
     private void HandleDeviceStarted(string serial)
@@ -471,6 +644,8 @@ public sealed class MultiDongleCoordinator : IDisposable
         return new DongleInfoDto
         {
             SerialNumber = d.SerialNumber,
+            ProtocolId = d.ProtocolId,
+            ProtocolName = d.ProtocolName,
             AppName = d.AppName,
             AppDescription = d.AppDescription,
             AppVersion = d.AppVersion,
@@ -481,10 +656,11 @@ public sealed class MultiDongleCoordinator : IDisposable
             RemainingBaseIdWrites = d.RemainingBaseIdWrites,
             Frequency = d.Frequency,
             Protocol = d.Protocol,
-            DeviceFamily = d.DeviceFamily.ToString(),
+            DeviceFamily = string.IsNullOrEmpty(d.DeviceFamilyName) ? d.DeviceFamily.ToString() : d.DeviceFamilyName,
             FtdiDeviceType = d.FtdiDeviceType,
             FtdiDescription = d.FtdiDescription,
             SupportedProtocols = d.SupportedCommunicationProtocols,
+            Metadata = new Dictionary<string, string>(d.Metadata, StringComparer.OrdinalIgnoreCase),
             IsConnected = d.IsConnected,
             IsStreaming = stats?.IsStreaming ?? false,
             RxPacketCount = stats is null ? 0 : Interlocked.Read(ref stats.RxPackets),
@@ -495,6 +671,23 @@ public sealed class MultiDongleCoordinator : IDisposable
             LastActivityUtc = lastTicks > 0 ? new DateTime(lastTicks, DateTimeKind.Utc) : null
         };
     }
+
+    private static ProtocolProfileInfoDto ToProtocolInfoDto(ProtocolDefinition def, string? filePath, bool includeJson) => new()
+    {
+        Id = def.Id,
+        Name = def.Name,
+        Version = def.Version,
+        Vendor = def.Vendor,
+        Description = def.Description,
+        FilePath = filePath,
+        SupportedFtdiChips = def.Hardware.SupportedFtdiChips.ToArray(),
+        BaudRate = def.Communication.Uart.BaudRate,
+        FramingMode = def.Communication.Framing.Mode.ToString(),
+        CommandCount = def.Commands.Count,
+        PacketDefinitionCount = def.Packets.Count,
+        Tags = def.Tags.ToArray(),
+        ProtocolJson = includeJson ? ProtocolDefinitionLoader.SerializeToJson(def) : null
+    };
 
     private static Esp3PacketDto ToPacketDto(string serial, Esp3Packet packet, string direction)
     {
@@ -507,6 +700,7 @@ public sealed class MultiDongleCoordinator : IDisposable
         {
             SerialNumber = serial,
             Direction = direction,
+            ProtocolId = ProtocolDefinitionLoader.DefaultBuiltInProfileId,
             Protocol = decoded.Protocol,
             PacketType = packet.PacketType,
             PacketTypeName = Enum.IsDefined(typeof(Esp3PacketType), packet.PacketType)
@@ -537,6 +731,44 @@ public sealed class MultiDongleCoordinator : IDisposable
         };
     }
 
+    private static Esp3PacketDto ToPacketDto(string serial, DecodedProtocolPacket decoded, string direction)
+    {
+        var frame = decoded.Frame;
+        return new Esp3PacketDto
+        {
+            SerialNumber = serial,
+            Direction = direction,
+            ProtocolId = decoded.ProtocolId,
+            Protocol = string.IsNullOrEmpty(decoded.PacketName) ? decoded.ProtocolName : decoded.PacketName,
+            PacketDefinitionId = decoded.PacketDefinitionId,
+            PacketDefinitionName = decoded.PacketName,
+            PacketType = decoded.PacketType,
+            PacketTypeName = decoded.PacketTypeName,
+            RorgHex = decoded.RorgHex,
+            RorgName = decoded.RorgName,
+            ProfileId = decoded.ProfileId,
+            ProfileTitle = decoded.ProfileTitle,
+            IsTeachIn = decoded.IsTeachIn,
+            RssiDbm = decoded.RssiDbm,
+            DataHex = Convert.ToHexString(frame.Data),
+            OptionalDataHex = Convert.ToHexString(frame.OptionalData),
+            RawFrameHex = Convert.ToHexString(frame.RawFrame),
+            SenderHex = decoded.SenderHex,
+            DestinationHex = decoded.DestinationHex,
+            StatusByte = decoded.StatusByte,
+            ReturnCode = decoded.ReturnCode,
+            ReturnCodeName = decoded.ReturnCodeName,
+            Summary = decoded.Summary,
+            DecodedFields = decoded.Fields.Select(f => new EepFieldDto
+            {
+                Name = f.Name,
+                Value = f.Value,
+                Unit = f.Unit
+            }).ToList(),
+            TimestampUtc = frame.TimestampUtc
+        };
+    }
+
     private static byte[] ParseHex(string? hex)
     {
         if (string.IsNullOrWhiteSpace(hex))
@@ -553,7 +785,7 @@ public sealed class MultiDongleCoordinator : IDisposable
 
         _ftdiManager.OnDataReceived -= HandleRawDataReceived;
         _ftdiManager.OnDataSent -= HandleRawDataSent;
-        _ftdiManager.OnTelegramReceived -= HandleTelegramReceived;
+        _ftdiManager.OnProtocolPacketReceived -= HandleProtocolPacketReceived;
         _ftdiManager.OnDeviceStarted -= HandleDeviceStarted;
         _ftdiManager.OnDeviceStopped -= HandleDeviceStopped;
         _ftdiManager.OnDeviceDisconnected -= HandleManagerDeviceDisconnected;
@@ -570,4 +802,3 @@ public sealed class MultiDongleCoordinator : IDisposable
         _ftdiManager.Dispose();
     }
 }
-

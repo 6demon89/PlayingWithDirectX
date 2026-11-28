@@ -417,7 +417,13 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
             }
         }
 
-        if (packet.PacketType is (byte)Esp3PacketType.RadioErp1 or (byte)Esp3PacketType.RadioErp2)
+        if (packet.PacketType is (byte)Esp3PacketType.RadioErp1
+            or (byte)Esp3PacketType.RadioErp2
+            or (byte)Esp3PacketType.SmartAckCommand
+            or (byte)Esp3PacketType.RemoteManCommand
+            or (byte)Esp3PacketType.ConfigCommand
+            or (byte)Esp3PacketType.Radio802154
+            or (byte)Esp3PacketType.Command24)
         {
             InjectRxBytes(Esp3Codec.BuildFrame(
                 Esp3PacketType.Response,
@@ -539,5 +545,113 @@ internal sealed class FakeFtdiBus
         public FTDI.FT_STATUS Write(byte[] dataBuffer, int numBytesToWrite, ref uint numBytesWritten) => _target?.Write(dataBuffer, numBytesToWrite, ref numBytesWritten) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
         public void Dispose() => _target?.Dispose();
     }
+}
+
+internal sealed class FakeAtFtdiDevice : IFtdiDevice
+{
+    private readonly object _lock = new();
+    private readonly Queue<byte> _rx = new();
+    private readonly StringBuilder _txLine = new();
+    private readonly string _serial;
+    private readonly string _infoText;
+    private readonly string _versionText;
+
+    public bool IsOpen { get; private set; }
+    public uint ConfiguredBaudRate { get; private set; }
+
+    public FakeAtFtdiDevice(string serial, string infoText, string versionText)
+    {
+        _serial = serial;
+        _infoText = infoText;
+        _versionText = versionText;
+    }
+
+    public FTDI.FT_STATUS OpenBySerialNumber(string serialNumber)
+    {
+        if (!string.Equals(serialNumber, _serial, StringComparison.OrdinalIgnoreCase))
+            return FTDI.FT_STATUS.FT_DEVICE_NOT_FOUND;
+        IsOpen = true;
+        return FTDI.FT_STATUS.FT_OK;
+    }
+
+    public FTDI.FT_STATUS OpenByIndex(uint index) { IsOpen = true; return FTDI.FT_STATUS.FT_OK; }
+    public FTDI.FT_STATUS OpenByLocation(uint location) { IsOpen = true; return FTDI.FT_STATUS.FT_OK; }
+    public FTDI.FT_STATUS Close() { IsOpen = false; return FTDI.FT_STATUS.FT_OK; }
+    public FTDI.FT_STATUS ResetDevice() => FTDI.FT_STATUS.FT_OK;
+    public FTDI.FT_STATUS Purge(uint mask)
+    {
+        if ((mask & FTDI.FT_PURGE.FT_PURGE_RX) != 0)
+        {
+            lock (_lock) _rx.Clear();
+        }
+        return FTDI.FT_STATUS.FT_OK;
+    }
+    public FTDI.FT_STATUS SetBaudRate(uint baudRate) { ConfiguredBaudRate = baudRate; return FTDI.FT_STATUS.FT_OK; }
+    public FTDI.FT_STATUS SetDataCharacteristics(byte dataBits, byte stopBits, byte parity) => FTDI.FT_STATUS.FT_OK;
+    public FTDI.FT_STATUS SetFlowControl(ushort flowControl, byte xon, byte xoff) => FTDI.FT_STATUS.FT_OK;
+    public FTDI.FT_STATUS SetTimeouts(uint readTimeout, uint writeTimeout) => FTDI.FT_STATUS.FT_OK;
+    public FTDI.FT_STATUS SetLatency(byte latency) => FTDI.FT_STATUS.FT_OK;
+    public FTDI.FT_STATUS GetSerialNumber(out string serialNumber) { serialNumber = _serial; return FTDI.FT_STATUS.FT_OK; }
+    public FTDI.FT_STATUS GetDescription(out string description) { description = "FTDI AT Serial Adapter"; return FTDI.FT_STATUS.FT_OK; }
+    public FTDI.FT_STATUS GetDeviceType(ref FTDI.FT_DEVICE deviceType) { deviceType = FTDI.FT_DEVICE.FT_DEVICE_232R; return FTDI.FT_STATUS.FT_OK; }
+
+    public FTDI.FT_STATUS GetRxBytesAvailable(ref uint rxQueue)
+    {
+        lock (_lock) rxQueue = (uint)_rx.Count;
+        return FTDI.FT_STATUS.FT_OK;
+    }
+
+    public FTDI.FT_STATUS GetTxBytesWaiting(ref uint txQueue) { txQueue = 0; return FTDI.FT_STATUS.FT_OK; }
+
+    public FTDI.FT_STATUS Read(byte[] dataBuffer, uint numBytesToRead, ref uint numBytesRead)
+    {
+        lock (_lock)
+        {
+            int count = (int)Math.Min(numBytesToRead, (uint)_rx.Count);
+            for (int i = 0; i < count; i++)
+                dataBuffer[i] = _rx.Dequeue();
+            numBytesRead = (uint)count;
+        }
+        return FTDI.FT_STATUS.FT_OK;
+    }
+
+    public FTDI.FT_STATUS Write(byte[] dataBuffer, int numBytesToWrite, ref uint numBytesWritten)
+    {
+        string chunk = Encoding.UTF8.GetString(dataBuffer, 0, numBytesToWrite);
+        numBytesWritten = (uint)numBytesToWrite;
+        _txLine.Append(chunk);
+
+        string current = _txLine.ToString();
+        int idx;
+        while ((idx = current.IndexOf("\r\n", StringComparison.Ordinal)) >= 0)
+        {
+            string cmd = current[..idx].Trim();
+            current = current[(idx + 2)..];
+            HandleAtCommand(cmd);
+        }
+        _txLine.Clear();
+        _txLine.Append(current);
+        return FTDI.FT_STATUS.FT_OK;
+    }
+
+    private void HandleAtCommand(string cmd)
+    {
+        string response = cmd.ToUpperInvariant() switch
+        {
+            "AT" => "OK\r\n",
+            "ATI" => $"{_infoText}\r\n",
+            "AT+VER" => $"{_versionText}\r\n",
+            "AT+RESET" => "OK\r\n",
+            _ => "ERROR\r\n"
+        };
+        byte[] bytes = Encoding.UTF8.GetBytes(response);
+        lock (_lock)
+        {
+            foreach (byte b in bytes)
+                _rx.Enqueue(b);
+        }
+    }
+
+    public void Dispose() => Close();
 }
 

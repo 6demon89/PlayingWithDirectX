@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
 using DataGathering.CoreService;
 using DataGathering.DataContext;
 using DataGathering.Pipes;
@@ -211,6 +215,124 @@ public class UartDataPersistenceAndAndroidSyncTests
         Assert.AreEqual(4, await CountInRangeAsync(weekStart, weekStart.AddDays(7)), "This Week");
         Assert.AreEqual(5, await CountInRangeAsync(null, null), "All Data");
         Assert.AreEqual(2, await CountInRangeAsync(todayStart.AddMinutes(5), todayStart.AddHours(15)), "Custom");
+    }
+
+    [TestMethod]
+    public async Task HttpSyncServer_ListensWithWildcardWithoutAdmin_HandlesContentLengthChunkedAndErrors()
+    {
+        using var server = new HttpSyncServer(
+            () => new DataStorage(_dbPath),
+            _dbPath,
+            httpPort: 0,
+            discoveryPort: 0,
+            listenHost: "+");
+
+        using var cts = new CancellationTokenSource();
+        Task serverTask = server.StartAsync(cts.Token);
+
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!server.IsListening && DateTime.UtcNow < deadline)
+            await Task.Delay(15);
+
+        Assert.IsTrue(server.IsListening, "HttpSyncServer must bind '+' without requiring admin URL ACLs.");
+        Assert.IsTrue(server.BoundHttpPort > 0);
+
+        try
+        {
+            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.BoundHttpPort}") };
+
+            // 1. Standard Content-Length POST
+            string payload1 = """
+            [
+              {
+                "id": 2001,
+                "deviceAddress": "E2:15:00:AA:11:22",
+                "rssi": -61,
+                "receivedAt": "2026-11-28T10:00:00Z",
+                "advertisementData": "01020304AABBCCDD"
+              }
+            ]
+            """;
+            using var resp1 = await http.PostAsync("/api/sync/", new StringContent(payload1, Encoding.UTF8, "application/json"));
+            Assert.AreEqual(HttpStatusCode.OK, resp1.StatusCode);
+            using var doc1 = JsonDocument.Parse(await resp1.Content.ReadAsStringAsync());
+            Assert.AreEqual("verified", doc1.RootElement.GetProperty("status").GetString());
+            Assert.AreEqual(2001L, doc1.RootElement.GetProperty("verified_ids")[0].GetInt64());
+
+            // 2. Chunked Transfer-Encoding POST (StreamContent with unknown length forces chunked transfer)
+            string payload2 = """
+            [
+              {
+                "id": 2002,
+                "deviceAddress": "E2:15:00:AA:11:33",
+                "rssi": -68,
+                "receivedAt": "2026-11-28T10:01:00Z",
+                "advertisementData": "11223344"
+              }
+            ]
+            """;
+            using var chunkStream = new MemoryStream(Encoding.UTF8.GetBytes(payload2));
+            using var chunkReq = new HttpRequestMessage(HttpMethod.Post, "/api/sync")
+            {
+                Content = new StreamContent(chunkStream)
+            };
+            chunkReq.Headers.TransferEncodingChunked = true;
+            using var resp2 = await http.SendAsync(chunkReq);
+            Assert.AreEqual(HttpStatusCode.OK, resp2.StatusCode);
+            using var doc2 = JsonDocument.Parse(await resp2.Content.ReadAsStringAsync());
+            Assert.AreEqual("verified", doc2.RootElement.GetProperty("status").GetString());
+            Assert.AreEqual(2002L, doc2.RootElement.GetProperty("verified_ids")[0].GetInt64());
+
+            // 3. Method / Route / Invalid JSON checks
+            using var getResp = await http.GetAsync("/api/sync/");
+            Assert.AreEqual(HttpStatusCode.MethodNotAllowed, getResp.StatusCode);
+
+            using var notFoundResp = await http.PostAsync("/other", new StringContent("[]", Encoding.UTF8, "application/json"));
+            Assert.AreEqual(HttpStatusCode.NotFound, notFoundResp.StatusCode);
+
+            using var badResp = await http.PostAsync("/api/sync/", new StringContent("{\"bad\":true}", Encoding.UTF8, "application/json"));
+            Assert.AreEqual(HttpStatusCode.BadRequest, badResp.StatusCode);
+
+            using var verifyDb = new DataStorage(_dbPath);
+            Assert.AreEqual(2, verifyDb.BLEDataSet.Count());
+        }
+        finally
+        {
+            cts.Cancel();
+            try { await serverTask.WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+            Assert.IsFalse(server.IsListening);
+        }
+    }
+
+    [TestMethod]
+    public async Task AndroidSyncHostedService_StartsSuccessfullyWithWildcardListenHost()
+    {
+        var options = Options.Create(new CoreServiceOptions
+        {
+            DatabasePath = _dbPath,
+            EnableAndroidSync = true,
+            AndroidSyncHttpPort = 0,
+            AndroidSyncDiscoveryPort = 0,
+            AndroidSyncListenHost = "+"
+        });
+
+        using var hosted = new AndroidSyncHostedService(options, NullLogger<AndroidSyncHostedService>.Instance);
+        await hosted.StartAsync(CancellationToken.None);
+
+        try
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!hosted.GetStatus().IsRunning && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+
+            var status = hosted.GetStatus();
+            Assert.IsTrue(status.IsRunning, $"Expected AndroidSyncHostedService to listen without Access Denied; LastError={status.LastError}");
+            Assert.IsNull(status.LastError);
+        }
+        finally
+        {
+            await hosted.StopAsync(CancellationToken.None);
+        }
     }
 }
 

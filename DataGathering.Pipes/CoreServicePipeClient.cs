@@ -18,6 +18,7 @@ public interface ICoreServiceClient : IDisposable
     event Action<DongleInfoDto>? DeviceStatusChanged;
     event Action<string, string>? DeviceError;
     event Action<AndroidSyncStatusDto>? AndroidSyncUpdated;
+    event Action<ProtocolProfileInfoDto>? ProtocolChanged;
     event Action? Disconnected;
 
     Task ConnectAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default);
@@ -35,6 +36,10 @@ public interface ICoreServiceClient : IDisposable
     Task<Esp3PacketDto?> SendCommonCommandAsync(CommonCommandRequestDto request, CancellationToken cancellationToken = default);
     Task<Esp3PacketDto?> SendRadioErp1Async(RadioErp1RequestDto request, CancellationToken cancellationToken = default);
     Task<Esp3PacketDto?> SendRadioErp2Async(RadioErp2RequestDto request, CancellationToken cancellationToken = default);
+    Task<Esp3PacketDto?> SendProtocolCommandAsync(ProtocolCommandRequestDto request, CancellationToken cancellationToken = default);
+    Task<ProtocolProfileInfoDto> GetActiveProtocolAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<ProtocolProfileInfoDto>> ListProtocolsAsync(CancellationToken cancellationToken = default);
+    Task<ProtocolProfileInfoDto> LoadProtocolAsync(LoadProtocolRequestDto request, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<StoredUartRecordDto>> GetStoredUartDataAsync(StoredUartQueryDto? query = null, CancellationToken cancellationToken = default);
     Task<AndroidSyncStatusDto> GetSyncStatusAsync(CancellationToken cancellationToken = default);
 }
@@ -56,6 +61,7 @@ public sealed class CoreServicePipeClient : ICoreServiceClient
     public event Action<DongleInfoDto>? DeviceStatusChanged;
     public event Action<string, string>? DeviceError;
     public event Action<AndroidSyncStatusDto>? AndroidSyncUpdated;
+    public event Action<ProtocolProfileInfoDto>? ProtocolChanged;
     public event Action? Disconnected;
 
     public CoreServicePipeClient(string? pipeName = null, TimeSpan? defaultRequestTimeout = null)
@@ -164,6 +170,33 @@ public sealed class CoreServicePipeClient : ICoreServiceClient
         ArgumentNullException.ThrowIfNull(request);
         var resp = await SendRequestAsync(PipeActions.SendRadioErp2, request, request.SerialNumber, cancellationToken).ConfigureAwait(false);
         return CorePipeJson.ReadPayload<Esp3PacketDto>(resp);
+    }
+
+    public async Task<Esp3PacketDto?> SendProtocolCommandAsync(ProtocolCommandRequestDto request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var resp = await SendRequestAsync(PipeActions.SendProtocolCommand, request, request.SerialNumber, cancellationToken).ConfigureAwait(false);
+        return CorePipeJson.ReadPayload<Esp3PacketDto>(resp);
+    }
+
+    public async Task<ProtocolProfileInfoDto> GetActiveProtocolAsync(CancellationToken cancellationToken = default)
+    {
+        var resp = await SendRequestAsync<object>(PipeActions.GetActiveProtocol, null, null, cancellationToken).ConfigureAwait(false);
+        return CorePipeJson.ReadPayload<ProtocolProfileInfoDto>(resp) ?? new ProtocolProfileInfoDto();
+    }
+
+    public async Task<IReadOnlyList<ProtocolProfileInfoDto>> ListProtocolsAsync(CancellationToken cancellationToken = default)
+    {
+        var resp = await SendRequestAsync<object>(PipeActions.ListProtocols, null, null, cancellationToken).ConfigureAwait(false);
+        return CorePipeJson.ReadPayload<List<ProtocolProfileInfoDto>>(resp) ?? new List<ProtocolProfileInfoDto>();
+    }
+
+    public async Task<ProtocolProfileInfoDto> LoadProtocolAsync(LoadProtocolRequestDto request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var resp = await SendRequestAsync(PipeActions.LoadProtocol, request, null, cancellationToken).ConfigureAwait(false);
+        return CorePipeJson.ReadPayload<ProtocolProfileInfoDto>(resp)
+            ?? throw new InvalidOperationException("Core service returned empty protocol info.");
     }
 
     public async Task<IReadOnlyList<StoredUartRecordDto>> GetStoredUartDataAsync(StoredUartQueryDto? query = null, CancellationToken cancellationToken = default)
@@ -288,6 +321,11 @@ public sealed class CoreServicePipeClient : ICoreServiceClient
             case PipeActions.AndroidSyncUpdated:
                 if (CorePipeJson.ReadPayload<AndroidSyncStatusDto>(env) is { } sync)
                     AndroidSyncUpdated?.Invoke(sync);
+                break;
+
+            case PipeActions.ProtocolChanged:
+                if (CorePipeJson.ReadPayload<ProtocolProfileInfoDto>(env) is { } proto)
+                    ProtocolChanged?.Invoke(proto);
                 break;
         }
     }

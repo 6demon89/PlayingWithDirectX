@@ -12,9 +12,10 @@
             <RowDefinition Height="44" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition x:Name="TelegramsRow" Height="*" MinHeight="150" />
             <RowDefinition Height="Auto" />
-            <RowDefinition x:Name="TransmitStudioRow" Height="204" MinHeight="115" MaxHeight="420" />
+            <RowDefinition x:Name="TransmitStudioRow" Height="214" MinHeight="115" MaxHeight="440" />
         </Grid.RowDefinitions>
 
         <!-- Row 0: Fluent Command Ribbon -->
@@ -128,8 +129,51 @@
             </Grid>
         </Border>
 
-        <!-- Row 1: Dismissible Fluent InfoBar Notification Banner -->
+        <!-- Row 1: JSON Protocol Profile Selector & Load/Export Bar -->
         <Border Grid.Row="1"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,5">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="PROTOCOL" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <ComboBox Width="250" Height="24" FontSize="11" Margin="0,0,6,0"
+                              ItemsSource="{Binding AvailableProtocols}"
+                              SelectedItem="{Binding SelectedProtocolProfile}"
+                              DisplayMemberPath="Name"
+                              ToolTip="{Binding ActiveProtocolDescription}" />
+                    <Button Content="Apply"
+                            Style="{StaticResource SubtleActionButtonStyle}"
+                            Height="24" FontSize="11" Padding="10,0" Margin="0,0,6,0"
+                            Command="{Binding ApplySelectedProtocolProfileCommand}"
+                            ToolTip="Switch active device &amp; communication protocol and rescan FTDI USB devices" />
+                    <Button Content="Load JSON…"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Height="24" FontSize="11" Padding="8,0" Margin="0,0,4,0"
+                            Command="{Binding LoadProtocolJsonCommand}"
+                            ToolTip="Load a custom .protocol.json definition file" />
+                    <Button Content="Export JSON…"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Height="24" FontSize="11" Padding="8,0"
+                            Command="{Binding ExportProtocolJsonCommand}"
+                            ToolTip="Export the active protocol definition to a .protocol.json file" />
+                </StackPanel>
+
+                <TextBlock Text="{Binding ActiveProtocolBadge, Mode=OneWay}"
+                           Style="{StaticResource MutedLabelTextStyle}"
+                           Typography.NumeralAlignment="Tabular"
+                           FontSize="10.5"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="12,0,0,0"
+                           ToolTip="{Binding ActiveProtocolDescription}" />
+            </DockPanel>
+        </Border>
+
+        <!-- Row 2: Dismissible Fluent InfoBar Notification Banner -->
+        <Border Grid.Row="2"
                 Padding="12,7"
                 BorderThickness="0,0,0,1"
                 Visibility="{Binding IsNotificationVisible, Converter={StaticResource BoolToVis}}">
@@ -199,8 +243,8 @@
             </Grid>
         </Border>
 
-        <!-- Row 2: Compact Active Target Dongle Bar (hidden when no dongles are attached) -->
-        <Border Grid.Row="2"
+        <!-- Row 3: Compact Active Target Dongle Bar (hidden when no dongles are attached) -->
+        <Border Grid.Row="3"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="12,5">
@@ -261,8 +305,8 @@
             </DockPanel>
         </Border>
 
-        <!-- Row 3: Virtualized DataGrid + Vertical GridSplitter + EEP Inspector -->
-        <Grid Grid.Row="3">
+        <!-- Row 4: Virtualized DataGrid + Vertical GridSplitter + EEP Inspector -->
+        <Grid Grid.Row="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="TelegramsCol" Width="*" MinWidth="260" />
                 <ColumnDefinition Width="Auto" />
@@ -401,8 +445,9 @@
                                    TextWrapping="Wrap" />
                     </Border>
 
-                    <!-- EEP Profile Assignment -->
-                    <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                    <!-- EEP Profile Assignment (shown only for ERP1/ERP2 protocols) -->
+                    <StackPanel Grid.Row="2" Margin="0,0,0,8"
+                                Visibility="{Binding SupportsErpTabs, Converter={StaticResource BoolToVis}}">
                         <TextBlock Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,3" TextTrimming="CharacterEllipsis">
                             <Run Text="Assign EEP to Sender " />
                             <Run Text="{Binding SelectedTelegram.SenderHex, Mode=OneWay, FallbackValue=—}" Foreground="{DynamicResource LiveValueBrush}" FontWeight="SemiBold" />
@@ -481,13 +526,13 @@
         </Grid>
 
         <GridSplitter x:Name="TransmitStudioSplitter"
-                      Grid.Row="4"
+                      Grid.Row="5"
                       Style="{StaticResource FluentHorizontalSplitterStyle}"
                       DragCompleted="OnTransmitStudioSplitterDragCompleted"
                       Visibility="{Binding IsTransmitDrawerExpanded, Converter={StaticResource BoolToVis}}" />
 
-        <!-- Row 5: Bi-Directional ERP1 / ERP2 / ESP3 Command Studio -->
-        <Border Grid.Row="5"
+        <!-- Row 6: Bi-Directional Protocol / ERP1 / ERP2 Command Studio -->
+        <Border Grid.Row="6"
                 Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,1,0,0"
@@ -529,13 +574,15 @@
                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                      IsChecked="{Binding IsErp1TabSelected, Mode=OneWay}"
                                      Command="{Binding SelectTransmitTabCommand}"
-                                     CommandParameter="0" />
+                                     CommandParameter="0"
+                                     Visibility="{Binding SupportsErpTabs, Converter={StaticResource BoolToVis}}" />
                         <RadioButton Content="ERP2" GroupName="TxStudioTabs"
                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                      IsChecked="{Binding IsErp2TabSelected, Mode=OneWay}"
                                      Command="{Binding SelectTransmitTabCommand}"
-                                     CommandParameter="1" />
-                        <RadioButton Content="ESP3 Commands" GroupName="TxStudioTabs"
+                                     CommandParameter="1"
+                                     Visibility="{Binding SupportsErpTabs, Converter={StaticResource BoolToVis}}" />
+                        <RadioButton Content="Protocol Commands" GroupName="TxStudioTabs"
                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                      IsChecked="{Binding IsEsp3TabSelected, Mode=OneWay}"
                                      Command="{Binding SelectTransmitTabCommand}"
@@ -661,36 +708,102 @@
                                 </StackPanel>
                             </TabItem>
 
-                            <!-- Tab 2: ESP3 Common & Raw Commands -->
+                            <!-- Tab 2: JSON-Driven Protocol Commands & Raw Frames -->
                             <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
                                 <StackPanel>
                                     <WrapPanel>
                                         <StackPanel Margin="0,0,10,6">
-                                            <TextBlock Text="ESP3 Common Command" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBlock Text="Category" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <ComboBox Width="145" Height="26" FontSize="11"
+                                                      ItemsSource="{Binding CommandCategories}"
+                                                      SelectedItem="{Binding SelectedCommandCategory}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Protocol Command" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
                                             <ComboBox Width="230" Height="26" FontSize="11"
-                                                      ItemsSource="{Binding AvailableEsp3Commands}"
-                                                      SelectedItem="{Binding SelectedEsp3Command}"
+                                                      ItemsSource="{Binding FilteredProtocolCommands}"
+                                                      SelectedItem="{Binding SelectedProtocolCommand}"
                                                       DisplayMemberPath="Name" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6"
+                                                    Visibility="{Binding HasCommandPresets, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Preset" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <ComboBox Width="180" Height="26" FontSize="11"
+                                                      ItemsSource="{Binding SelectedProtocolCommand.Presets}"
+                                                      SelectedItem="{Binding SelectedCommandPreset}"
+                                                      DisplayMemberPath="Name" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,10,6"
+                                                    Visibility="{Binding IsTextProtocolCommand, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Command Text" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="220" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center"
+                                                     Text="{Binding ProtocolTextCommand, UpdateSourceTrigger=PropertyChanged}" />
                                         </StackPanel>
                                         <StackPanel Margin="0,0,10,6">
                                             <TextBlock Text="Parameters (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                            <TextBox Width="180" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Esp3ParametersHex, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBox Width="170" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center"
+                                                     Text="{Binding ProtocolParametersHex, UpdateSourceTrigger=PropertyChanged}" />
                                         </StackPanel>
                                         <StackPanel Margin="0,0,10,6">
-                                            <TextBlock Text="Or Raw ESP3 Frame (Hex, starts with 55)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
-                                            <TextBox Width="240" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center" Text="{Binding Esp3RawFrameHex, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBlock Text="Optional (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="130" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center"
+                                                     Text="{Binding ProtocolOptionalHex, UpdateSourceTrigger=PropertyChanged}" />
                                         </StackPanel>
-                                        <Button Content="Send ESP3"
+                                        <StackPanel Margin="0,0,10,6">
+                                            <TextBlock Text="Or Raw Frame (Hex)" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                            <TextBox Width="210" Height="26" FontFamily="Consolas" VerticalContentAlignment="Center"
+                                                     Text="{Binding ProtocolRawFrameHex, UpdateSourceTrigger=PropertyChanged}" />
+                                        </StackPanel>
+                                        <Button Content="Send Command"
                                                 Style="{StaticResource AccentActionButtonStyle}"
                                                 Height="26" Margin="0,15,0,6" Padding="14,0"
-                                                Command="{Binding SendEsp3CommandCommand}" />
+                                                Command="{Binding SendProtocolCommandCommand}" />
                                     </WrapPanel>
-                                    <TextBlock Text="{Binding Esp3ValidationError, Mode=OneWay}"
+
+                                    <ItemsControl ItemsSource="{Binding ActiveCommandParameters}"
+                                                  Visibility="{Binding HasCommandParameters, Converter={StaticResource BoolToVis}}"
+                                                  Margin="0,0,0,4">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type vm:CommandParameterInputViewModel}">
+                                                <StackPanel Margin="0,0,10,4" ToolTip="{Binding Description}">
+                                                    <TextBlock Text="{Binding Name}" Style="{StaticResource MutedLabelTextStyle}" FontSize="10" Margin="0,0,0,2" />
+                                                    <Grid>
+                                                        <ComboBox Width="150" Height="24" FontSize="11"
+                                                                  ItemsSource="{Binding Options}"
+                                                                  SelectedItem="{Binding SelectedOption}"
+                                                                  DisplayMemberPath="Value"
+                                                                  Visibility="{Binding IsEnum, Converter={StaticResource BoolToVis}}" />
+                                                        <TextBox Width="130" Height="24" FontFamily="Consolas" FontSize="11"
+                                                                 VerticalContentAlignment="Center"
+                                                                 Text="{Binding ValueText, UpdateSourceTrigger=PropertyChanged}">
+                                                            <TextBox.Style>
+                                                                <Style TargetType="TextBox">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsEnum}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBox.Style>
+                                                        </TextBox>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock Text="{Binding ProtocolCommandValidationError, Mode=OneWay}"
                                                Foreground="{DynamicResource ErrorAccentBrush}"
                                                FontSize="10.5"
                                                Margin="0,0,0,2"
-                                               Visibility="{Binding HasEsp3Error, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="{Binding SelectedEsp3Command.Description}"
+                                               Visibility="{Binding HasProtocolCommandError, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{Binding SelectedProtocolCommand.Description}"
                                                Style="{StaticResource MutedLabelTextStyle}"
                                                FontSize="10.5" TextWrapping="Wrap" Margin="0,2,0,0" />
                                 </StackPanel>

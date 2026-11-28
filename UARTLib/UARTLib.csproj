@@ -17,6 +17,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Protocols\*.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup>
     <None Update="FTD2XX_NET_v1.3.3\net8.0-windows\FTD2XX_NET.dll">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

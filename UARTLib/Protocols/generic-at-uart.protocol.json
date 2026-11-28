@@ -1,0 +1,170 @@
+{
+  "schemaVersion": "1.0",
+  "id": "generic-at-uart",
+  "name": "Generic AT / ASCII FTDI Dongle",
+  "version": "1.0.0",
+  "vendor": "Generic",
+  "description": "Protocol-agnostic ASCII AT command profile for FTDI USB-UART adapters (115200 8N1, CRLF delimiter framing). Demonstrates loading non-EnOcean devices and command sets from JSON.",
+  "tags": [
+    "generic",
+    "ascii",
+    "at",
+    "uart"
+  ],
+  "hardware": {
+    "vendorIdTokens": [
+      "VID_0403"
+    ],
+    "productIdTokens": [],
+    "supportedFtdiChips": [
+      "FT_DEVICE_232R",
+      "FT_DEVICE_X_SERIES",
+      "FT_DEVICE_232H",
+      "FT_DEVICE_2232H"
+    ],
+    "descriptionContainsAny": [],
+    "descriptionExcludes": [],
+    "serialPrefixes": []
+  },
+  "communication": {
+    "uart": {
+      "baudRate": 115200,
+      "dataBits": 8,
+      "stopBits": 1,
+      "parity": "None",
+      "flowControl": "None",
+      "xonChar": 17,
+      "xoffChar": 19,
+      "latencyMs": 2,
+      "readTimeoutMs": 250,
+      "writeTimeoutMs": 250,
+      "probeTimeoutMs": 600,
+      "defaultCommandTimeoutMs": 1000,
+      "probeRetries": 2,
+      "pollIntervalMs": 1
+    },
+    "framing": {
+      "mode": "Delimiter",
+      "delimiterHex": "0D0A",
+      "stripDelimiter": true,
+      "requireNonZeroPayload": true,
+      "maxPayloadLength": 4096,
+      "responseMatchMode": "AnyPacket"
+    }
+  },
+  "lookups": {},
+  "identification": {
+    "requireProbeSuccess": true,
+    "probes": [
+      {
+        "id": "at_ping",
+        "description": "Send AT attention command and verify OK response.",
+        "commandId": "at_ping",
+        "textCommand": "AT",
+        "required": true,
+        "expectedResponse": {
+          "textRegex": "^OK\\b"
+        }
+      },
+      {
+        "id": "at_info",
+        "description": "Query device identification string via ATI.",
+        "commandId": "at_info",
+        "textCommand": "ATI",
+        "required": false,
+        "retries": 1,
+        "expectedResponse": {
+          "minDataLength": 1
+        },
+        "extractFields": [
+          { "name": "AppDescription", "source": "data", "byteOffset": 0, "encoding": "utf8" }
+        ]
+      }
+    ],
+    "defaults": {
+      "Protocol": "AT-UART",
+      "Frequency": "Serial",
+      "AppDescription": "AT Serial Dongle"
+    },
+    "appNameTemplate": "{AppDescription} ({Protocol})",
+    "deviceFamilies": [
+      {
+        "familyId": "GenericAtUart",
+        "displayName": "Generic AT UART Dongle",
+        "description": "FTDI USB-UART AT command adapter",
+        "requireNonEmptyAppDescription": true,
+        "supportedProtocols": [ "AT-UART" ]
+      }
+    ]
+  },
+  "commands": [
+    {
+      "id": "at_ping",
+      "name": "AT",
+      "category": "Diagnostics",
+      "description": "Verify serial link responsiveness (expects OK).",
+      "textCommand": "AT",
+      "awaitResponse": true
+    },
+    {
+      "id": "at_info",
+      "name": "ATI",
+      "category": "Diagnostics",
+      "description": "Query device model and manufacturer identification.",
+      "textCommand": "ATI",
+      "awaitResponse": true
+    },
+    {
+      "id": "at_version",
+      "name": "AT+VER",
+      "category": "Diagnostics",
+      "description": "Query firmware version string.",
+      "textCommand": "AT+VER",
+      "awaitResponse": true
+    },
+    {
+      "id": "at_reset",
+      "name": "AT+RESET",
+      "category": "Control",
+      "description": "Trigger software reset on the connected serial device.",
+      "textCommand": "AT+RESET",
+      "awaitResponse": true
+    }
+  ],
+  "packets": [
+    {
+      "id": "at_ok",
+      "name": "AT OK",
+      "direction": "RX",
+      "priority": 100,
+      "match": { "textRegex": "^OK\\b" },
+      "fields": [
+        { "name": "Status", "source": "data", "byteOffset": 0, "encoding": "utf8" }
+      ],
+      "summaryTemplate": "OK"
+    },
+    {
+      "id": "at_error",
+      "name": "AT ERROR",
+      "direction": "RX",
+      "priority": 90,
+      "match": { "textRegex": "^ERROR" },
+      "fields": [
+        { "name": "Error", "source": "data", "byteOffset": 0, "encoding": "utf8" }
+      ],
+      "summaryTemplate": "{Error}"
+    },
+    {
+      "id": "at_line",
+      "name": "ASCII Line",
+      "direction": "Both",
+      "priority": 10,
+      "match": { "minDataLength": 1 },
+      "fields": [
+        { "name": "Line", "source": "data", "byteOffset": 0, "encoding": "utf8" }
+      ],
+      "summaryTemplate": "{Line}"
+    }
+  ]
+}
+

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using UARTLib.Protocols;
 
 namespace UARTLib;
 
@@ -12,6 +13,7 @@ public class FtdiUartManager : IDisposable
         public Action<byte[]>? DataReceivedHandler { get; set; }
         public Action<byte[]>? DataSentHandler { get; set; }
         public Action<Esp3Packet>? TelegramReceivedHandler { get; set; }
+        public Action<DecodedProtocolPacket>? ProtocolPacketReceivedHandler { get; set; }
         public Action<Exception>? ErrorHandler { get; set; }
         public Action? DisconnectedHandler { get; set; }
     }
@@ -20,7 +22,10 @@ public class FtdiUartManager : IDisposable
     private readonly Func<IFtdiDevice> _ftdiFactory;
     private readonly IFtdiDeviceEnumerator _enumerator;
     private readonly FtdiSnifferOptions _snifferOptions;
+    private volatile ProtocolDefinition _activeProtocol;
     private bool _disposed;
+
+    public ProtocolDefinition ActiveProtocol => _activeProtocol;
 
     public event Action<string>? OnDeviceStarted;
     public event Action<string>? OnDeviceStopped;
@@ -28,20 +33,24 @@ public class FtdiUartManager : IDisposable
     public event Action<string, byte[]>? OnDataReceived;
     public event Action<string, byte[]>? OnDataSent;
     public event Action<string, Esp3Packet>? OnTelegramReceived;
+    public event Action<string, DecodedProtocolPacket>? OnProtocolPacketReceived;
     public event Action<string, Exception>? OnDeviceError;
+    public event Action<ProtocolDefinition>? OnProtocolChanged;
 
     public FtdiUartManager()
-        : this(() => new FtdiDeviceAdapter(), new FtdiDeviceEnumeratorAdapter(), new FtdiSnifferOptions())
+        : this(() => new FtdiDeviceAdapter(), new FtdiDeviceEnumeratorAdapter(), new FtdiSnifferOptions(), null)
     { }
 
     public FtdiUartManager(
         Func<IFtdiDevice> ftdiFactory,
         IFtdiDeviceEnumerator? enumerator = null,
-        FtdiSnifferOptions? snifferOptions = null)
+        FtdiSnifferOptions? snifferOptions = null,
+        ProtocolDefinition? protocol = null)
     {
         _ftdiFactory = ftdiFactory ?? throw new ArgumentNullException(nameof(ftdiFactory));
         _enumerator = enumerator ?? new FtdiDeviceEnumeratorAdapter();
         _snifferOptions = snifferOptions ?? new FtdiSnifferOptions();
+        _activeProtocol = protocol ?? ProtocolDefinitionLoader.Default;
     }
 
     public int ConnectedDeviceCount => _devices.Count;
@@ -64,31 +73,52 @@ public class FtdiUartManager : IDisposable
     }
 
     /// <summary>
-    /// Discovers all connected EnOcean-compatible FTDI USB devices, probes each with ESP3,
-    /// and registers all confirmed EnOcean USB dongles.
+    /// Hot-swaps the active JSON protocol definition, disconnecting currently open devices
+    /// so subsequent scans probe and open dongles under the new protocol rules.
     /// </summary>
-    public IReadOnlyList<EnOceanDongleDevice> DiscoverAndConnectAllEnOceanDevices()
+    public void LoadProtocolDefinition(ProtocolDefinition definition)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(definition);
+        ProtocolDefinitionLoader.ValidateOrThrow(definition);
+
+        foreach (var serial in _devices.Keys.ToList())
+            RemoveDevice(serial);
+
+        _activeProtocol = definition;
+        OnProtocolChanged?.Invoke(definition);
+    }
+
+    /// <summary>
+    /// Discovers all connected FTDI USB devices matching <see cref="ActiveProtocol"/>,
+    /// probes each using the protocol's JSON identification rules, and registers confirmed devices.
+    /// </summary>
+    public IReadOnlyList<EnOceanDongleDevice> DiscoverAndConnectAllDevices()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        var protocol = _activeProtocol;
         var discovered = new List<EnOceanDongleDevice>();
         var ftdiDevices = _enumerator.GetDeviceList();
 
         foreach (var dev in ftdiDevices)
         {
-            if (!FtdiChipSupport.IsSupportedEnOceanFtdiChip(dev.DeviceType) ||
-                string.IsNullOrWhiteSpace(dev.SerialNumber))
-            {
+            if (!protocol.Hardware.MatchesFtdiDevice(dev))
                 continue;
-            }
 
-            var enOcean = AddDevice(dev.SerialNumber);
-            if (enOcean is not null)
-                discovered.Add(enOcean);
+            var opened = AddDevice(dev.SerialNumber);
+            if (opened is not null)
+                discovered.Add(opened);
         }
 
         return discovered;
     }
+
+    /// <summary>
+    /// Backward-compatible alias for <see cref="DiscoverAndConnectAllDevices"/>.
+    /// </summary>
+    public IReadOnlyList<EnOceanDongleDevice> DiscoverAndConnectAllEnOceanDevices() =>
+        DiscoverAndConnectAllDevices();
 
     public EnOceanDongleDevice? AddDevice(string serial)
     {
@@ -99,9 +129,9 @@ public class FtdiUartManager : IDisposable
         if (_devices.ContainsKey(serial))
             return null;
 
-        var sniffer = new FtdiUartSniffer(_ftdiFactory(), _snifferOptions);
-        var enOceanDevice = sniffer.OpenBySerialNumber(serial);
-        if (enOceanDevice is null)
+        var sniffer = new FtdiUartSniffer(_ftdiFactory(), _snifferOptions, _activeProtocol);
+        var device = sniffer.OpenBySerialNumber(serial);
+        if (device is null)
         {
             sniffer.Dispose();
             return null;
@@ -110,7 +140,7 @@ public class FtdiUartManager : IDisposable
         var managed = new ManagedDevice
         {
             Sniffer = sniffer,
-            Info = enOceanDevice
+            Info = device
         };
 
         if (!_devices.TryAdd(serial, managed))
@@ -119,7 +149,7 @@ public class FtdiUartManager : IDisposable
             return null;
         }
 
-        return enOceanDevice;
+        return device;
     }
 
     public bool StartDeviceCommunication(string serial)
@@ -139,12 +169,14 @@ public class FtdiUartManager : IDisposable
             managed.DataReceivedHandler = data => OnDataReceived?.Invoke(serial, data);
             managed.DataSentHandler = data => OnDataSent?.Invoke(serial, data);
             managed.TelegramReceivedHandler = packet => OnTelegramReceived?.Invoke(serial, packet);
+            managed.ProtocolPacketReceivedHandler = decoded => OnProtocolPacketReceived?.Invoke(serial, decoded);
             managed.ErrorHandler = ex => OnDeviceError?.Invoke(serial, ex);
             managed.DisconnectedHandler = () => RemoveDevice(serial);
 
             managed.Sniffer.OnDataReceived += managed.DataReceivedHandler;
             managed.Sniffer.OnDataSent += managed.DataSentHandler;
             managed.Sniffer.OnTelegramReceived += managed.TelegramReceivedHandler;
+            managed.Sniffer.OnProtocolPacketReceived += managed.ProtocolPacketReceivedHandler;
             managed.Sniffer.OnError += managed.ErrorHandler;
             managed.Sniffer.OnDisconnected += managed.DisconnectedHandler;
 
@@ -222,6 +254,46 @@ public class FtdiUartManager : IDisposable
         return managed.Sniffer.SendPacketAsync(packet, cancellationToken);
     }
 
+    public Task<DecodedProtocolPacket?> SendProtocolCommandAsync(
+        string serial,
+        string commandId,
+        byte[]? parameters = null,
+        byte[]? optionalData = null,
+        bool? awaitResponse = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var managed = GetRequiredDevice(serial);
+        return managed.Sniffer.SendProtocolCommandAsync(commandId, parameters, optionalData, awaitResponse, timeout, cancellationToken);
+    }
+
+    public Task<DecodedProtocolPacket?> SendProtocolFrameAsync(
+        string serial,
+        byte packetType,
+        byte[] data,
+        byte[]? optionalData = null,
+        bool awaitResponse = true,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var managed = GetRequiredDevice(serial);
+        return managed.Sniffer.SendProtocolFrameAsync(packetType, data, optionalData, awaitResponse, timeout, cancellationToken);
+    }
+
+    public Task<DecodedProtocolPacket?> SendRawFrameAsync(
+        string serial,
+        byte[] rawFrame,
+        bool awaitResponse = true,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var managed = GetRequiredDevice(serial);
+        return managed.Sniffer.SendRawFrameAsync(rawFrame, awaitResponse, timeout, cancellationToken);
+    }
+
     public Task<Esp3Packet> SendCommandAndWaitResponseAsync(
         string serial,
         Esp3Packet commandPacket,
@@ -280,7 +352,7 @@ public class FtdiUartManager : IDisposable
     private ManagedDevice GetRequiredDevice(string serial)
     {
         if (string.IsNullOrWhiteSpace(serial) || !_devices.TryGetValue(serial, out var managed))
-            throw new KeyNotFoundException($"EnOcean FTDI device '{serial}' is not connected.");
+            throw new KeyNotFoundException($"UART FTDI device '{serial}' is not connected.");
         return managed;
     }
 
@@ -300,6 +372,11 @@ public class FtdiUartManager : IDisposable
         {
             managed.Sniffer.OnTelegramReceived -= managed.TelegramReceivedHandler;
             managed.TelegramReceivedHandler = null;
+        }
+        if (managed.ProtocolPacketReceivedHandler is not null)
+        {
+            managed.Sniffer.OnProtocolPacketReceived -= managed.ProtocolPacketReceivedHandler;
+            managed.ProtocolPacketReceivedHandler = null;
         }
         if (managed.ErrorHandler is not null)
         {
@@ -322,4 +399,3 @@ public class FtdiUartManager : IDisposable
             RemoveDevice(serial);
     }
 }
-

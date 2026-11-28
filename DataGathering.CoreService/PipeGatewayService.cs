@@ -90,6 +90,7 @@ public sealed class PipeGatewayService : IAsyncDisposable
         _coordinator.DeviceDisconnected += OnDeviceDisconnected;
         _coordinator.DeviceStatusChanged += OnDeviceStatusChanged;
         _coordinator.DeviceError += OnDeviceError;
+        _coordinator.ProtocolChanged += OnProtocolChanged;
 
         _androidSync.SyncUpdated += OnAndroidSyncUpdated;
     }
@@ -297,6 +298,31 @@ public sealed class PipeGatewayService : IAsyncDisposable
                     return CorePipeJson.CreateSuccessResponse(request.Action, request.CorrelationId, response, erp2Req.SerialNumber);
                 }
 
+                case PipeActions.SendProtocolCommand:
+                {
+                    var protoReq = CorePipeJson.ReadPayload<ProtocolCommandRequestDto>(request)
+                        ?? throw new ArgumentException("Missing SendProtocolCommand payload.");
+                    if (string.IsNullOrWhiteSpace(protoReq.SerialNumber) && !string.IsNullOrWhiteSpace(request.SerialNumber))
+                        protoReq.SerialNumber = request.SerialNumber;
+
+                    var response = await _coordinator.SendProtocolCommandAsync(protoReq, cancellationToken).ConfigureAwait(false);
+                    return CorePipeJson.CreateSuccessResponse(request.Action, request.CorrelationId, response, protoReq.SerialNumber);
+                }
+
+                case PipeActions.GetActiveProtocol:
+                    return CorePipeJson.CreateSuccessResponse(request.Action, request.CorrelationId, _coordinator.GetActiveProtocolInfo(includeJson: true));
+
+                case PipeActions.ListProtocols:
+                    return CorePipeJson.CreateSuccessResponse(request.Action, request.CorrelationId, _coordinator.ListAvailableProtocols());
+
+                case PipeActions.LoadProtocol:
+                {
+                    var loadReq = CorePipeJson.ReadPayload<LoadProtocolRequestDto>(request)
+                        ?? throw new ArgumentException("Missing LoadProtocol payload.");
+                    var loaded = await _coordinator.LoadProtocolAsync(loadReq, cancellationToken).ConfigureAwait(false);
+                    return CorePipeJson.CreateSuccessResponse(request.Action, request.CorrelationId, loaded);
+                }
+
                 case PipeActions.GetStoredUartData:
                 {
                     var query = CorePipeJson.ReadPayload<StoredUartQueryDto>(request) ?? new StoredUartQueryDto();
@@ -396,6 +422,12 @@ public sealed class PipeGatewayService : IAsyncDisposable
         EnqueueToAllClients(json);
     }
 
+    private void OnProtocolChanged(ProtocolProfileInfoDto protocol)
+    {
+        string json = CorePipeJson.CreateEvent(PipeActions.ProtocolChanged, protocol);
+        EnqueueToAllClients(json);
+    }
+
     private void EnqueueToSubscribers(string serial, string json, bool requireRawOptIn)
     {
         if (!_started || _subscriptions.IsEmpty) return;
@@ -450,6 +482,7 @@ public sealed class PipeGatewayService : IAsyncDisposable
         _coordinator.DeviceDisconnected -= OnDeviceDisconnected;
         _coordinator.DeviceStatusChanged -= OnDeviceStatusChanged;
         _coordinator.DeviceError -= OnDeviceError;
+        _coordinator.ProtocolChanged -= OnProtocolChanged;
 
         _androidSync.SyncUpdated -= OnAndroidSyncUpdated;
 

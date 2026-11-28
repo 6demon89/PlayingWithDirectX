@@ -1,7 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using UARTLib;
+using UARTLib.Protocols;
 
 namespace DataGathering.CoreService;
 
@@ -19,8 +21,28 @@ public static class Program
             options.ServiceName = "DataGatheringCoreService";
         });
 
-        builder.Services.AddSingleton<FtdiUartManager>();
-        builder.Services.AddSingleton<DeviceMonitorService>();
+        builder.Services.AddSingleton(sp =>
+        {
+            var opts = sp.GetRequiredService<IOptions<CoreServiceOptions>>().Value;
+            if (!string.IsNullOrWhiteSpace(opts.ProtocolProfilePath))
+            {
+                string? resolved = File.Exists(opts.ProtocolProfilePath)
+                    ? opts.ProtocolProfilePath
+                    : ProtocolDefinitionLoader.ResolveBuiltInPath(opts.ProtocolProfilePath);
+                if (resolved is not null)
+                    return ProtocolDefinitionLoader.LoadFromFile(resolved);
+            }
+            return ProtocolDefinitionLoader.Default;
+        });
+
+        builder.Services.AddSingleton(sp => new FtdiUartManager(
+            () => new FtdiDeviceAdapter(),
+            new FtdiDeviceEnumeratorAdapter(),
+            new FtdiSnifferOptions(),
+            sp.GetRequiredService<ProtocolDefinition>()));
+        builder.Services.AddSingleton(sp => new DeviceMonitorService(
+            new FtdiDeviceEnumeratorAdapter(),
+            sp.GetRequiredService<ProtocolDefinition>()));
         builder.Services.AddSingleton<UartDataPersistenceService>();
         builder.Services.AddSingleton<MultiDongleCoordinator>();
         builder.Services.AddSingleton<AndroidSyncHostedService>();

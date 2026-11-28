@@ -1,4 +1,5 @@
 using System.Management;
+using UARTLib.Protocols;
 
 namespace UARTLib;
 
@@ -8,19 +9,32 @@ public class DeviceMonitorService : IDisposable
     public event Action<string>? OnDeviceDisconnected;
 
     private readonly IFtdiDeviceEnumerator _enumerator;
+    private volatile ProtocolDefinition _protocol;
     private ManagementEventWatcher? _insertWatcher;
     private ManagementEventWatcher? _removeWatcher;
     private bool _started;
     private bool _disposed;
 
-    public DeviceMonitorService() : this(new FtdiDeviceEnumeratorAdapter()) { }
+    public DeviceMonitorService() : this(new FtdiDeviceEnumeratorAdapter(), null) { }
 
-    public DeviceMonitorService(IFtdiDeviceEnumerator enumerator)
+    public DeviceMonitorService(IFtdiDeviceEnumerator enumerator, ProtocolDefinition? protocol = null)
     {
         _enumerator = enumerator ?? throw new ArgumentNullException(nameof(enumerator));
+        _protocol = protocol ?? ProtocolDefinitionLoader.Default;
     }
 
+    public ProtocolDefinition ActiveProtocol => _protocol;
     public bool IsRunning => _started;
+
+    /// <summary>
+    /// Updates the active JSON protocol definition so hardware/FTDI filtering immediately adapts.
+    /// </summary>
+    public void SetProtocolDefinition(ProtocolDefinition protocol)
+    {
+        ArgumentNullException.ThrowIfNull(protocol);
+        ProtocolDefinitionLoader.ValidateOrThrow(protocol);
+        _protocol = protocol;
+    }
 
     public void Start()
     {
@@ -52,7 +66,7 @@ public class DeviceMonitorService : IDisposable
 
     public void HandleDeviceArrival(string? deviceId)
     {
-        if (!IsFtdiDeviceId(deviceId))
+        if (!IsSupportedDeviceId(deviceId))
             return;
 
         _enumerator.Rescan();
@@ -63,7 +77,7 @@ public class DeviceMonitorService : IDisposable
 
     public void HandleDeviceRemoval(string? deviceId)
     {
-        if (!IsFtdiDeviceId(deviceId))
+        if (!IsSupportedDeviceId(deviceId))
             return;
 
         _enumerator.Rescan();
@@ -72,28 +86,29 @@ public class DeviceMonitorService : IDisposable
             OnDeviceDisconnected?.Invoke(serial);
     }
 
+    public bool IsSupportedDeviceId(string? deviceId) =>
+        _protocol.Hardware.IsDeviceIdSupported(deviceId);
+
     /// <summary>
-    /// Returns all connected FTDI USB devices with UART chips compatible with EnOcean USB dongles.
+    /// Returns all connected FTDI USB devices supported by the currently loaded <see cref="ActiveProtocol"/>.
     /// </summary>
     public IReadOnlyList<FtdiDeviceInfo> GetConnectedFtdiDevices()
     {
+        var protocol = _protocol;
         var devices = _enumerator.GetDeviceList();
         var supported = new List<FtdiDeviceInfo>();
 
         foreach (var dev in devices)
         {
-            if (FtdiChipSupport.IsSupportedEnOceanFtdiChip(dev.DeviceType) &&
-                !string.IsNullOrWhiteSpace(dev.SerialNumber))
-            {
+            if (protocol.Hardware.MatchesFtdiDevice(dev))
                 supported.Add(dev);
-            }
         }
 
         return supported;
     }
 
     /// <summary>
-    /// Returns serial numbers of all connected EnOcean-compatible FTDI USB devices.
+    /// Returns serial numbers of all connected FTDI USB devices supported by the currently loaded <see cref="ActiveProtocol"/>.
     /// </summary>
     public List<string> GetConnectedFtdiSerials()
     {
@@ -162,4 +177,3 @@ public class DeviceMonitorService : IDisposable
         Stop();
     }
 }
-

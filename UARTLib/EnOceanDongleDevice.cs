@@ -1,8 +1,14 @@
 namespace UARTLib;
 
-public class EnOceanDongleDevice
+/// <summary>
+/// Generic FTDI USB-UART device metadata populated by protocol probing and JSON identification rules.
+/// </summary>
+public class ConnectedUartDevice
 {
     public string SerialNumber { get; set; }
+    public string ProtocolId { get; set; } = string.Empty;
+    public string ProtocolName { get; set; } = string.Empty;
+    public string DeviceFamilyName { get; set; } = string.Empty;
     public string[] SupportedCommunicationProtocols { get; set; } = Array.Empty<string>();
     public bool IsConnected { get; set; }
     public string Frequency { get; set; } = string.Empty;
@@ -18,17 +24,26 @@ public class EnOceanDongleDevice
     public byte? RemainingBaseIdWrites { get; set; }
     public string FtdiDescription { get; set; } = string.Empty;
     public string FtdiDeviceType { get; set; } = string.Empty;
-    public EnOceanDeviceFamily DeviceFamily { get; set; } = EnOceanDeviceFamily.Unknown;
     public bool Supported { get; set; }
+    public Dictionary<string, string> Metadata { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    public EnOceanDongleDevice(string serialNumber)
+    public ConnectedUartDevice(string serialNumber)
     {
         SerialNumber = serialNumber ?? string.Empty;
+    }
+}
+
+public class EnOceanDongleDevice : ConnectedUartDevice
+{
+    public EnOceanDeviceFamily DeviceFamily { get; set; } = EnOceanDeviceFamily.Unknown;
+
+    public EnOceanDongleDevice(string serialNumber) : base(serialNumber)
+    {
     }
 
     public override string ToString()
     {
-        return $"{AppName} (Serial={SerialNumber}, Family={DeviceFamily}, EurID={EurID}, BaseId={BaseId}, Freq={Frequency}, Proto={Protocol}, AppVer={AppVersion})";
+        string family = string.IsNullOrEmpty(DeviceFamilyName) ? DeviceFamily.ToString() : DeviceFamilyName;
+        return $"{AppName} (Serial={SerialNumber}, Family={family}, EurID={EurID}, BaseId={BaseId}, Freq={Frequency}, Proto={Protocol}, AppVer={AppVersion})";
     }
 }
-

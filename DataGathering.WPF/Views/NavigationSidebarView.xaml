@@ -517,9 +517,12 @@
                             <StackPanel>
                                 <TextBlock Text="No USB Dongles Found" FontSize="11.5" FontWeight="SemiBold"
                                            Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,4" />
-                                <TextBlock Text="Plug in an EnOcean FTDI transceiver (USB 300, 310, 400J, 500U, 515, or EOP 350), ensure DataGathering.CoreService is running, and click Scan USB."
-                                           Style="{StaticResource MutedLabelTextStyle}"
-                                           FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                <TextBlock Style="{StaticResource MutedLabelTextStyle}"
+                                           FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,8">
+                                    <Run Text="Plug in an FTDI transceiver matching " />
+                                    <Run Text="{Binding EnOcean.ActiveProtocolName, Mode=OneWay}" FontWeight="SemiBold" />
+                                    <Run Text=", ensure DataGathering.CoreService is running, and click Scan USB." />
+                                </TextBlock>
                                 <Button Content="Open Setup Guide"
                                         Style="{StaticResource SubtleActionButtonStyle}"
                                         Height="24" FontSize="10.5"

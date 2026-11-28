@@ -21,5 +21,7 @@ public sealed class CoreServiceOptions
     public int HotPlugConnectRetries { get; set; } = 4;
     public int HotPlugRetryBaseDelayMs { get; set; } = 250;
     public int ReconciliationIntervalSeconds { get; set; } = 15;
+    public string? ProtocolProfilePath { get; set; }
+    public string? ProtocolProfilesDirectory { get; set; }
 }
 

@@ -25,6 +25,10 @@ public static class PipeActions
     public const string SendCommonCommand = "send_common_command";
     public const string SendRadioErp1 = "send_radio_erp1";
     public const string SendRadioErp2 = "send_radio_erp2";
+    public const string SendProtocolCommand = "send_protocol_command";
+    public const string GetActiveProtocol = "get_active_protocol";
+    public const string ListProtocols = "list_protocols";
+    public const string LoadProtocol = "load_protocol";
     public const string GetStoredUartData = "get_stored_uart_data";
     public const string GetSyncStatus = "get_sync_status";
 
@@ -37,6 +41,7 @@ public static class PipeActions
     public const string DeviceStatusChanged = "event.device_status_changed";
     public const string DeviceError = "event.device_error";
     public const string AndroidSyncUpdated = "event.android_sync_updated";
+    public const string ProtocolChanged = "event.protocol_changed";
 }
 
 /// <summary>
@@ -58,6 +63,8 @@ public sealed class PipeEnvelope
 public sealed class DongleInfoDto
 {
     public string SerialNumber { get; set; } = string.Empty;
+    public string ProtocolId { get; set; } = string.Empty;
+    public string ProtocolName { get; set; } = string.Empty;
     public string AppName { get; set; } = string.Empty;
     public string AppDescription { get; set; } = string.Empty;
     public string AppVersion { get; set; } = string.Empty;
@@ -72,6 +79,7 @@ public sealed class DongleInfoDto
     public string FtdiDeviceType { get; set; } = string.Empty;
     public string FtdiDescription { get; set; } = string.Empty;
     public string[] SupportedProtocols { get; set; } = Array.Empty<string>();
+    public Dictionary<string, string> Metadata { get; set; } = new();
     public bool IsConnected { get; set; }
     public bool IsStreaming { get; set; }
     public long RxPacketCount { get; set; }
@@ -93,7 +101,10 @@ public sealed class Esp3PacketDto
 {
     public string SerialNumber { get; set; } = string.Empty;
     public string Direction { get; set; } = "RX";
+    public string ProtocolId { get; set; } = string.Empty;
     public string Protocol { get; set; } = "ESP3";
+    public string PacketDefinitionId { get; set; } = string.Empty;
+    public string PacketDefinitionName { get; set; } = string.Empty;
     public byte PacketType { get; set; }
     public string PacketTypeName { get; set; } = string.Empty;
     public string RorgHex { get; set; } = string.Empty;
@@ -159,6 +170,44 @@ public sealed class RadioErp2RequestDto
     public string SerialNumber { get; set; } = string.Empty;
     public string PayloadHex { get; set; } = string.Empty;
     public string? OptionalDataHex { get; set; }
+    public bool AwaitResponse { get; set; } = true;
+    public int TimeoutMs { get; set; } = 1000;
+}
+
+public sealed class ProtocolProfileInfoDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Version { get; set; } = string.Empty;
+    public string Vendor { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string? FilePath { get; set; }
+    public string[] SupportedFtdiChips { get; set; } = Array.Empty<string>();
+    public uint BaudRate { get; set; }
+    public string FramingMode { get; set; } = string.Empty;
+    public int CommandCount { get; set; }
+    public int PacketDefinitionCount { get; set; }
+    public string[] Tags { get; set; } = Array.Empty<string>();
+    public string? ProtocolJson { get; set; }
+}
+
+public sealed class LoadProtocolRequestDto
+{
+    public string? FilePath { get; set; }
+    public string? ProtocolJson { get; set; }
+    public bool RescanDevices { get; set; } = true;
+}
+
+public sealed class ProtocolCommandRequestDto
+{
+    public string SerialNumber { get; set; } = string.Empty;
+    public string? CommandId { get; set; }
+    public string? ParametersHex { get; set; }
+    public string? OptionalDataHex { get; set; }
+    public byte? PacketType { get; set; }
+    public string? DataHex { get; set; }
+    public string? RawFrameHex { get; set; }
+    public string? TextCommand { get; set; }
     public bool AwaitResponse { get; set; } = true;
     public int TimeoutMs { get; set; } = 1000;
 }
