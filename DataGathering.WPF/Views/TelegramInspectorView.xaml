@@ -12,20 +12,26 @@
             BorderThickness="0,1,0,0">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="34" />
+                <RowDefinition Height="36" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
-            <!-- Compact Inspector Header -->
-            <DockPanel Grid.Row="0" Margin="10,0" LastChildFill="False">
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+            <!-- Compact 36px 3-Column Header (Zero collision at minimum 560px content width) -->
+            <Grid Grid.Row="0" Margin="10,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Command="{Binding ToggleExpandedCommand}"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Width="22" Height="22" Padding="0"
                             Margin="0,0,6,0"
-                            ToolTip="Collapse / Expand Telegram Inspector">
+                            ToolTip="Collapse / Expand BLE Telegram Log">
                         <TextBlock FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="{StaticResource MutedLabelBrush}">
+                                   Foreground="{DynamicResource MutedLabelBrush}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Text" Value="▾" />
@@ -39,76 +45,139 @@
                         </TextBlock>
                     </Button>
 
-                    <TextBlock Text="TELEGRAM INSPECTOR"
+                    <TextBlock Text="BLE LOG"
                                Style="{StaticResource SectionHeaderTextStyle}"
-                               Margin="0,0,8,0" />
+                               Margin="0,0,6,0" />
 
-                    <TextBlock Style="{StaticResource MutedLabelTextStyle}"
-                               Typography.NumeralAlignment="Tabular"
-                               FontSize="11">
-                        <Run Text="{Binding DisplayedCount, Mode=OneWay, StringFormat={}{0:N0}}" Foreground="{StaticResource LiveValueBrush}" />
-                        <Run Text=" rows" />
-                    </TextBlock>
+                    <Border CornerRadius="8" Padding="6,1" Margin="0,0,8,0"
+                            Background="{DynamicResource ControlFillColorDefaultBrush}">
+                        <TextBlock Text="{Binding RowCountSummary, Mode=OneWay}"
+                                   Style="{StaticResource TabularValueTextStyle}"
+                                   FontSize="10.5" />
+                    </Border>
+
+                    <ComboBox Width="112"
+                              Height="24"
+                              FontSize="11"
+                              ItemsSource="{Binding CategoryOptions}"
+                              SelectedItem="{Binding SelectedCategory, Mode=TwoWay}"
+                              Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}"
+                              ToolTip="Filter BLE telegrams by sensor field category" />
                 </StackPanel>
 
-                <StackPanel DockPanel.Dock="Right"
+                <!-- Center: Trimmed Status / Feedback -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="6,0">
+                    <TextBlock Text="Filtering…"
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               FontSize="10.5"
+                               Margin="0,0,6,0"
+                               Visibility="{Binding IsFiltering, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Text="{Binding ActionFeedback, Mode=OneWay}"
+                               Foreground="{DynamicResource LiveSyncDotBrush}"
+                               FontSize="10.5"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <!-- Right: Search + Clear + Copy + CSV -->
+                <StackPanel Grid.Column="2"
                             Orientation="Horizontal"
                             VerticalAlignment="Center"
                             Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Filter"
-                               Style="{StaticResource MutedLabelTextStyle}"
-                               FontSize="11"
-                               Margin="0,0,4,0" />
-                    <TextBox Width="200"
-                             Height="24"
-                             FontSize="11.5"
-                             Padding="6,0"
-                             VerticalContentAlignment="Center"
-                             Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
-                             ToolTip="Filter by property or value (debounced background search)" />
-                    <Button Content="Clear"
+                    <Grid Width="148" Margin="0,0,3,0">
+                        <TextBox Height="24"
+                                 FontSize="11"
+                                 Padding="6,0"
+                                 VerticalContentAlignment="Center"
+                                 Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Search by timestamp, device address, property, or value" />
+                        <TextBlock Text="Search packets…"
+                                   IsHitTestVisible="False"
+                                   FontSize="10.5"
+                                   Margin="7,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource MutedLabelBrush}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding FilterText}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+
+                    <Button Content="✕"
+                            Width="24" Height="24" Padding="0"
+                            Margin="0,0,3,0"
+                            FontSize="10.5"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding ClearFilterCommand}"
+                            Visibility="{Binding HasActiveFilter, Converter={StaticResource BoolToVis}}"
+                            ToolTip="Reset search and category filter" />
+
+                    <Button Content="Copy"
                             Height="24"
-                            Margin="4,0,0,0"
+                            Margin="1,0"
                             FontSize="11"
-                            Command="{Binding ClearFilterCommand}">
-                        <Button.Style>
-                            <Style TargetType="Button" BasedOn="{StaticResource CompactToolbarButtonStyle}">
-                                <Setter Property="Visibility" Value="Visible" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding FilterText}" Value="">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                    </Button>
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding CopySelectedRowCommand}"
+                            IsEnabled="{Binding HasSelectedEntry, Mode=OneWay}"
+                            ToolTip="Copy selected telegram row to clipboard" />
+
+                    <Button Content="CSV"
+                            Height="24"
+                            Margin="2,0,0,0"
+                            FontSize="11"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding ExportCsvCommand}"
+                            IsEnabled="{Binding CanExport, Mode=OneWay}"
+                            ToolTip="Export displayed BLE telegram rows to CSV" />
                 </StackPanel>
-            </DockPanel>
+            </Grid>
 
             <!-- Virtualized Read-Only DataGrid -->
-            <DataGrid Grid.Row="1"
-                      BorderThickness="0,1,0,0"
-                      BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                      AutoGenerateColumns="False"
-                      IsReadOnly="True"
-                      CanUserAddRows="False"
-                      CanUserDeleteRows="False"
-                      HeadersVisibility="Column"
-                      GridLinesVisibility="Horizontal"
-                      EnableRowVirtualization="True"
-                      EnableColumnVirtualization="True"
-                      VirtualizingPanel.IsVirtualizing="True"
-                      VirtualizingPanel.VirtualizationMode="Recycling"
-                      ScrollViewer.IsDeferredScrollingEnabled="True"
-                      FontSize="12"
-                      Typography.NumeralAlignment="Tabular"
-                      Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}"
-                      ItemsSource="{Binding DisplayedTelegrams, Mode=OneWay}">
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="Property" Binding="{Binding Property, Mode=OneWay}" Width="220" />
-                    <DataGridTextColumn Header="Value" Binding="{Binding Value, Mode=OneWay}" Width="*" />
-                </DataGrid.Columns>
-            </DataGrid>
+            <Grid Grid.Row="1" Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
+                <DataGrid BorderThickness="0,1,0,0"
+                          BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          CanUserAddRows="False"
+                          CanUserDeleteRows="False"
+                          CanUserSortColumns="False"
+                          HeadersVisibility="Column"
+                          GridLinesVisibility="Horizontal"
+                          RowHeight="26"
+                          EnableRowVirtualization="True"
+                          EnableColumnVirtualization="True"
+                          VirtualizingPanel.IsVirtualizing="True"
+                          VirtualizingPanel.VirtualizationMode="Recycling"
+                          VirtualizingPanel.ScrollUnit="Item"
+                          ScrollViewer.IsDeferredScrollingEnabled="True"
+                          ScrollViewer.CanContentScroll="True"
+                          FontSize="11.5"
+                          Typography.NumeralAlignment="Tabular"
+                          ItemsSource="{Binding DisplayedTelegrams, Mode=OneWay}"
+                          SelectedItem="{Binding SelectedEntry, Mode=TwoWay}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Timestamp" Binding="{Binding TimestampDisplay, Mode=OneWay}" Width="166" />
+                        <DataGridTextColumn Header="Device" Binding="{Binding DeviceAddress, Mode=OneWay}" Width="138" />
+                        <DataGridTextColumn Header="RSSI" Binding="{Binding RssiDisplay, Mode=OneWay}" Width="70" />
+                        <DataGridTextColumn Header="Property" Binding="{Binding Property, Mode=OneWay}" Width="170" />
+                        <DataGridTextColumn Header="Value" Binding="{Binding Value, Mode=OneWay}" Width="*" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <TextBlock Text="{Binding EmptyStateText, Mode=OneWay}"
+                           IsHitTestVisible="False"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Style="{StaticResource MutedLabelTextStyle}"
+                           FontSize="11.5"
+                           Visibility="{Binding HasNoRows, Converter={StaticResource BoolToVis}}" />
+            </Grid>
         </Grid>
     </Border>
 </UserControl>

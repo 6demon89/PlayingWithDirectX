@@ -1,0 +1,201 @@
+<UserControl x:Class="DataGathering.WPF.Views.ContextualHelpDrawerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}">
+
+    <Border Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+            BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="1,0,0,0">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="44" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Drawer Header (44px aligned) -->
+            <Border Grid.Row="0"
+                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="12,0">
+                <DockPanel VerticalAlignment="Center">
+                    <Button DockPanel.Dock="Right"
+                            Content="✕"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Width="24" Height="24" Padding="0"
+                            Command="{Binding CloseHelpDrawerCommand}"
+                            ToolTip="Close Quick Help Drawer (F1)" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="20" Height="20" CornerRadius="10"
+                                Background="{DynamicResource AccentSoftSurfaceBrush}"
+                                Margin="0,0,7,0">
+                            <TextBlock Text="?" FontWeight="Bold" FontSize="11.5"
+                                       Foreground="{DynamicResource AccentFillColorDefaultBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="Quick Reference" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource LiveValueBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Context-Aware Scrollable Reference Body -->
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,10">
+                <StackPanel>
+
+                    <!-- Section A: BLE Telemetry Quick Help -->
+                    <StackPanel Visibility="{Binding IsBleWorkspaceSelected, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="BLE CHANNELS (0x03DA)" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,6" />
+                        <Border Style="{StaticResource FluentCardStyle}" Padding="10,8" Margin="0,0,0,10">
+                            <TextBlock Text="• Temp (°C) &amp; Humidity (% r.h.)&#x0a;• Light (lux ambient/solar cell)&#x0a;• Power (mV energy storage)&#x0a;• RSSI (dBm radio signal strength)"
+                                       Style="{StaticResource MutedLabelTextStyle}" FontSize="11" TextWrapping="Wrap" LineHeight="16" />
+                        </Border>
+
+                        <TextBlock Text="CHART CONTROLS" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,6" />
+
+                        <Border Style="{StaticResource FluentCardStyle}" Padding="10,9" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                        <TextBlock Text="Wheel" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                    </Border>
+                                    <TextBlock Text="Zoom at cursor (Ctrl=X, Shift=Y)" FontSize="11"
+                                               Foreground="{DynamicResource LiveValueBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                        <TextBlock Text="Left-Drag" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                    </Border>
+                                    <TextBlock Text="Pan viewport / drag axis" FontSize="11"
+                                               Foreground="{DynamicResource LiveValueBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                        <TextBlock Text="Right-Drag" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                    </Border>
+                                    <TextBlock Text="Box zoom into region" FontSize="11"
+                                               Foreground="{DynamicResource LiveValueBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                        <TextBlock Text="Alt+Drag / M" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                    </Border>
+                                    <TextBlock Text="Delta Ruler (ΔX, ΔY, Slope)" FontSize="11"
+                                               Foreground="{DynamicResource LiveValueBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                        <TextBlock Text="Ctrl+Click" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                    </Border>
+                                    <TextBlock Text="Pin marker (Del to clear)" FontSize="11"
+                                               Foreground="{DynamicResource LiveValueBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                        <TextBlock Text="F / R" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                    </Border>
+                                    <TextBlock Text="Fit Y / Reset 1.0× view" FontSize="11"
+                                               Foreground="{DynamicResource LiveValueBrush}" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="SENSOR BADGES &amp; SIGNAL" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,4,0,8" />
+                        <Border Style="{StaticResource FluentCardStyle}" Padding="10,9" Margin="0,0,0,10">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <Ellipse Width="8" Height="8" Fill="{DynamicResource SignalStrongBrush}" Margin="0,0,8,0" />
+                                    <TextBlock Text="Strong RSSI (&gt; -70 dBm)" FontSize="11" Foreground="{DynamicResource LiveValueBrush}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <Ellipse Width="8" Height="8" Fill="{DynamicResource SignalMediumBrush}" Margin="0,0,8,0" />
+                                    <TextBlock Text="Fair RSSI (-70 to -85 dBm)" FontSize="11" Foreground="{DynamicResource LiveValueBrush}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Ellipse Width="8" Height="8" Fill="{DynamicResource SignalWeakBrush}" Margin="0,0,8,0" />
+                                    <TextBlock Text="Weak RSSI (&lt; -85 dBm)" FontSize="11" Foreground="{DynamicResource LiveValueBrush}" />
+                                </StackPanel>
+                                <TextBlock Text="Amber Key Icon: Sensor broadcasts an AES-128-CCM signature, and no local key is provisioned. Unencrypted fields still plot normally."
+                                           Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section B: EnOcean Live Quick Help -->
+                    <StackPanel Visibility="{Binding IsEnOceanWorkspaceSelected, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="ENOCEAN QUICK GUIDE" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,8" />
+
+                        <Border Style="{StaticResource FluentCardStyle}" Padding="10,9" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="1. CoreService" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,2" />
+                                <TextBlock Text="USB dongles run inside DataGathering.CoreService over NamedPipe."
+                                           Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                                <TextBlock Text="2. Decoding Packets (EEP)" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,2" />
+                                <TextBlock Text="Click any telegram row, choose the matching RORG-FUNC-TYPE profile in the right inspector, and click Apply."
+                                           Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                                <TextBlock Text="3. Common RORG Codes" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,2" />
+                                <TextBlock Text="• F6 (RPS): Rocker switches&#x0a;• D5 (1BS): Window/door contacts&#x0a;• A5 (4BS): Temp, humidity, lux&#x0a;• D2 (VLD): Actuators &amp; sensors"
+                                           Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Section C: General App Shortcuts -->
+                    <TextBlock Text="APP SHORTCUTS" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,4,0,8" />
+                    <Border Style="{StaticResource FluentCardStyle}" Padding="10,9">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,5">
+                                <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                    <TextBlock Text="F1" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                </Border>
+                                <TextBlock Text="Toggle Quick Reference" FontSize="11" Foreground="{DynamicResource LiveValueBrush}" />
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,5">
+                                <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                    <TextBlock Text="Ctrl+B" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                </Border>
+                                <TextBlock Text="Collapse / Expand Sidebar" FontSize="11" Foreground="{DynamicResource LiveValueBrush}" />
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,5">
+                                <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                    <TextBlock Text="F5" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                </Border>
+                                <TextBlock Text="Refresh SQLite Telemetry" FontSize="11" Foreground="{DynamicResource LiveValueBrush}" />
+                            </DockPanel>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}">
+                                    <TextBlock Text="Ctrl+1/2/3" FontSize="10" Foreground="{DynamicResource LiveValueBrush}" />
+                                </Border>
+                                <TextBlock Text="Switch Workspaces" FontSize="11" Foreground="{DynamicResource LiveValueBrush}" />
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Drawer Footer Actions -->
+            <Border Grid.Row="2"
+                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="14,10">
+                <StackPanel>
+                    <Button Content="Open Full Guide &amp; Glossary"
+                            Style="{StaticResource AccentActionButtonStyle}"
+                            Margin="0,0,0,6"
+                            Command="{Binding SelectHelpWorkspaceCommand}" />
+                    <Button Content="Load 24h Sample Telemetry"
+                            Style="{StaticResource SubtleActionButtonStyle}"
+                            Command="{Binding LoadDemoDataCommand}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>
+

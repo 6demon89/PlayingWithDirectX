@@ -5,127 +5,95 @@ using System.Security.Principal;
 using System.Text;
 
 namespace DataGathering.Pipes;
+
 internal class InternalPipeServer : IPipeServer, IDisposable
 {
     private readonly ILogger<InternalPipeServer> _logger;
     public readonly string Id;
-    private const int BufferSize = 2048;
+    private const int BufferSize = 65536;
     private readonly NamedPipeServerStream _pipeServer;
-    private readonly object _lockingObject = new object();
-    private bool _isStopping;
+    private readonly object _lockingObject = new();
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private volatile bool _isStopping;
+    private bool _disposed;
 
     public InternalPipeServer(string pipeName, int maxNumberOfServerInstances, ILogger<InternalPipeServer> logger)
     {
         _logger = logger;
         var pipeSecurity = new PipeSecurity();
-        // Allow Everyone (most permissive)
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.WorldSid, null),
             PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
             AccessControlType.Allow));
 
-        // Allow Local System (the service itself)
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
             PipeAccessRights.FullControl,
             AccessControlType.Allow));
 
-        // Allow the interactive user (optional but recommended)
         pipeSecurity.AddAccessRule(new PipeAccessRule(
             new SecurityIdentifier(WellKnownSidType.InteractiveSid, null),
             PipeAccessRights.ReadWrite,
             AccessControlType.Allow));
 
-        var server = NamedPipeServerStreamConstructors.New(
-                pipeName,
-                PipeDirection.InOut,
-                maxNumberOfServerInstances,
-                PipeTransmissionMode.Message,
-                PipeOptions.Asynchronous,
-                4096, 4096,
-                pipeSecurity);
+        _pipeServer = NamedPipeServerStreamConstructors.New(
+            pipeName,
+            PipeDirection.InOut,
+            maxNumberOfServerInstances,
+            PipeTransmissionMode.Message,
+            PipeOptions.Asynchronous,
+            BufferSize,
+            BufferSize,
+            pipeSecurity);
 
-        if (server is not null)
-            _pipeServer = server;
         Id = Guid.NewGuid().ToString();
     }
 
-    private class Info
+    private sealed class ReadState
     {
-        public readonly byte[] Buffer;
-        public readonly StringBuilder StringBuilder;
-
-        public Info()
-        {
-            Buffer = new byte[BufferSize];
-            StringBuilder = new StringBuilder();
-        }
-    }
-    private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1, 1);
-    public Task<TaskResult> SendMessage(string message)
-    {
-        var taskCompletionSource = new TaskCompletionSource<TaskResult>();
-        if (_pipeServer.IsConnected)
-        {
-            _writeLock.Wait();
-            try
-            {
-
-                var buffer = Encoding.UTF8.GetBytes(message);
-                _pipeServer.BeginWrite(buffer, 0, buffer.Length, asyncResult =>
-                {
-                    try
-                    {
-                        taskCompletionSource.SetResult(EndWriteCallBack(asyncResult));
-                    }
-                    catch (Exception ex)
-                    {
-                        taskCompletionSource.SetException(ex);
-                        taskCompletionSource.SetResult(new TaskResult
-                        { IsSuccess = false, ErrorMessage = ex.Message });
-                    }
-                }, null);
-            }
-            finally
-            {
-                _writeLock.Release();
-            }
-        }
-        else
-        {
-            throw new IOException("pipe is not connected");
-        }
-
-        return taskCompletionSource.Task;
+        public readonly byte[] Buffer = new byte[BufferSize];
+        public readonly MemoryStream Accumulator = new();
     }
 
-    private TaskResult EndWriteCallBack(IAsyncResult asyncResult)
+    public bool IsConnected => !_isStopping && !_disposed && _pipeServer.IsConnected;
+
+    public async Task<TaskResult> SendMessage(string message)
     {
+        if (!IsConnected)
+            return new TaskResult { IsSuccess = false, ErrorMessage = "Pipe is not connected." };
+
+        await _writeLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            _pipeServer.EndWrite(asyncResult);
-            _pipeServer.Flush();
+            if (!IsConnected)
+                return new TaskResult { IsSuccess = false, ErrorMessage = "Pipe is not connected." };
+
+            byte[] buffer = Encoding.UTF8.GetBytes(message);
+            await _pipeServer.WriteAsync(buffer).ConfigureAwait(false);
+            await _pipeServer.FlushAsync().ConfigureAwait(false);
             return new TaskResult { IsSuccess = true };
         }
         catch (Exception ex)
         {
-            _logger.LogError($"Error in EndWriteCallBack: {ex.Message}");
+            _logger.LogWarning(ex, "Error writing to pipe client {ClientId}; closing broken connection.", Id);
+            HandleDisconnect();
             return new TaskResult { IsSuccess = false, ErrorMessage = ex.Message };
         }
-        _pipeServer.EndWrite(asyncResult);
-        _pipeServer.Flush();
-
-        return new TaskResult { IsSuccess = true };
+        finally
+        {
+            if (!_disposed)
+            {
+                try { _writeLock.Release(); } catch (ObjectDisposedException) { }
+            }
+        }
     }
 
     public event EventHandler<ClientConnectedEventArgs>? ClientConnectedEvent;
-
     public event EventHandler<ClientDisconnectedEventArgs>? ClientDisconnectedEvent;
-
     public event EventHandler<MessageReceivedEventArgs>? MessageReceivedEvent;
+    public event EventHandler<string>? WaitFailedEvent;
 
-
-    public string ServerId { get => Id; }
+    public string ServerId => Id;
 
     public void Start()
     {
@@ -135,155 +103,182 @@ internal class InternalPipeServer : IPipeServer, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex.Message, new { ex.StackTrace });
+            _logger.LogError(ex, "Failed to start waiting for pipe connection.");
             throw;
         }
     }
 
-    /// <summary>
-    /// This method disconnects, closes and disposes the server
-    /// </summary>
     public void Stop()
     {
-        _isStopping = true;
+        lock (_lockingObject)
+        {
+            if (_isStopping) return;
+            _isStopping = true;
+        }
 
         try
         {
             if (_pipeServer.IsConnected)
-            {
                 _pipeServer.Disconnect();
-            }
         }
         catch (Exception ex)
         {
-            //Logger.Error(ex);
-            throw;
+            _logger.LogDebug(ex, "Ignoring disconnect error while stopping pipe {ClientId}.", Id);
         }
         finally
         {
-            _pipeServer.Close();
-            _pipeServer.Dispose();
+            try { _pipeServer.Close(); } catch { }
+            try { _pipeServer.Dispose(); } catch { }
         }
     }
 
-    /// <summary>
-    /// This method begins an asynchronous read operation.
-    /// </summary>
-    private void BeginRead(Info info)
+    private void BeginRead(ReadState state)
     {
+        if (_isStopping || _disposed) return;
+
         try
         {
-            _pipeServer.BeginRead(info.Buffer, 0, BufferSize, EndReadCallBack, info);
+            _pipeServer.BeginRead(state.Buffer, 0, state.Buffer.Length, EndReadCallBack, state);
+        }
+        catch (ObjectDisposedException) { }
+        catch (IOException)
+        {
+            HandleDisconnect();
         }
         catch (Exception ex)
         {
-            //Logger.Error(ex);
-            throw;
+            _logger.LogError(ex, "Error beginning read on pipe {ClientId}.", Id);
+            HandleDisconnect();
         }
     }
 
-    /// <summary>
-    /// This callback is called when the async WaitForConnection operation is completed,
-    /// whether a connection was made or not. WaitForConnection can be completed when the server disconnects.
-    /// </summary>
     private void WaitForConnectionCallBack(IAsyncResult result)
     {
-        if (!_isStopping)
+        if (_isStopping) return;
+
+        lock (_lockingObject)
         {
-            lock (_lockingObject)
+            if (_isStopping) return;
+            try
             {
-                if (!_isStopping)
-                {
-                    // Call EndWaitForConnection to complete the connection operation
-                    _pipeServer.EndWaitForConnection(result);
-
-                    OnConnected();
-
-                    BeginRead(new Info());
-                }
+                _pipeServer.EndWaitForConnection(result);
             }
+            catch (ObjectDisposedException) { return; }
+            catch (IOException ex)
+            {
+                _logger.LogDebug(ex, "Transient handshake IO error on pipe listener {ClientId}; recycling listener.", Id);
+                _isStopping = true;
+                WaitFailedEvent?.Invoke(this, Id);
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error completing pipe connection for {ClientId}; recycling listener.", Id);
+                _isStopping = true;
+                WaitFailedEvent?.Invoke(this, Id);
+                return;
+            }
+        }
+
+        OnConnected();
+        BeginRead(new ReadState());
+    }
+
+    private void EndReadCallBack(IAsyncResult result)
+    {
+        if (_isStopping) return;
+
+        int readBytes;
+        try
+        {
+            readBytes = _pipeServer.EndRead(result);
+        }
+        catch (ObjectDisposedException) { return; }
+        catch (IOException)
+        {
+            HandleDisconnect();
+            return;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error ending read on pipe {ClientId}.", Id);
+            HandleDisconnect();
+            return;
+        }
+
+        if (readBytes > 0)
+        {
+            var state = (ReadState)result.AsyncState!;
+            state.Accumulator.Write(state.Buffer, 0, readBytes);
+
+            bool complete;
+            try
+            {
+                complete = _pipeServer.IsMessageComplete;
+            }
+            catch
+            {
+                HandleDisconnect();
+                return;
+            }
+
+            if (!complete)
+            {
+                BeginRead(state);
+            }
+            else
+            {
+                string message = Encoding.UTF8.GetString(state.Accumulator.GetBuffer(), 0, (int)state.Accumulator.Length)
+                    .TrimEnd('\0');
+                state.Accumulator.Dispose();
+
+                OnMessageReceived(message);
+                BeginRead(new ReadState());
+            }
+        }
+        else
+        {
+            if (result.AsyncState is ReadState state)
+                state.Accumulator.Dispose();
+            HandleDisconnect();
         }
     }
 
-    /// <summary>
-    /// This callback is called when the BeginRead operation is completed.
-    /// We can arrive here whether the connection is valid or not
-    /// </summary>
-    private void EndReadCallBack(IAsyncResult result)
+    private void HandleDisconnect()
     {
-        var readBytes = _pipeServer.EndRead(result);
-        if (readBytes > 0)
-        {
-            var info = (Info)result.AsyncState;
-
-            // Get the read bytes and append them
-            info.StringBuilder.Append(Encoding.UTF8.GetString(info.Buffer, 0, readBytes));
-
-            if (!_pipeServer.IsMessageComplete) // Message is not complete, continue reading
-            {
-                BeginRead(info);
-            }
-            else // Message is completed
-            {
-                // Finalize the received string and fire MessageReceivedEvent
-                var message = info.StringBuilder.ToString().TrimEnd('\0');
-
-                OnMessageReceived(message);
-
-                // Begin a new reading operation
-                BeginRead(new Info());
-            }
-        }
-        else // When no bytes were read, it can mean that the client have been disconnected
+        bool shouldNotify = false;
+        lock (_lockingObject)
         {
             if (!_isStopping)
             {
-                lock (_lockingObject)
-                {
-                    if (!_isStopping)
-                    {
-                        OnDisconnected();
-                        Stop();
-                    }
-                }
+                _isStopping = true;
+                shouldNotify = true;
             }
+        }
+
+        if (shouldNotify)
+        {
+            OnDisconnected();
+            try { _pipeServer.Close(); } catch { }
+            try { _pipeServer.Dispose(); } catch { }
         }
     }
 
-    /// <summary>
-    /// This method fires MessageReceivedEvent with the given message
-    /// </summary>
-    private void OnMessageReceived(string message)
-    {
+    private void OnMessageReceived(string message) =>
         MessageReceivedEvent?.Invoke(this, new MessageReceivedEventArgs { ClientID = Id, Message = message });
-    }
 
-    /// <summary>
-    /// This method fires ConnectedEvent 
-    /// </summary>
-    private void OnConnected()
-    {
+    private void OnConnected() =>
         ClientConnectedEvent?.Invoke(this, new ClientConnectedEventArgs { ClientId = Id });
-    }
 
-    /// <summary>
-    /// This method fires DisconnectedEvent 
-    /// </summary>
-    private void OnDisconnected()
-    {
+    private void OnDisconnected() =>
         ClientDisconnectedEvent?.Invoke(this, new ClientDisconnectedEventArgs { ClientId = Id });
-    }
 
     public void Dispose()
     {
-        try
-        {
-            Stop();
-            _pipeServer.Dispose();
-        }
-        finally
-        {
-            GC.SuppressFinalize(this);
-        }
+        if (_disposed) return;
+        _disposed = true;
+        Stop();
+        _writeLock.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

@@ -1,87 +1,111 @@
 using DataGathering.DataContext;
-using DView.Common;
 using UARTLib;
+using UARTLib.Protocols;
 
 namespace DataGatheringBLeBackgroundService;
 
 public class UARTObserver
 {
     private readonly ILogger<UARTObserver> _logger;
-    readonly DataStorage _dataStorage;
-
-    private readonly FtdiUartManager _ftdiManager = new FtdiUartManager();
-    private readonly DeviceMonitorService monitor = new DeviceMonitorService();
+    private readonly DataStorage _dataStorage;
+    private readonly FtdiUartManager _ftdiManager;
+    private readonly DeviceMonitorService _monitor;
     private readonly Dictionary<string, EnOceanDongleDevice> _connectedDevices = new();
 
-    public UARTObserver(ILogger<UARTObserver> logger,DataStorage storage)
+    public ProtocolDefinition ActiveProtocol => _ftdiManager.ActiveProtocol;
+
+    public UARTObserver(ILogger<UARTObserver> logger, DataStorage storage, ProtocolDefinition? protocol = null)
     {
         _logger = logger;
         _dataStorage = storage;
 
+        var activeProtocol = protocol ?? ProtocolDefinitionLoader.Default;
+        _ftdiManager = new FtdiUartManager(
+            () => new FtdiDeviceAdapter(),
+            new FtdiDeviceEnumeratorAdapter(),
+            new FtdiSnifferOptions(),
+            activeProtocol);
+        _monitor = new DeviceMonitorService(new FtdiDeviceEnumeratorAdapter(), activeProtocol);
+    }
+
+    public void LoadProtocol(ProtocolDefinition protocol)
+    {
+        ArgumentNullException.ThrowIfNull(protocol);
+        _monitor.SetProtocolDefinition(protocol);
+        _ftdiManager.LoadProtocolDefinition(protocol);
+        _connectedDevices.Clear();
     }
 
     public void StartScan()
     {
-        foreach (var serial in monitor.GetConnectedFtdiSerials())
+        foreach (var serial in _monitor.GetConnectedFtdiSerials())
         {
-            var enOceanDevice = _ftdiManager.AddDevice(serial);
-            _logger.LogInformation($"FTDI device found: {serial}");
-            if (enOceanDevice != null)
+            var device = _ftdiManager.AddDevice(serial);
+            _logger.LogInformation("FTDI device found: {Serial}", serial);
+            if (device != null)
             {
-                _connectedDevices[serial] = enOceanDevice;
-                _dataStorage.AddFTDIDevice
-                    (
+                _connectedDevices[serial] = device;
+                _dataStorage.AddFTDIDevice(
                     serial,
-                    enOceanDevice.AppName,
-                    enOceanDevice.AppVersion,
-                    enOceanDevice.Frequency,
-                    enOceanDevice.EurID
+                    device.AppName,
+                    device.AppVersion,
+                    device.Frequency,
+                    device.EurID
                     ).Wait();
                 _dataStorage.SaveChanges();
 
-
-                _logger.LogInformation($"EnOcean Device found {enOceanDevice.AppName} {enOceanDevice.AppVersion} {enOceanDevice.EurID} {enOceanDevice.AdditionalSerialDeviceInfo}");
+                _logger.LogInformation(
+                    "Protocol '{ProtocolId}' Device found {AppName} {AppVersion} {EurID} {Info}",
+                    device.ProtocolId,
+                    device.AppName,
+                    device.AppVersion,
+                    device.EurID,
+                    device.AdditionalSerialDeviceInfo);
                 try
                 {
                     _ftdiManager.StartDeviceCommunication(serial);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError($"Could not manage to start observation of {serial} UART device {ex.Message}");
+                    _logger.LogError("Could not manage to start observation of {Serial} UART device: {Message}", serial, ex.Message);
                 }
             }
         }
-        monitor.OnDeviceConnected += serial =>
+
+        _monitor.OnDeviceConnected += serial =>
         {
-            _logger.LogInformation($"FTDI device connected: {serial}");
-            _ftdiManager.StartDeviceCommunication(serial);
-            _ftdiManager.AddDevice(serial);
+            _logger.LogInformation("FTDI device connected: {Serial}", serial);
+            var device = _ftdiManager.AddDevice(serial);
+            if (device != null)
+            {
+                _connectedDevices[serial] = device;
+                _ftdiManager.StartDeviceCommunication(serial);
+            }
         };
 
-        monitor.OnDeviceDisconnected += serial =>
+        _monitor.OnDeviceDisconnected += serial =>
         {
-            _logger.LogInformation($"FTDI device disconnected: {serial}");
+            _logger.LogInformation("FTDI device disconnected: {Serial}", serial);
+            _connectedDevices.Remove(serial);
             _ftdiManager.RemoveDevice(serial);
         };
 
-        monitor.Start();
+        _monitor.Start();
         _ftdiManager.OnDataReceived += async (s, e) =>
         {
-            //s = FTDI serial 
-            _logger.LogInformation($"Data on {s}: {Convert.ToHexString(e)}");
-            //_dataStorage.UartDatas.Add(new() { RawData = e,RecievedAt=DateTime.Now});
+            _logger.LogInformation("Data on {Serial}: {Hex}", s, Convert.ToHexString(e));
             try
             {
-            await _dataStorage.AddUartData(e,s,DateTime.Now);
+                await _dataStorage.AddUartData(e, s, DateTime.Now);
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-                _logger.LogError(ex.Message);
+                _logger.LogError("{Message}", ex.Message);
             }
         };
-        _ftdiManager.OnTelegramReceived += (s, p) =>
+        _ftdiManager.OnProtocolPacketReceived += (s, p) =>
         {
-            _logger.LogInformation($"Telegram on {s}: {p}");
+            _logger.LogInformation("Packet on {Serial} [{Protocol}]: {Summary}", s, p.ProtocolName, p.Summary);
         };
     }
 }

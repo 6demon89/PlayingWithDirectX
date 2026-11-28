@@ -15,7 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\DView\UARTLib\UARTLib.csproj" />
+    <ProjectReference Include="..\UARTLib\UARTLib.csproj" />
     <ProjectReference Include="..\DataGathering.DataContext\DataGathering.DataContext.csproj" />
     <ProjectReference Include="..\DataGathering.Pipes\DataGathering.Pipes.csproj" />
   </ItemGroup>

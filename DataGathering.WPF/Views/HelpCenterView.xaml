@@ -1,0 +1,338 @@
+<UserControl x:Class="DataGathering.WPF.Views.HelpCenterView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}">
+
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Header + Section Pill Tabs -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="24,14">
+            <DockPanel LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left">
+                    <TextBlock Text="Getting Started &amp; Reference"
+                               FontSize="19" FontWeight="SemiBold"
+                               Foreground="{DynamicResource LiveValueBrush}" />
+                    <TextBlock Text="Interactive walkthroughs, chart controls, EnOcean protocol glossary, and quick troubleshooting."
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               FontSize="12" Margin="0,3,0,10" />
+
+                    <WrapPanel Orientation="Horizontal">
+                        <RadioButton Content="Quick Start" GroupName="HelpMainTabs"
+                                     Style="{StaticResource FilterChipRadioButtonStyle}"
+                                     Height="27" FontSize="11.5" Padding="12,0" Margin="0,0,6,0"
+                                     IsChecked="{Binding Help.IsQuickStartSelected, Mode=OneWay}"
+                                     Command="{Binding Help.SelectSectionCommand}" CommandParameter="0" />
+                        <RadioButton Content="Charts &amp; Shortcuts" GroupName="HelpMainTabs"
+                                     Style="{StaticResource FilterChipRadioButtonStyle}"
+                                     Height="27" FontSize="11.5" Padding="12,0" Margin="0,0,6,0"
+                                     IsChecked="{Binding Help.IsChartsShortcutsSelected, Mode=OneWay}"
+                                     Command="{Binding Help.SelectSectionCommand}" CommandParameter="1" />
+                        <RadioButton Content="EnOcean &amp; EEP" GroupName="HelpMainTabs"
+                                     Style="{StaticResource FilterChipRadioButtonStyle}"
+                                     Height="27" FontSize="11.5" Padding="12,0" Margin="0,0,6,0"
+                                     IsChecked="{Binding Help.IsEnOceanGuideSelected, Mode=OneWay}"
+                                     Command="{Binding Help.SelectSectionCommand}" CommandParameter="2" />
+                        <RadioButton Content="Glossary" GroupName="HelpMainTabs"
+                                     Style="{StaticResource FilterChipRadioButtonStyle}"
+                                     Height="27" FontSize="11.5" Padding="12,0" Margin="0,0,6,0"
+                                     IsChecked="{Binding Help.IsGlossarySelected, Mode=OneWay}"
+                                     Command="{Binding Help.SelectSectionCommand}" CommandParameter="3" />
+                        <RadioButton Content="Troubleshooting" GroupName="HelpMainTabs"
+                                     Style="{StaticResource FilterChipRadioButtonStyle}"
+                                     Height="27" FontSize="11.5" Padding="12,0"
+                                     IsChecked="{Binding Help.IsTroubleshootingSelected, Mode=OneWay}"
+                                     Command="{Binding Help.SelectSectionCommand}" CommandParameter="4" />
+                    </WrapPanel>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                    <Button Content="Try Sample Data"
+                            Style="{StaticResource AccentActionButtonStyle}"
+                            Margin="0,0,8,0"
+                            Command="{Binding LoadDemoDataCommand}" />
+                    <Button Content="Back to Charts"
+                            Style="{StaticResource SubtleActionButtonStyle}"
+                            Command="{Binding SelectBleWorkspaceCommand}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Scrollable Content Area -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="20,16">
+            <StackPanel>
+
+                <!-- Tab 0: Quick Start -->
+                <StackPanel Visibility="{Binding Help.IsQuickStartSelected, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="BLE TELEMETRY WORKFLOW (STM 550B / 0x03DA)" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,10" />
+                    <ItemsControl ItemsSource="{Binding Help.BleQuickStartSteps}" Margin="0,0,0,18">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="2" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:QuickStartStep}">
+                                <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,12,12">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Border Width="22" Height="22" CornerRadius="11"
+                                                    Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                                    Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding StepNumber}" FontSize="11" FontWeight="Bold" Foreground="#FFFFFF"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource LiveValueBrush}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Description}" Style="{StaticResource MutedLabelTextStyle}"
+                                                   FontSize="12" TextWrapping="Wrap" LineHeight="18" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Local Diagnostics & Quick Actions -->
+                    <TextBlock Text="WORKSPACE DIAGNOSTICS &amp; ACTIONS" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,10" />
+                    <Border Style="{StaticResource FluentCardStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <TextBlock Text="Local SQLite Telemetry Database" FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,4" />
+                                <TextBlock Text="{Binding DbPath, Mode=OneWay}"
+                                           FontFamily="Consolas" FontSize="11"
+                                           Foreground="{DynamicResource MutedLabelBrush}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Copy DB Path" Style="{StaticResource SubtleActionButtonStyle}"
+                                        Margin="0,0,8,0" Command="{Binding CopyDatabasePathCommand}" />
+                                <Button Content="Open Folder" Style="{StaticResource SubtleActionButtonStyle}"
+                                        Command="{Binding OpenDatabaseFolderCommand}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- Tab 1: Charts & Shortcuts -->
+                <StackPanel Visibility="{Binding Help.IsChartsShortcutsSelected, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="GPU CHART INTERACTIONS" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,10" />
+                    <ItemsControl ItemsSource="{Binding Help.ChartShortcuts}" Margin="0,0,0,18">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="2" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:ShortcutGuideItem}">
+                                <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,12,10" Padding="12,10">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}" Margin="10,0,0,0">
+                                            <TextBlock Text="{Binding Keys}" FontSize="10.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource LiveValueBrush}" />
+                                        </Border>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Action}" FontSize="12.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,2" />
+                                            <TextBlock Text="{Binding Description}" Style="{StaticResource MutedLabelTextStyle}"
+                                                       FontSize="11.5" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <TextBlock Text="GLOBAL WORKBENCH SHORTCUTS" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,10" />
+                    <ItemsControl ItemsSource="{Binding Help.AppShortcuts}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="2" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:ShortcutGuideItem}">
+                                <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,12,10" Padding="12,10">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Right" Style="{StaticResource KbdBadgeBorderStyle}" Margin="10,0,0,0">
+                                            <TextBlock Text="{Binding Keys}" FontSize="10.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource LiveValueBrush}" />
+                                        </Border>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Action}" FontSize="12.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,2" />
+                                            <TextBlock Text="{Binding Description}" Style="{StaticResource MutedLabelTextStyle}"
+                                                       FontSize="11.5" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- Tab 2: EnOcean & EEP -->
+                <StackPanel Visibility="{Binding Help.IsEnOceanGuideSelected, Converter={StaticResource BoolToVis}}">
+                    <DockPanel Margin="0,0,0,12">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="Reconnect CoreService" Style="{StaticResource SubtleActionButtonStyle}"
+                                    Margin="0,0,8,0" Command="{Binding EnOcean.ConnectAndRefreshCommand}" />
+                            <Button Content="Open EnOcean Live" Style="{StaticResource AccentActionButtonStyle}"
+                                    Command="{Binding SelectEnOceanWorkspaceCommand}" />
+                        </StackPanel>
+                        <TextBlock Text="ENOCEAN LIVE WORKBENCH SETUP" Style="{StaticResource SectionHeaderTextStyle}" />
+                    </DockPanel>
+
+                    <ItemsControl ItemsSource="{Binding Help.EnOceanQuickStartSteps}" Margin="0,0,0,16">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="2" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:QuickStartStep}">
+                                <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,12,12">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Border Width="22" Height="22" CornerRadius="11"
+                                                    Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                                    Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding StepNumber}" FontSize="11" FontWeight="Bold" Foreground="#FFFFFF"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource LiveValueBrush}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Description}" Style="{StaticResource MutedLabelTextStyle}"
+                                                   FontSize="12" TextWrapping="Wrap" LineHeight="18" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Border Style="{StaticResource TipCalloutBorderStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Tip: Assigning an EEP Profile" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,4" />
+                            <TextBlock Text="Unlike BLE 0x03DA sensors that self-describe every measurement, classic EnOcean ERP1/ERP2 radio telegrams carry compact bitfields. Select any captured packet row, choose the device's EEP (for example F6-02-01 for a rocker switch or A5-04-01 for temp/humidity) in the Packet &amp; EEP Inspector, and click Apply to bind that Sender ID."
+                                       Style="{StaticResource MutedLabelTextStyle}" FontSize="11.5" TextWrapping="Wrap" LineHeight="17" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Tab 3: Searchable Glossary -->
+                <StackPanel Visibility="{Binding Help.IsGlossarySelected, Converter={StaticResource BoolToVis}}">
+                    <DockPanel Margin="0,0,0,12">
+                        <TextBlock DockPanel.Dock="Right"
+                                   Text="{Binding Help.GlossaryCountSummary, Mode=OneWay}"
+                                   Style="{StaticResource MutedLabelTextStyle}"
+                                   Typography.NumeralAlignment="Tabular"
+                                   FontSize="11.5" VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal">
+                            <Grid Width="300">
+                                <TextBox Height="30" FontSize="12" Padding="9,0,28,0"
+                                         VerticalContentAlignment="Center"
+                                         Text="{Binding Help.GlossarySearchText, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock Text="Search terms (e.g. RSSI, EEP, 0x03DA, ESP3)…"
+                                           IsHitTestVisible="False" FontSize="11.5" Margin="10,0,0,0"
+                                           VerticalAlignment="Center" Foreground="{DynamicResource MutedLabelBrush}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Help.HasGlossarySearchText}" Value="False">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <Button Content="✕" HorizontalAlignment="Right"
+                                        Style="{StaticResource CompactToolbarButtonStyle}"
+                                        Width="24" Height="24" Padding="0" Margin="0,0,3,0"
+                                        Command="{Binding Help.ClearGlossarySearchCommand}"
+                                        Visibility="{Binding Help.HasGlossarySearchText, Converter={StaticResource BoolToVis}}" />
+                            </Grid>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <ItemsControl ItemsSource="{Binding Help.FilteredGlossary}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:GlossaryTerm}">
+                                <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Border DockPanel.Dock="Right" CornerRadius="4" Padding="7,2"
+                                                    Background="{DynamicResource AccentSoftSurfaceBrush}">
+                                                <TextBlock Text="{Binding Category}" FontSize="10" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource AccentFillColorDefaultBrush}" />
+                                            </Border>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Term}" FontSize="14" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,10,0" />
+                                                <TextBlock Text="{Binding Summary}" FontSize="12"
+                                                           Foreground="{DynamicResource MutedLabelBrush}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding Details}" FontSize="12"
+                                                   Foreground="{DynamicResource LiveValueBrush}"
+                                                   TextWrapping="Wrap" LineHeight="17" Margin="0,2,0,4" />
+                                        <TextBlock FontSize="11" Foreground="{DynamicResource MutedLabelBrush}" TextWrapping="Wrap">
+                                            <Run Text="Example: " FontWeight="SemiBold" />
+                                            <Run Text="{Binding Example, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- Tab 4: Troubleshooting -->
+                <StackPanel Visibility="{Binding Help.IsTroubleshootingSelected, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="COMMON QUESTIONS &amp; FIXES" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,10" />
+                    <ItemsControl ItemsSource="{Binding Help.TroubleshootingItems}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type vm:TroubleshootingEntry}">
+                                <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Problem}" FontSize="13.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,4" />
+                                        <TextBlock FontSize="12" Foreground="{DynamicResource MutedLabelBrush}"
+                                                   TextWrapping="Wrap" Margin="0,0,0,5">
+                                            <Run Text="Why: " FontWeight="SemiBold" Foreground="{DynamicResource LiveValueBrush}" />
+                                            <Run Text="{Binding Cause, Mode=OneWay}" />
+                                        </TextBlock>
+                                        <TextBlock FontSize="12" Foreground="{DynamicResource LiveSyncDotBrush}"
+                                                   TextWrapping="Wrap">
+                                            <Run Text="Fix: " FontWeight="SemiBold" />
+                                            <Run Text="{Binding Solution, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>
+

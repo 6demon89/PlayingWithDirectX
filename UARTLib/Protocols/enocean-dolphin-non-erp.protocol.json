@@ -1,0 +1,1252 @@
+{
+  "schemaVersion": "1.0",
+  "id": "enocean-dolphin-non-erp",
+  "name": "EnOcean Dolphin & Non-ERP (ESP3)",
+  "version": "1.0.0",
+  "vendor": "EnOcean GmbH",
+  "description": "Complete EnOcean Dolphin ESP3 & Non-ERP protocol definition covering all 16 FTDI UART bridges, 12 Dolphin transceiver families, 44 Common Commands, 8 Smart Ack commands, Remote Management, Config, and 2.4 GHz / IEEE 802.15.4 non-ERP framing without ERP1/ERP2.",
+  "tags": [
+    "enocean",
+    "esp3",
+    "dolphin",
+    "non-erp"
+  ],
+  "hardware": {
+    "vendorIdTokens": [
+      "VID_0403"
+    ],
+    "productIdTokens": [],
+    "supportedFtdiChips": [
+      "FT_DEVICE_232R",
+      "FT_DEVICE_X_SERIES",
+      "FT_DEVICE_2232",
+      "FT_DEVICE_2232H",
+      "FT_DEVICE_232H",
+      "FT_DEVICE_4232H",
+      "FT_DEVICE_BM",
+      "FT_DEVICE_AM",
+      "FT_DEVICE_232HP",
+      "FT_DEVICE_2232HP",
+      "FT_DEVICE_4232HP",
+      "FT_DEVICE_233HP",
+      "FT_DEVICE_2233HP",
+      "FT_DEVICE_4233HP",
+      "FT_DEVICE_2232HA",
+      "FT_DEVICE_4232HA"
+    ],
+    "descriptionContainsAny": [],
+    "descriptionExcludes": [],
+    "serialPrefixes": []
+  },
+  "communication": {
+    "uart": {
+      "baudRate": 57600,
+      "dataBits": 8,
+      "stopBits": 1,
+      "parity": "None",
+      "flowControl": "None",
+      "xonChar": 17,
+      "xoffChar": 19,
+      "latencyMs": 2,
+      "readTimeoutMs": 200,
+      "writeTimeoutMs": 200,
+      "probeTimeoutMs": 600,
+      "defaultCommandTimeoutMs": 1000,
+      "probeRetries": 2,
+      "pollIntervalMs": 1
+    },
+    "framing": {
+      "mode": "SyncLengthCrc",
+      "syncBytesHex": "55",
+      "headerLength": 4,
+      "dataLengthField": {
+        "offset": 0,
+        "length": 2,
+        "endianness": "big"
+      },
+      "optionalLengthField": {
+        "offset": 2,
+        "length": 1,
+        "endianness": "big"
+      },
+      "packetTypeField": {
+        "offset": 3,
+        "length": 1,
+        "endianness": "big"
+      },
+      "headerChecksum": {
+        "algorithm": "Crc8",
+        "polynomialHex": "07",
+        "initHex": "00",
+        "xorOutHex": "00",
+        "reflectIn": false,
+        "reflectOut": false
+      },
+      "dataChecksum": {
+        "algorithm": "Crc8",
+        "polynomialHex": "07",
+        "initHex": "00",
+        "xorOutHex": "00",
+        "reflectIn": false,
+        "reflectOut": false
+      },
+      "requireNonZeroPayload": true,
+      "resyncOnHeaderChecksumError": true,
+      "maxPayloadLength": 65535,
+      "responsePacketType": 2,
+      "responseMatchMode": "PacketType"
+    }
+  },
+  "lookups": {
+    "packetTypes": {
+      "0x02": "Response",
+      "0x03": "RadioSubTel",
+      "0x04": "Event",
+      "0x05": "CommonCommand",
+      "0x06": "SmartAckCommand",
+      "0x07": "RemoteManCommand",
+      "0x09": "RadioMessage",
+      "0x0B": "ConfigCommand",
+      "0x0C": "CommandAccepted",
+      "0x10": "Radio802154",
+      "0x11": "Command24"
+    },
+    "returnCodes": {
+      "0x00": "Ok",
+      "0x01": "Error",
+      "0x02": "NotSupported",
+      "0x03": "WrongParam",
+      "0x04": "OperationDenied",
+      "0x05": "LockSet",
+      "0x06": "BufferTooSmall",
+      "0x07": "NoFreeBuffer"
+    },
+    "frequencyCodes": {
+      "0x00": "315 MHz",
+      "0x01": "868.3 MHz",
+      "0x02": "902.875 MHz",
+      "0x03": "925 MHz",
+      "0x04": "928 MHz",
+      "0x20": "2.4 GHz"
+    },
+    "protocolCodes": {
+      "0x00": "ERP1",
+      "0x01": "ERP2",
+      "0x10": "802.15.4",
+      "0x20": "Bluetooth",
+      "0x30": "Long Range"
+    },
+    "commonCommands": {
+      "0x01": "CO_WR_SLEEP",
+      "0x02": "CO_WR_RESET",
+      "0x03": "CO_RD_VERSION",
+      "0x04": "CO_RD_SYS_LOG",
+      "0x05": "CO_WR_SYS_LOG",
+      "0x06": "CO_WR_BIST",
+      "0x07": "CO_WR_IDBASE",
+      "0x08": "CO_RD_IDBASE",
+      "0x09": "CO_WR_REPEATER",
+      "0x0A": "CO_RD_REPEATER",
+      "0x0B": "CO_WR_FILTER_ADD",
+      "0x0C": "CO_WR_FILTER_DEL",
+      "0x0D": "CO_WR_FILTER_DEL_ALL",
+      "0x0E": "CO_WR_FILTER_ENABLE",
+      "0x0F": "CO_RD_FILTER",
+      "0x10": "CO_WR_WAIT_MATURITY",
+      "0x11": "CO_WR_SUBTEL",
+      "0x12": "CO_WR_MEM",
+      "0x13": "CO_RD_MEM",
+      "0x14": "CO_RD_MEM_ADDRESS",
+      "0x15": "CO_RD_SECURITY",
+      "0x16": "CO_WR_SECURITY",
+      "0x17": "CO_WR_LEARNMODE",
+      "0x18": "CO_RD_LEARNMODE",
+      "0x19": "CO_WR_SECUREDEVICE_ADD",
+      "0x1A": "CO_WR_SECUREDEVICE_DEL",
+      "0x1B": "CO_RD_SECUREDEVICE_BY_INDEX",
+      "0x1C": "CO_WR_MODE",
+      "0x1D": "CO_RD_NUMSECUREDEVICES",
+      "0x1E": "CO_RD_SECUREDEVICE_BY_ID",
+      "0x1F": "CO_WR_SECUREDEVICE_ADD_PSK",
+      "0x20": "CO_WR_SECUREDEVICE_SENDTEACHIN",
+      "0x21": "CO_WR_TEMPORARY_RLC_WINDOW",
+      "0x22": "CO_RD_SECUREDEVICE_PSK",
+      "0x23": "CO_RD_DUTYCYCLE_LIMIT",
+      "0x24": "CO_SET_BAUDRATE",
+      "0x25": "CO_RD_FREQUENCY_INFO",
+      "0x27": "CO_RD_STEP_CODE",
+      "0x2E": "CO_WR_REMAN_CODE",
+      "0x2F": "CO_WR_STARTUP_DELAY",
+      "0x30": "CO_WR_REMAN_REPEATING",
+      "0x31": "CO_RD_REMAN_REPEATING",
+      "0x32": "CO_SET_NOISETHRESHOLD",
+      "0x33": "CO_GET_NOISETHRESHOLD"
+    },
+    "eventCodes": {
+      "0x01": "SA_RECLAIM_NOT_SUCCESSFUL",
+      "0x02": "SA_CONFIRM_LEARN",
+      "0x03": "SA_LEARN_ACK",
+      "0x04": "CO_READY",
+      "0x05": "CO_EVENT_SECUREDEVICES",
+      "0x06": "CO_DUTYCYCLE_LIMIT",
+      "0x07": "CO_TRANSMIT_FAILED",
+      "0x08": "CO_TX_DONE",
+      "0x09": "CO_LEARN_MODE_DISABLED"
+    },
+    "smartAckCommands": {
+      "0x01": "SA_WR_LEARNMODE",
+      "0x02": "SA_RD_LEARNMODE",
+      "0x03": "SA_WR_LEARNCONFIRM",
+      "0x04": "SA_WR_CLIENTLEARNRQ",
+      "0x05": "SA_WR_RESET",
+      "0x06": "SA_RD_LEARNEDCLIENTS",
+      "0x07": "SA_WR_RECLAIMS",
+      "0x08": "SA_WR_POSTMASTER"
+    },
+    "filterTypes": {
+      "0x00": "DeviceId",
+      "0x01": "RORG",
+      "0x02": "dBm",
+      "0x03": "DestinationId"
+    },
+    "filterKinds": {
+      "0x00": "BlockRadio",
+      "0x40": "BlockRepeating",
+      "0x80": "ApplyRadio",
+      "0xC0": "ApplyRepeating"
+    },
+    "baudRateCodes": {
+      "0x00": "57600",
+      "0x01": "115200",
+      "0x02": "230400",
+      "0x03": "460800"
+    },
+    "command24Codes": {
+      "0x01": "SET_CHANNEL",
+      "0x02": "GET_CHANNEL"
+    }
+  },
+  "identification": {
+    "requireProbeSuccess": true,
+    "probes": [
+      {
+        "id": "read_version",
+        "description": "Read Dolphin firmware version, API version, EURID, chip version, and application description (CO_RD_VERSION 0x03).",
+        "commandId": "co_rd_version",
+        "packetType": 5,
+        "dataHex": "03",
+        "required": true,
+        "expectedResponse": {
+          "packetType": 2,
+          "minDataLength": 33,
+          "matchBytes": [
+            {
+              "source": "data",
+              "offset": 0,
+              "valueHex": "00"
+            }
+          ]
+        },
+        "extractFields": [
+          { "name": "AppVersion", "source": "data", "byteOffset": 1, "byteLength": 4, "encoding": "version4" },
+          { "name": "ApiVersion", "source": "data", "byteOffset": 5, "byteLength": 4, "encoding": "version4" },
+          { "name": "EurID", "source": "data", "byteOffset": 9, "byteLength": 4, "encoding": "hex" },
+          { "name": "ChipVersion", "source": "data", "byteOffset": 13, "byteLength": 4, "encoding": "version4" },
+          { "name": "AppDescription", "source": "data", "byteOffset": 17, "byteLength": 16, "encoding": "ascii" }
+        ]
+      },
+      {
+        "id": "read_frequency",
+        "description": "Read Dolphin RF frequency band and active protocol (CO_RD_FREQUENCY_INFO 0x25).",
+        "commandId": "co_rd_frequency_info",
+        "packetType": 5,
+        "dataHex": "25",
+        "required": false,
+        "retries": 1,
+        "expectedResponse": {
+          "packetType": 2,
+          "minDataLength": 3,
+          "matchBytes": [
+            {
+              "source": "data",
+              "offset": 0,
+              "valueHex": "00"
+            }
+          ]
+        },
+        "extractFields": [
+          { "name": "Frequency", "source": "data", "byteOffset": 1, "byteLength": 1, "encoding": "enum", "lookupTable": "frequencyCodes" },
+          { "name": "Protocol", "source": "data", "byteOffset": 2, "byteLength": 1, "encoding": "enum", "lookupTable": "protocolCodes" }
+        ]
+      },
+      {
+        "id": "read_idbase",
+        "description": "Read transceiver Base ID and remaining write cycles (CO_RD_IDBASE 0x08).",
+        "commandId": "co_rd_idbase",
+        "packetType": 5,
+        "dataHex": "08",
+        "required": false,
+        "retries": 1,
+        "expectedResponse": {
+          "packetType": 2,
+          "minDataLength": 5,
+          "matchBytes": [
+            {
+              "source": "data",
+              "offset": 0,
+              "valueHex": "00"
+            }
+          ]
+        },
+        "extractFields": [
+          { "name": "BaseId", "source": "data", "byteOffset": 1, "byteLength": 4, "encoding": "hex" },
+          { "name": "RemainingBaseIdWrites", "source": "optional", "byteOffset": 0, "byteLength": 1, "encoding": "uint" }
+        ]
+      }
+    ],
+    "defaults": {
+      "Protocol": "ESP3",
+      "Frequency": "Unknown"
+    },
+    "appNameTemplate": "{AppDescription} {Frequency} {Protocol}",
+    "deviceFamilies": [
+      {
+        "familyId": "Usb515",
+        "displayName": "USB 515",
+        "description": "EnOcean USB 515 (868.3 MHz Dolphin TCM 515 transceiver)",
+        "combinedTextContainsAny": [ "USB 515", "USB515" ],
+        "supportedProtocols": [ "ESP3", "802.15.4", "Long Range" ]
+      },
+      {
+        "familyId": "Usb500U",
+        "displayName": "USB 500U",
+        "description": "EnOcean USB 500U (902.875 MHz Dolphin transceiver)",
+        "combinedTextContainsAny": [ "USB 500U", "USB500U" ],
+        "supportedProtocols": [ "ESP3", "802.15.4" ]
+      },
+      {
+        "familyId": "Usb400J",
+        "displayName": "USB 400J",
+        "description": "EnOcean USB 400J (928 MHz Japan Dolphin transceiver)",
+        "combinedTextContainsAny": [ "USB 400J", "USB400J" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb310",
+        "displayName": "USB 310",
+        "description": "EnOcean USB 310 (TCM 310 transceiver stick)",
+        "combinedTextContainsAny": [ "USB 310", "USB310" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb300Db",
+        "displayName": "USB 300DB",
+        "description": "EnOcean USB 300DB Dolphin debug/bridge dongle",
+        "combinedTextContainsAny": [ "USB 300DB", "USB300DB" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb300U",
+        "displayName": "USB 300U",
+        "description": "EnOcean USB 300U (902.875 MHz Dolphin transceiver)",
+        "combinedTextContainsAny": [ "USB 300U", "USB300U" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb300C",
+        "displayName": "USB 300C",
+        "description": "EnOcean USB 300C (315 MHz Dolphin transceiver)",
+        "combinedTextContainsAny": [ "USB 300C", "USB300C" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb300",
+        "displayName": "USB 300",
+        "description": "EnOcean USB 300 (868.3 MHz Dolphin transceiver)",
+        "combinedTextContainsAny": [ "USB 300", "USB300" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Eop350",
+        "displayName": "EOP 350 / EDK 350",
+        "description": "EnOcean Dolphin Programmer / Development Kit (FT2232H)",
+        "combinedTextContainsAny": [ "EOP 350", "EOP350", "EDK" ],
+        "supportedProtocols": [ "ESP3", "802.15.4" ]
+      },
+      {
+        "familyId": "Tcm515",
+        "displayName": "TCM 515",
+        "description": "EnOcean TCM 515 Dolphin module",
+        "combinedTextContainsAny": [ "TCM515", "TCM 515" ],
+        "supportedProtocols": [ "ESP3", "802.15.4" ]
+      },
+      {
+        "familyId": "Tcm310",
+        "displayName": "TCM 310",
+        "description": "EnOcean TCM 310 Dolphin module",
+        "combinedTextContainsAny": [ "TCM310", "TCM 310" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb400J",
+        "displayName": "USB 400J (Frequency Match)",
+        "frequencyContainsAny": [ "928", "925" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb500U",
+        "displayName": "USB 500U (Frequency+ERP2 Match)",
+        "frequencyContainsAny": [ "902" ],
+        "protocolEquals": "ERP2",
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb300U",
+        "displayName": "USB 300U (Frequency Match)",
+        "frequencyContainsAny": [ "902" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb300C",
+        "displayName": "USB 300C (Frequency Match)",
+        "frequencyContainsAny": [ "315" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb515",
+        "displayName": "USB 515 (Frequency+ERP2 Match)",
+        "frequencyContainsAny": [ "868" ],
+        "protocolEquals": "ERP2",
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "Usb300",
+        "displayName": "USB 300 (Frequency Match)",
+        "frequencyContainsAny": [ "868" ],
+        "supportedProtocols": [ "ESP3" ]
+      },
+      {
+        "familyId": "GenericEsp3",
+        "displayName": "Generic Dolphin ESP3",
+        "requireNonEmptyAppDescription": true,
+        "supportedProtocols": [ "ESP3", "802.15.4" ]
+      }
+    ]
+  },
+  "commands": [
+    {
+      "id": "co_rd_version",
+      "name": "CO_RD_VERSION",
+      "category": "Device Info & Diagnostics",
+      "description": "Read device SW/API/Chip version, EURID and application description.",
+      "packetType": 5,
+      "commandCodeHex": "03",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_idbase",
+      "name": "CO_RD_IDBASE",
+      "category": "Device Info & Diagnostics",
+      "description": "Read transceiver Base ID (4 bytes) and remaining write cycles.",
+      "packetType": 5,
+      "commandCodeHex": "08",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_frequency_info",
+      "name": "CO_RD_FREQUENCY_INFO",
+      "category": "Device Info & Diagnostics",
+      "description": "Read RF frequency band (315/868/902/928 MHz or 2.4 GHz) and active protocol.",
+      "packetType": 5,
+      "commandCodeHex": "25",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_dutycycle_limit",
+      "name": "CO_RD_DUTYCYCLE_LIMIT",
+      "category": "Device Info & Diagnostics",
+      "description": "Read duty cycle availability percentage, slot count, and slot period.",
+      "packetType": 5,
+      "commandCodeHex": "23",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_step_code",
+      "name": "CO_RD_STEP_CODE",
+      "category": "Device Info & Diagnostics",
+      "description": "Read silicon hardware step code and revision.",
+      "packetType": 5,
+      "commandCodeHex": "27",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_sys_log",
+      "name": "CO_RD_SYS_LOG",
+      "category": "Device Info & Diagnostics",
+      "description": "Read Dolphin API and firmware system log counters.",
+      "packetType": 5,
+      "commandCodeHex": "04",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_sys_log",
+      "name": "CO_WR_SYS_LOG",
+      "category": "Device Info & Diagnostics",
+      "description": "Reset system log counters.",
+      "packetType": 5,
+      "commandCodeHex": "05",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_bist",
+      "name": "CO_WR_BIST",
+      "category": "Device Info & Diagnostics",
+      "description": "Execute Built-In Self Test (BIST) on Dolphin transceiver.",
+      "packetType": 5,
+      "commandCodeHex": "06",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_reset",
+      "name": "CO_WR_RESET",
+      "category": "Device Info & Diagnostics",
+      "description": "Reset the Dolphin transceiver.",
+      "packetType": 5,
+      "commandCodeHex": "02",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_sleep",
+      "name": "CO_WR_SLEEP",
+      "category": "Power & UART Config",
+      "description": "Enter deep sleep mode for a 4-byte period in 10 ms units (big-endian).",
+      "packetType": 5,
+      "commandCodeHex": "01",
+      "defaultParametersHex": "00000064",
+      "parameters": [
+        { "name": "Period (x10ms)", "description": "4-byte big-endian sleep duration in 10ms ticks", "type": "hex", "byteLength": 4, "defaultValue": "00000064", "required": true }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_startup_delay",
+      "name": "CO_WR_STARTUP_DELAY",
+      "category": "Power & UART Config",
+      "description": "Set startup delay after power-on reset (1 byte).",
+      "packetType": 5,
+      "commandCodeHex": "2F",
+      "defaultParametersHex": "00",
+      "parameters": [
+        { "name": "Startup Delay", "description": "1-byte startup delay setting", "type": "uint8", "byteLength": 1, "defaultValue": "00", "required": true }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_set_baudrate",
+      "name": "CO_SET_BAUDRATE",
+      "category": "Power & UART Config",
+      "description": "Set UART baudrate (00=57600, 01=115200, 02=230400, 03=460800).",
+      "packetType": 5,
+      "commandCodeHex": "24",
+      "defaultParametersHex": "00",
+      "parameters": [
+        {
+          "name": "Baudrate",
+          "description": "Target UART baudrate code",
+          "type": "enum",
+          "byteLength": 1,
+          "defaultValue": "00",
+          "required": true,
+          "options": { "00": "57600 bps", "01": "115200 bps", "02": "230400 bps", "03": "460800 bps" }
+        }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_idbase",
+      "name": "CO_WR_IDBASE",
+      "category": "Radio & Repeater",
+      "description": "Write 4-byte Base ID (limited OTP/flash write cycles).",
+      "packetType": 5,
+      "commandCodeHex": "07",
+      "defaultParametersHex": "FF800000",
+      "parameters": [
+        { "name": "Base ID", "description": "4-byte Base ID in range FF800000..FFFFFF80", "type": "hex", "byteLength": 4, "defaultValue": "FF800000", "required": true }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_repeater",
+      "name": "CO_RD_REPEATER",
+      "category": "Radio & Repeater",
+      "description": "Read repeater enable state and repeating level.",
+      "packetType": 5,
+      "commandCodeHex": "0A",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_repeater",
+      "name": "CO_WR_REPEATER",
+      "category": "Radio & Repeater",
+      "description": "Configure repeater enable (00=Off, 01=On) and level (00=Off, 01=1-Level, 02=2-Level).",
+      "packetType": 5,
+      "commandCodeHex": "09",
+      "defaultParametersHex": "0101",
+      "parameters": [
+        { "name": "Enable", "description": "Repeater enable state", "type": "enum", "byteLength": 1, "defaultValue": "01", "options": { "00": "Disabled", "01": "Enabled" } },
+        { "name": "Level", "description": "Repeater hop level", "type": "enum", "byteLength": 1, "defaultValue": "01", "options": { "00": "Off", "01": "1-Level", "02": "2-Level" } }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_wait_maturity",
+      "name": "CO_WR_WAIT_MATURITY",
+      "category": "Radio & Repeater",
+      "description": "Configure waiting until end of maturity time before forwarding telegrams (00=Off, 01=On).",
+      "packetType": 5,
+      "commandCodeHex": "10",
+      "defaultParametersHex": "01",
+      "parameters": [
+        { "name": "Enable", "description": "Wait for maturity", "type": "enum", "byteLength": 1, "defaultValue": "01", "options": { "00": "Disabled", "01": "Enabled" } }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_subtel",
+      "name": "CO_WR_SUBTEL",
+      "category": "Radio & Repeater",
+      "description": "Enable or disable forwarding of individual subtelegrams (00=Off, 01=On).",
+      "packetType": 5,
+      "commandCodeHex": "11",
+      "defaultParametersHex": "01",
+      "parameters": [
+        { "name": "Enable", "description": "Subtelegram forwarding", "type": "enum", "byteLength": 1, "defaultValue": "01", "options": { "00": "Disabled", "01": "Enabled" } }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_mode",
+      "name": "CO_WR_MODE",
+      "category": "Radio & Repeater",
+      "description": "Set transceiver RF compatibility mode (00=Mode 0 / Standard, 01=Mode 1 / Extended).",
+      "packetType": 5,
+      "commandCodeHex": "1C",
+      "defaultParametersHex": "00",
+      "parameters": [
+        { "name": "Mode", "description": "Transceiver mode byte", "type": "enum", "byteLength": 1, "defaultValue": "00", "options": { "00": "Mode 0 (Standard)", "01": "Mode 1 (Extended)" } }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_get_noisethreshold",
+      "name": "CO_GET_NOISETHRESHOLD",
+      "category": "Radio & Repeater",
+      "description": "Read current RSSI noise threshold.",
+      "packetType": 5,
+      "commandCodeHex": "33",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_set_noisethreshold",
+      "name": "CO_SET_NOISETHRESHOLD",
+      "category": "Radio & Repeater",
+      "description": "Set RSSI noise threshold level (1 byte).",
+      "packetType": 5,
+      "commandCodeHex": "32",
+      "defaultParametersHex": "2E",
+      "parameters": [
+        { "name": "Threshold", "description": "RSSI noise threshold byte", "type": "hex", "byteLength": 1, "defaultValue": "2E", "required": true }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_filter",
+      "name": "CO_RD_FILTER",
+      "category": "Filtering",
+      "description": "Read all active filter entries from the transceiver.",
+      "packetType": 5,
+      "commandCodeHex": "0F",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_filter_add",
+      "name": "CO_WR_FILTER_ADD",
+      "category": "Filtering",
+      "description": "Add filter rule: type[1] + value[4] + kind[1].",
+      "packetType": 5,
+      "commandCodeHex": "0B",
+      "defaultParametersHex": "000102030480",
+      "parameters": [
+        { "name": "Filter Type", "type": "enum", "byteLength": 1, "defaultValue": "00", "options": { "00": "Device ID", "01": "RORG", "02": "dBm", "03": "Destination ID" } },
+        { "name": "Filter Value", "type": "hex", "byteLength": 4, "defaultValue": "01020304", "required": true },
+        { "name": "Filter Kind", "type": "enum", "byteLength": 1, "defaultValue": "80", "options": { "00": "Block Radio", "80": "Apply Radio", "40": "Block Repeating", "C0": "Apply Repeating" } }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_filter_del",
+      "name": "CO_WR_FILTER_DEL",
+      "category": "Filtering",
+      "description": "Delete filter rule: type[1] + value[4].",
+      "packetType": 5,
+      "commandCodeHex": "0C",
+      "defaultParametersHex": "0001020304",
+      "parameters": [
+        { "name": "Filter Type", "type": "enum", "byteLength": 1, "defaultValue": "00", "options": { "00": "Device ID", "01": "RORG", "02": "dBm", "03": "Destination ID" } },
+        { "name": "Filter Value", "type": "hex", "byteLength": 4, "defaultValue": "01020304", "required": true }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_filter_del_all",
+      "name": "CO_WR_FILTER_DEL_ALL",
+      "category": "Filtering",
+      "description": "Delete all configured filters.",
+      "packetType": 5,
+      "commandCodeHex": "0D",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_filter_enable",
+      "name": "CO_WR_FILTER_ENABLE",
+      "category": "Filtering",
+      "description": "Enable/disable filters and set logical operator (onOff[1] + operator[1]).",
+      "packetType": 5,
+      "commandCodeHex": "0E",
+      "defaultParametersHex": "0100",
+      "parameters": [
+        { "name": "Enable", "type": "enum", "byteLength": 1, "defaultValue": "01", "options": { "00": "Disable", "01": "Enable" } },
+        { "name": "Operator", "type": "enum", "byteLength": 1, "defaultValue": "00", "options": { "00": "OR", "01": "AND" } }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_mem",
+      "name": "CO_WR_MEM",
+      "category": "Memory & Configuration",
+      "description": "Write bytes to Dolphin transceiver memory (memType[1] + address[4] + data[N]).",
+      "packetType": 5,
+      "commandCodeHex": "12",
+      "defaultParametersHex": "000000000000",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_mem",
+      "name": "CO_RD_MEM",
+      "category": "Memory & Configuration",
+      "description": "Read bytes from Dolphin transceiver memory (memType[1] + address[4] + length[2]).",
+      "packetType": 5,
+      "commandCodeHex": "13",
+      "defaultParametersHex": "00000000000010",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_mem_address",
+      "name": "CO_RD_MEM_ADDRESS",
+      "category": "Memory & Configuration",
+      "description": "Read start address and length of a memory area (area[1]).",
+      "packetType": 5,
+      "commandCodeHex": "14",
+      "defaultParametersHex": "00",
+      "parameters": [
+        { "name": "Memory Area", "type": "enum", "byteLength": 1, "defaultValue": "00", "options": { "00": "Config Area", "01": "Smart Ack Table", "02": "System Error Log" } }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_security",
+      "name": "CO_RD_SECURITY",
+      "category": "Security",
+      "description": "Read legacy security configuration.",
+      "packetType": 5,
+      "commandCodeHex": "15",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_security",
+      "name": "CO_WR_SECURITY",
+      "category": "Security",
+      "description": "Write legacy security configuration (SLF[1] + Key[16] + RLC[4]).",
+      "packetType": 5,
+      "commandCodeHex": "16",
+      "defaultParametersHex": "000000000000000000000000000000000000000000",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_learnmode",
+      "name": "CO_WR_LEARNMODE",
+      "category": "Security",
+      "description": "Enable/disable security learn mode (enable[1] + timeout[4] + channel[1]).",
+      "packetType": 5,
+      "commandCodeHex": "17",
+      "defaultParametersHex": "010000EA6000",
+      "parameters": [
+        { "name": "Enable", "type": "enum", "byteLength": 1, "defaultValue": "01", "options": { "00": "Disable", "01": "Enable" } },
+        { "name": "Timeout (ms)", "type": "hex", "byteLength": 4, "defaultValue": "0000EA60" },
+        { "name": "Channel", "type": "hex", "byteLength": 1, "defaultValue": "00" }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_learnmode",
+      "name": "CO_RD_LEARNMODE",
+      "category": "Security",
+      "description": "Read current security learn mode state.",
+      "packetType": 5,
+      "commandCodeHex": "18",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_securedevice_add",
+      "name": "CO_WR_SECUREDEVICE_ADD",
+      "category": "Security",
+      "description": "Add a secure device entry to the Dolphin security table.",
+      "packetType": 5,
+      "commandCodeHex": "19",
+      "defaultParametersHex": "0001020304000000000000000000000000000000000000",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_securedevice_del",
+      "name": "CO_WR_SECUREDEVICE_DEL",
+      "category": "Security",
+      "description": "Delete a secure device entry by 4-byte ID.",
+      "packetType": 5,
+      "commandCodeHex": "1A",
+      "defaultParametersHex": "01020304",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_securedevice_by_index",
+      "name": "CO_RD_SECUREDEVICE_BY_INDEX",
+      "category": "Security",
+      "description": "Read secure device entry by table index (index[1]).",
+      "packetType": 5,
+      "commandCodeHex": "1B",
+      "defaultParametersHex": "00",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_numsecuredevices",
+      "name": "CO_RD_NUMSECUREDEVICES",
+      "category": "Security",
+      "description": "Read total count of taught-in secure devices.",
+      "packetType": 5,
+      "commandCodeHex": "1D",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_securedevice_by_id",
+      "name": "CO_RD_SECUREDEVICE_BY_ID",
+      "category": "Security",
+      "description": "Read secure device entry by 4-byte ID.",
+      "packetType": 5,
+      "commandCodeHex": "1E",
+      "defaultParametersHex": "01020304",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_securedevice_add_psk",
+      "name": "CO_WR_SECUREDEVICE_ADD_PSK",
+      "category": "Security",
+      "description": "Add Pre-Shared Key (PSK) for a secure device (ID[4] + PSK[16]).",
+      "packetType": 5,
+      "commandCodeHex": "1F",
+      "defaultParametersHex": "0102030400000000000000000000000000000000",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_securedevice_sendteachin",
+      "name": "CO_WR_SECUREDEVICE_SENDTEACHIN",
+      "category": "Security",
+      "description": "Send secure teach-in telegram to target device ID.",
+      "packetType": 5,
+      "commandCodeHex": "20",
+      "defaultParametersHex": "01020304",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_temporary_rlc_window",
+      "name": "CO_WR_TEMPORARY_RLC_WINDOW",
+      "category": "Security",
+      "description": "Open temporary Rolling Code (RLC) synchronization window.",
+      "packetType": 5,
+      "commandCodeHex": "21",
+      "defaultParametersHex": "0100000010",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_securedevice_psk",
+      "name": "CO_RD_SECUREDEVICE_PSK",
+      "category": "Security",
+      "description": "Read Pre-Shared Key for a secure device ID (ID[4]).",
+      "packetType": 5,
+      "commandCodeHex": "22",
+      "defaultParametersHex": "01020304",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_reman_code",
+      "name": "CO_WR_REMAN_CODE",
+      "category": "Remote Management",
+      "description": "Write 4-byte Remote Management security code.",
+      "packetType": 5,
+      "commandCodeHex": "2E",
+      "defaultParametersHex": "00000000",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_wr_reman_repeating",
+      "name": "CO_WR_REMAN_REPEATING",
+      "category": "Remote Management",
+      "description": "Enable/disable repeating of Remote Management frames (00=Off, 01=On).",
+      "packetType": 5,
+      "commandCodeHex": "30",
+      "defaultParametersHex": "01",
+      "awaitResponse": true
+    },
+    {
+      "id": "co_rd_reman_repeating",
+      "name": "CO_RD_REMAN_REPEATING",
+      "category": "Remote Management",
+      "description": "Read Remote Management repeating state.",
+      "packetType": 5,
+      "commandCodeHex": "31",
+      "awaitResponse": true
+    },
+    {
+      "id": "sa_wr_learnmode",
+      "name": "SA_WR_LEARNMODE",
+      "category": "Smart Ack",
+      "description": "Set Smart Ack learn mode (enable[1] + extended[1] + timeout[4]).",
+      "packetType": 6,
+      "commandCodeHex": "01",
+      "defaultParametersHex": "01000000EA60",
+      "awaitResponse": true
+    },
+    {
+      "id": "sa_rd_learnmode",
+      "name": "SA_RD_LEARNMODE",
+      "category": "Smart Ack",
+      "description": "Read Smart Ack learn mode state.",
+      "packetType": 6,
+      "commandCodeHex": "02",
+      "awaitResponse": true
+    },
+    {
+      "id": "sa_wr_learnconfirm",
+      "name": "SA_WR_LEARNCONFIRM",
+      "category": "Smart Ack",
+      "description": "Confirm or reject a Smart Ack learn request.",
+      "packetType": 6,
+      "commandCodeHex": "03",
+      "defaultParametersHex": "0000010203040102030400",
+      "awaitResponse": true
+    },
+    {
+      "id": "sa_wr_clientlearnrq",
+      "name": "SA_WR_CLIENTLEARNRQ",
+      "category": "Smart Ack",
+      "description": "Trigger Smart Ack client learn request.",
+      "packetType": 6,
+      "commandCodeHex": "04",
+      "defaultParametersHex": "000B00010203",
+      "awaitResponse": true
+    },
+    {
+      "id": "sa_wr_reset",
+      "name": "SA_WR_RESET",
+      "category": "Smart Ack",
+      "description": "Reset Smart Ack mailbox and client table for a client ID.",
+      "packetType": 6,
+      "commandCodeHex": "05",
+      "defaultParametersHex": "01020304",
+      "awaitResponse": true
+    },
+    {
+      "id": "sa_rd_learnedclients",
+      "name": "SA_RD_LEARNEDCLIENTS",
+      "category": "Smart Ack",
+      "description": "Read list of learned Smart Ack mailbox clients.",
+      "packetType": 6,
+      "commandCodeHex": "06",
+      "awaitResponse": true
+    },
+    {
+      "id": "sa_wr_reclaims",
+      "name": "SA_WR_RECLAIMS",
+      "category": "Smart Ack",
+      "description": "Configure Smart Ack reclaim count.",
+      "packetType": 6,
+      "commandCodeHex": "07",
+      "defaultParametersHex": "03",
+      "awaitResponse": true
+    },
+    {
+      "id": "sa_wr_postmaster",
+      "name": "SA_WR_POSTMASTER",
+      "category": "Smart Ack",
+      "description": "Enable/disable Smart Ack postmaster mailbox capacity.",
+      "packetType": 6,
+      "commandCodeHex": "08",
+      "defaultParametersHex": "04",
+      "awaitResponse": true
+    },
+    {
+      "id": "reman_ping",
+      "name": "REMAN_COMMAND",
+      "category": "Remote Management",
+      "description": "Send Remote Management command (Fn[2] + Mfr[2] + MsgData + Optional[Dest(4)+Src(4)+dBm(1)+Delay(1)]).",
+      "packetType": 7,
+      "defaultParametersHex": "0001000B",
+      "defaultOptionalDataHex": "FFFFFFFF00000000FF00",
+      "awaitResponse": true
+    },
+    {
+      "id": "config_command",
+      "name": "CONFIG_COMMAND",
+      "category": "2.4 GHz & Non-ERP",
+      "description": "Send ESP3 Config Command (PacketType 0x0B) for Dolphin non-ERP configuration.",
+      "packetType": 11,
+      "defaultParametersHex": "00",
+      "awaitResponse": true
+    },
+    {
+      "id": "radio_802154_tx",
+      "name": "RADIO_802_15_4_TX",
+      "category": "2.4 GHz & Non-ERP",
+      "description": "Transmit raw IEEE 802.15.4 MPDU frame (PacketType 0x10) on 2.4 GHz Dolphin devices.",
+      "packetType": 16,
+      "defaultParametersHex": "418801CAFEFFFF01020304",
+      "defaultOptionalDataHex": "FF",
+      "awaitResponse": true
+    },
+    {
+      "id": "command24_set_channel",
+      "name": "COMMAND_2_4_SET_CHANNEL",
+      "category": "2.4 GHz & Non-ERP",
+      "description": "Set IEEE 802.15.4 RF channel (11..26 -> 0x0B..0x1A) via PacketType 0x11.",
+      "packetType": 17,
+      "commandCodeHex": "01",
+      "defaultParametersHex": "0B",
+      "parameters": [
+        { "name": "Channel (11..26)", "type": "uint8", "byteLength": 1, "defaultValue": "0B", "required": true }
+      ],
+      "awaitResponse": true
+    },
+    {
+      "id": "command24_get_channel",
+      "name": "COMMAND_2_4_GET_CHANNEL",
+      "category": "2.4 GHz & Non-ERP",
+      "description": "Read active IEEE 802.15.4 RF channel via PacketType 0x11.",
+      "packetType": 17,
+      "commandCodeHex": "02",
+      "awaitResponse": true
+    }
+  ],
+  "packets": [
+    {
+      "id": "resp_version",
+      "name": "CO_RD_VERSION Response",
+      "direction": "RX",
+      "priority": 100,
+      "match": {
+        "packetType": 2,
+        "minDataLength": 33,
+        "matchBytes": [ { "source": "data", "offset": 0, "valueHex": "00" } ]
+      },
+      "fields": [
+        { "name": "ReturnCode", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "returnCodes", "role": "returnCode" },
+        { "name": "AppVersion", "source": "data", "byteOffset": 1, "byteLength": 4, "encoding": "version4" },
+        { "name": "ApiVersion", "source": "data", "byteOffset": 5, "byteLength": 4, "encoding": "version4" },
+        { "name": "EurID", "source": "data", "byteOffset": 9, "byteLength": 4, "encoding": "hex", "role": "sender" },
+        { "name": "ChipVersion", "source": "data", "byteOffset": 13, "byteLength": 4, "encoding": "version4" },
+        { "name": "AppDescription", "source": "data", "byteOffset": 17, "byteLength": 16, "encoding": "ascii" }
+      ],
+      "summaryTemplate": "RET_OK · Version {AppVersion} · EURID {EurID} · {AppDescription}"
+    },
+    {
+      "id": "resp_idbase",
+      "name": "CO_RD_IDBASE Response",
+      "direction": "RX",
+      "priority": 95,
+      "match": {
+        "packetType": 2,
+        "exactDataLength": 5,
+        "exactOptionalLength": 1,
+        "matchBytes": [ { "source": "data", "offset": 0, "valueHex": "00" } ]
+      },
+      "fields": [
+        { "name": "ReturnCode", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "returnCodes", "role": "returnCode" },
+        { "name": "BaseId", "source": "data", "byteOffset": 1, "byteLength": 4, "encoding": "hex", "role": "sender" },
+        { "name": "WritesLeft", "source": "optional", "byteOffset": 0, "byteLength": 1, "encoding": "uint" }
+      ],
+      "summaryTemplate": "RET_OK · BaseID {BaseId} ({WritesLeft} writes left)"
+    },
+    {
+      "id": "resp_dutycycle",
+      "name": "CO_RD_DUTYCYCLE_LIMIT Response",
+      "direction": "RX",
+      "priority": 90,
+      "match": {
+        "packetType": 2,
+        "exactDataLength": 7,
+        "matchBytes": [ { "source": "data", "offset": 0, "valueHex": "00" } ]
+      },
+      "fields": [
+        { "name": "ReturnCode", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "returnCodes", "role": "returnCode" },
+        { "name": "Available", "source": "data", "byteOffset": 1, "byteLength": 1, "encoding": "uint", "unit": "%" },
+        { "name": "Slots", "source": "data", "byteOffset": 2, "byteLength": 1, "encoding": "uint" },
+        { "name": "Period", "source": "data", "byteOffset": 3, "byteLength": 2, "encoding": "uint", "endianness": "big", "unit": "s" },
+        { "name": "SlotLeft", "source": "data", "byteOffset": 5, "byteLength": 2, "encoding": "uint", "endianness": "big", "unit": "s" }
+      ],
+      "summaryTemplate": "RET_OK · DutyCycle Available={Available}%, Slots={Slots}, Period={Period}s"
+    },
+    {
+      "id": "resp_frequency",
+      "name": "CO_RD_FREQUENCY_INFO Response",
+      "direction": "RX",
+      "priority": 85,
+      "match": {
+        "packetType": 2,
+        "exactDataLength": 3,
+        "matchBytes": [ { "source": "data", "offset": 0, "valueHex": "00" } ]
+      },
+      "fields": [
+        { "name": "ReturnCode", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "returnCodes", "role": "returnCode" },
+        { "name": "Frequency", "source": "data", "byteOffset": 1, "byteLength": 1, "encoding": "enum", "lookupTable": "frequencyCodes" },
+        { "name": "Protocol", "source": "data", "byteOffset": 2, "byteLength": 1, "encoding": "enum", "lookupTable": "protocolCodes" }
+      ],
+      "summaryTemplate": "RET_OK · {Frequency} · {Protocol}"
+    },
+    {
+      "id": "resp_generic",
+      "name": "ESP3 Response",
+      "direction": "RX",
+      "priority": 10,
+      "match": {
+        "packetType": 2,
+        "minDataLength": 1
+      },
+      "fields": [
+        { "name": "ReturnCode", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "returnCodes", "role": "returnCode" },
+        { "name": "Payload", "source": "data", "byteOffset": 1, "encoding": "hex" }
+      ],
+      "summaryTemplate": "RET_{ReturnCode} · {Payload}"
+    },
+    {
+      "id": "event_packet",
+      "name": "ESP3 Event",
+      "direction": "RX",
+      "priority": 20,
+      "match": {
+        "packetType": 4,
+        "minDataLength": 1
+      },
+      "fields": [
+        { "name": "EventCode", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "eventCodes" },
+        { "name": "EventData", "source": "data", "byteOffset": 1, "encoding": "hex" }
+      ],
+      "summaryTemplate": "EVENT {EventCode} · {EventData}"
+    },
+    {
+      "id": "common_command",
+      "name": "ESP3 Common Command",
+      "direction": "Both",
+      "priority": 20,
+      "match": {
+        "packetType": 5,
+        "minDataLength": 1
+      },
+      "fields": [
+        { "name": "Command", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "commonCommands" },
+        { "name": "Parameters", "source": "data", "byteOffset": 1, "encoding": "hex" }
+      ],
+      "summaryTemplate": "CMD {Command} ({Parameters})"
+    },
+    {
+      "id": "smart_ack_command",
+      "name": "ESP3 Smart Ack Command",
+      "direction": "Both",
+      "priority": 20,
+      "match": {
+        "packetType": 6,
+        "minDataLength": 1
+      },
+      "fields": [
+        { "name": "SmartAckCommand", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "smartAckCommands" },
+        { "name": "Parameters", "source": "data", "byteOffset": 1, "encoding": "hex" }
+      ],
+      "summaryTemplate": "SMART_ACK {SmartAckCommand}"
+    },
+    {
+      "id": "remote_man_command",
+      "name": "ESP3 Remote Management Command",
+      "direction": "Both",
+      "priority": 20,
+      "match": {
+        "packetType": 7,
+        "minDataLength": 4
+      },
+      "fields": [
+        { "name": "FunctionNumber", "source": "data", "byteOffset": 0, "byteLength": 2, "encoding": "hex" },
+        { "name": "ManufacturerId", "source": "data", "byteOffset": 2, "byteLength": 2, "encoding": "hex" },
+        { "name": "Message", "source": "data", "byteOffset": 4, "encoding": "hex" },
+        { "name": "Destination", "source": "optional", "byteOffset": 0, "byteLength": 4, "encoding": "hex", "role": "destination" },
+        { "name": "Sender", "source": "optional", "byteOffset": 4, "byteLength": 4, "encoding": "hex", "role": "sender" },
+        { "name": "RSSI", "source": "optional", "byteOffset": 8, "byteLength": 1, "encoding": "neg_dbm", "unit": "dBm", "role": "rssi", "ignoreIfAllFF": true }
+      ],
+      "summaryTemplate": "REMAN Fn=0x{FunctionNumber} Mfr=0x{ManufacturerId}"
+    },
+    {
+      "id": "radio_subtel",
+      "name": "ESP3 Subtelegram",
+      "direction": "RX",
+      "priority": 20,
+      "match": {
+        "packetType": 3,
+        "minDataLength": 6
+      },
+      "fields": [
+        { "name": "RORG", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "hex", "role": "rorg" },
+        { "name": "Payload", "source": "data", "byteOffset": 1, "endTrimBytes": 5, "encoding": "hex" },
+        { "name": "Sender", "source": "data", "byteOffset": -5, "byteLength": 4, "encoding": "hex", "role": "sender" },
+        { "name": "Status", "source": "data", "byteOffset": -1, "byteLength": 1, "encoding": "hex", "role": "status" }
+      ],
+      "summaryTemplate": "SUBTEL RORG=0x{RORG} Sender={Sender} Data={Payload}"
+    },
+    {
+      "id": "radio_802154",
+      "name": "IEEE 802.15.4 Radio Frame",
+      "direction": "Both",
+      "priority": 20,
+      "match": {
+        "packetType": 16,
+        "minDataLength": 3
+      },
+      "fields": [
+        { "name": "FrameControl", "source": "data", "byteOffset": 0, "byteLength": 2, "encoding": "hex" },
+        { "name": "Sequence", "source": "data", "byteOffset": 2, "byteLength": 1, "encoding": "uint" },
+        { "name": "MPDU", "source": "data", "byteOffset": 3, "encoding": "hex" },
+        { "name": "RSSI", "source": "optional", "byteOffset": 0, "byteLength": 1, "encoding": "neg_dbm", "unit": "dBm", "role": "rssi", "ignoreIfAllFF": true }
+      ],
+      "summaryTemplate": "802.15.4 Seq={Sequence} FC=0x{FrameControl} MPDU={MPDU}"
+    },
+    {
+      "id": "command_24",
+      "name": "2.4 GHz Command",
+      "direction": "Both",
+      "priority": 20,
+      "match": {
+        "packetType": 17,
+        "minDataLength": 1
+      },
+      "fields": [
+        { "name": "Command24", "source": "data", "byteOffset": 0, "byteLength": 1, "encoding": "enum", "lookupTable": "command24Codes" },
+        { "name": "Parameters", "source": "data", "byteOffset": 1, "encoding": "hex" }
+      ],
+      "summaryTemplate": "CMD24 {Command24} {Parameters}"
+    }
+  ]
+}
+

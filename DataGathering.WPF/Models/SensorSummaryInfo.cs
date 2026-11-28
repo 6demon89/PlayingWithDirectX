@@ -5,5 +5,10 @@ public readonly record struct SensorSummaryInfo(
     string DeviceProfile,
     int LastRssi,
     DateTime LastSeenAt,
-    SensorAuthStatus AuthStatus);
-
+    SensorAuthStatus AuthStatus,
+    float? LatestTemperature = null,
+    float? LatestHumidity = null,
+    int PacketCount = 0,
+    ushort? LatestIlluminationLux = null,
+    double? LatestVoltageMv = null,
+    string? LatestMagnetState = null);
