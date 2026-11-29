@@ -123,17 +123,19 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
             {
                 byte desc = span[pos++];
                 byte type = (byte)(desc & 0x3F);
-                int dataLen = (desc & 0x80) != 0 ? 4 : (desc & 0x40) != 0 ? 2 : 1;
+                int sizeCode = (desc >> 6) & 0x03;
+                int dataLen = sizeCode switch
+                {
+                    0 => 1,
+                    1 => 2,
+                    2 => 4,
+                    _ => Math.Max(0, payloadEnd - pos)
+                };
 
                 if (pos + dataLen > payloadEnd)
                 {
                     int available = Math.Max(0, payloadEnd - pos);
-                    decodedTelegrams.Add(new LoggedTelegramEntry(
-                        item.ReceivedAt,
-                        deviceAddress,
-                        item.Rssi,
-                        GetDescriptorName(type),
-                        string.Create(CultureInfo.InvariantCulture, $"Error Invalid data length {available} : {dataLen}")));
+                    LogInvalidDataLength(decodedTelegrams, item, deviceAddress, type, available, dataLen);
                     break;
                 }
 
@@ -144,6 +146,12 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                 {
                     case 0: // TEMPERATURE (2 bytes, 0.01 °C)
                     {
+                        if (slice.Length < 2)
+                        {
+                            LogInvalidDataLength(decodedTelegrams, item, deviceAddress, type, slice.Length, 2);
+                            break;
+                        }
+
                         hasMultiSensorDescriptor = true;
                         float temp = BinaryPrimitives.ReadInt16LittleEndian(slice) * 0.01f;
                         packetTemp = temp;
@@ -159,6 +167,12 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                     }
                     case 1: // VOLTAGE (2 bytes, 0.5 mV)
                     {
+                        if (slice.Length < 2)
+                        {
+                            LogInvalidDataLength(decodedTelegrams, item, deviceAddress, type, slice.Length, 2);
+                            break;
+                        }
+
                         hasMultiSensorDescriptor = true;
                         double mv = BinaryPrimitives.ReadInt16LittleEndian(slice) * 0.5d;
                         packetVoltageMv = mv;
@@ -175,6 +189,9 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                     }
                     case 2: // ENERGY_LEVEL (1 byte, 0.5 %)
                     {
+                        if (slice.Length < 1)
+                            break;
+
                         hasMultiSensorDescriptor = true;
                         float pct = slice[0] * 0.5f;
                         decodedTelegrams.Add(new LoggedTelegramEntry(
@@ -188,6 +205,12 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                     case 4: // ILLUMINATION_CELL (2 bytes, lx)
                     case 5: // ILLUMINATION_SENSOR (2 bytes, lx)
                     {
+                        if (slice.Length < 2)
+                        {
+                            LogInvalidDataLength(decodedTelegrams, item, deviceAddress, type, slice.Length, 2);
+                            break;
+                        }
+
                         hasMultiSensorDescriptor = true;
                         ushort lx = BinaryPrimitives.ReadUInt16LittleEndian(slice);
                         packetLux ??= lx;
@@ -205,6 +228,9 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                     }
                     case 6: // HUMIDITY (1 byte, 0.5 % r.h.)
                     {
+                        if (slice.Length < 1)
+                            break;
+
                         hasMultiSensorDescriptor = true;
                         float hum = slice[0] * 0.5f;
                         packetHumidity = hum;
@@ -220,6 +246,12 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                     }
                     case 10: // ACCELERATION (4 bytes)
                     {
+                        if (slice.Length < 4)
+                        {
+                            LogInvalidDataLength(decodedTelegrams, item, deviceAddress, type, slice.Length, 4);
+                            break;
+                        }
+
                         hasMultiSensorDescriptor = true;
                         uint raw = BinaryPrimitives.ReadUInt32LittleEndian(slice);
                         uint status = raw >> 30;
@@ -245,6 +277,9 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
                     }
                     case 35: // MAGNET (1 byte)
                     {
+                        if (slice.Length < 1)
+                            break;
+
                         hasMultiSensorDescriptor = true;
                         string magnetState = slice[0] == 0b10 ? "Closed" : "Open";
                         packetMagnet = magnetState;
@@ -329,6 +364,22 @@ public sealed class Stm550bTelegramDecoder : IBleTelegramDecoder
             illuminationStats,
             voltageStats,
             rssiStats);
+    }
+
+    private static void LogInvalidDataLength(
+        List<LoggedTelegramEntry> decodedTelegrams,
+        BleAdvertisementProjection item,
+        string deviceAddress,
+        byte descriptorType,
+        int actualLength,
+        int expectedLength)
+    {
+        decodedTelegrams.Add(new LoggedTelegramEntry(
+            item.ReceivedAt,
+            deviceAddress,
+            item.Rssi,
+            GetDescriptorName(descriptorType),
+            string.Create(CultureInfo.InvariantCulture, $"Error Invalid data length {actualLength} : {expectedLength}")));
     }
 
     private static string GetDescriptorName(byte type) => type switch

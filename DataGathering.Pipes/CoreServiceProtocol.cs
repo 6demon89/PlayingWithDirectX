@@ -97,6 +97,7 @@ public sealed class EepFieldDto
     public string Name { get; set; } = string.Empty;
     public string Value { get; set; } = string.Empty;
     public string Unit { get; set; } = string.Empty;
+    public double? NumericValue { get; set; }
 }
 
 public sealed class Esp3PacketDto

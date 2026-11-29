@@ -1,0 +1,429 @@
+<UserControl x:Class="DataGathering.WPF.Views.EnOceanChartView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:EnOceanChartViewModel, IsDesignTimeCreatable=False}">
+
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="38" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Dynamic Metric Tabs + Time Range Presets + Chart Controls -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="10,0">
+            <Grid VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Dynamic metric pills generated from selected senders' data -->
+                    <Border CornerRadius="5"
+                            Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            Padding="2"
+                            MaxWidth="460">
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding AvailableMetrics}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:EnOceanChartMetricTabViewModel}">
+                                        <RadioButton Content="{Binding BadgeText, Mode=OneWay}"
+                                                     GroupName="EnOceanMetricTabs"
+                                                     Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                                     Height="24" Padding="8,0" FontSize="11.5"
+                                                     IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                                     Command="{Binding DataContext.SelectMetricCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                     CommandParameter="{Binding}"
+                                                     ToolTip="{Binding TooltipText, Mode=OneWay}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+
+                    <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="7,0" />
+
+                    <!-- Time Range Presets (persisted SQLite + live) -->
+                    <Border CornerRadius="5"
+                            Background="{DynamicResource ControlFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Content="12h" GroupName="EnOceanTimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding Is12HoursRangeSelected, Mode=OneWay}"
+                                         Command="{Binding Select12HoursCommand}"
+                                         ToolTip="Rolling last 12 hours" />
+                            <RadioButton Content="24h" GroupName="EnOceanTimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding Is24HoursRangeSelected, Mode=OneWay}"
+                                         Command="{Binding Select24HoursCommand}"
+                                         ToolTip="Rolling last 24 hours" />
+                            <RadioButton Content="Today" GroupName="EnOceanTimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="7,0" FontSize="11"
+                                         IsChecked="{Binding IsTodayRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectTodayCommand}"
+                                         ToolTip="Today from 00:00 local time" />
+                            <RadioButton Content="Week" GroupName="EnOceanTimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding IsWeekRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectWeekCommand}"
+                                         ToolTip="Current Monday-to-Sunday week" />
+                            <RadioButton Content="All" GroupName="EnOceanTimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding IsAllRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectAllCommand}"
+                                         ToolTip="All recorded EnOcean packets in SQLite + live session" />
+                            <RadioButton Content="Live" GroupName="EnOceanTimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding IsLiveOnlyRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectLiveOnlyCommand}"
+                                         ToolTip="Live session packets only" />
+                            <RadioButton Content="Custom" GroupName="EnOceanTimelineRange"
+                                         Style="{StaticResource HeaderSegmentRadioButtonStyle}"
+                                         Height="24" Padding="6,0" FontSize="11"
+                                         IsChecked="{Binding IsCustomRangeSelected, Mode=OneWay}"
+                                         Command="{Binding SelectCustomCommand}"
+                                         ToolTip="Pick custom From → To date/time range" />
+                        </StackPanel>
+                    </Border>
+
+                    <Button Content="Reload"
+                            Height="25" FontSize="11" Padding="7,0" Margin="4,0,0,0"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding RefreshHistoryCommand}"
+                            ToolTip="Reload stored UART history from SQLite" />
+                </StackPanel>
+
+                <!-- Right: Primary Viewport Controls + Airspace-Safe Popup Options -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Reset" Height="25" FontSize="11"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding ResetViewCommand}"
+                            ToolTip="Reset Zoom &amp; Pan (R / Home / Double-Click)" />
+                    <Button Content="Fit Y" Height="25" FontSize="11"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding FitYToVisibleCommand}"
+                            ToolTip="Fit Y-Axis to visible X window (F)" />
+                    <Button Content="+" Height="25" MinWidth="24"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding ZoomInCommand}" />
+                    <Button Content="−" Height="25" MinWidth="24"
+                            Style="{StaticResource CompactToolbarButtonStyle}"
+                            Command="{Binding ZoomOutCommand}" />
+
+                    <TextBlock Text="{Binding ActiveZoomDisplay, Mode=OneWay}"
+                               Style="{StaticResource TabularValueTextStyle}"
+                               FontSize="11" FontWeight="SemiBold"
+                               Margin="4,0,6,0" />
+
+                    <ToggleButton Content="Measure" Height="25" FontSize="11" Padding="6,0" Margin="1,0"
+                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
+                                  IsChecked="{Binding IsMeasureMode, Mode=TwoWay}" />
+                    <ToggleButton Content="Crosshair" Height="25" FontSize="11" Padding="6,0" Margin="1,0"
+                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}"
+                                  IsChecked="{Binding ShowCrosshair, Mode=TwoWay}" />
+
+                    <ToggleButton x:Name="ChartOptionsToggle"
+                                  Content="Options ▾"
+                                  Height="25" FontSize="11" Padding="7,0" Margin="3,0,0,0"
+                                  Style="{StaticResource FluentRestrainedToggleButtonStyle}" />
+
+                    <Popup IsOpen="{Binding IsChecked, ElementName=ChartOptionsToggle, Mode=TwoWay}"
+                           PlacementTarget="{Binding ElementName=ChartOptionsToggle}"
+                           Placement="Bottom"
+                           StaysOpen="False"
+                           AllowsTransparency="True">
+                        <Border Background="{DynamicResource CardSurfaceBrush}"
+                                BorderBrush="{DynamicResource CardBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="12,10"
+                                MinWidth="230"
+                                Margin="0,4,0,0">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Text="{Binding ActivePointCountDisplay, Mode=OneWay}"
+                                               Style="{StaticResource MutedLabelTextStyle}"
+                                               Typography.NumeralAlignment="Tabular"
+                                               FontSize="10.5" />
+                                    <TextBlock Text="CHART OPTIONS" Style="{StaticResource SectionHeaderTextStyle}" />
+                                </DockPanel>
+
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Style" Style="{StaticResource MutedLabelTextStyle}" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" Width="118" Height="25" FontSize="11"
+                                              ItemsSource="{Binding ChartTypeOptions}"
+                                              SelectedItem="{Binding SelectedChartType, Mode=TwoWay}" />
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Line Width" Style="{StaticResource MutedLabelTextStyle}" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" Width="118" Height="25" FontSize="11"
+                                              Typography.NumeralAlignment="Tabular"
+                                              ItemsSource="{Binding LineThicknessOptions}"
+                                              SelectedItem="{Binding LineThickness, Mode=TwoWay}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding StringFormat={}{0:0} px}" Typography.NumeralAlignment="Tabular" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </Grid>
+
+                                <CheckBox Content="Auto-Fit Y on Zoom / Pan" FontSize="11.5" Margin="0,0,0,6"
+                                          IsChecked="{Binding AutoFitYOnZoom, Mode=TwoWay}" />
+                                <CheckBox Content="Show Minimap Scrubber" FontSize="11.5" Margin="0,0,0,6"
+                                          IsChecked="{Binding ShowMinimap, Mode=TwoWay}" />
+                                <CheckBox Content="Show Gridlines (G)" FontSize="11.5" Margin="0,0,0,6"
+                                          IsChecked="{Binding ShowGrid, Mode=TwoWay}" />
+                                <CheckBox Content="Show GPU FPS HUD (P)" FontSize="11.5" Margin="0,0,0,10"
+                                          IsChecked="{Binding ShowPerformanceOverlay, Mode=TwoWay}" />
+
+                                <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,0,0,8" />
+
+                                <UniformGrid Columns="3">
+                                    <Button Content="‹ Pan" Height="25" FontSize="11" Margin="0,0,3,0"
+                                            Style="{StaticResource SubtleActionButtonStyle}"
+                                            Command="{Binding PanLeftCommand}" />
+                                    <Button Content="Pan ›" Height="25" FontSize="11" Margin="1.5,0"
+                                            Style="{StaticResource SubtleActionButtonStyle}"
+                                            Command="{Binding PanRightCommand}" />
+                                    <Button Content="Undo" Height="25" FontSize="11" Margin="3,0,0,0"
+                                            Style="{StaticResource SubtleActionButtonStyle}"
+                                            Command="{Binding UndoZoomCommand}" />
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 1: Collapsible Custom DateTime Filter Strip -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="10,5"
+                Visibility="{Binding IsCustomRangeSelected, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="From" Style="{StaticResource MutedLabelTextStyle}" FontSize="11" Margin="0,2,4,2" />
+                    <DatePicker Width="118" Height="25" FontSize="11" VerticalContentAlignment="Center" Margin="0,2,4,2"
+                                SelectedDate="{Binding CustomFromDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBox Width="70" Height="25" FontSize="11" Margin="0,2,8,2" Padding="5,0"
+                             VerticalContentAlignment="Center" Typography.NumeralAlignment="Tabular"
+                             Text="{Binding CustomFromTimeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                    <TextBlock Text="To" Style="{StaticResource MutedLabelTextStyle}" FontSize="11" Margin="0,2,4,2" />
+                    <DatePicker Width="118" Height="25" FontSize="11" VerticalContentAlignment="Center" Margin="0,2,4,2"
+                                SelectedDate="{Binding CustomToDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBox Width="70" Height="25" FontSize="11" Margin="0,2,6,2" Padding="5,0"
+                             VerticalContentAlignment="Center" Typography.NumeralAlignment="Tabular"
+                             Text="{Binding CustomToTimeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+
+                    <Button Content="Apply"
+                            Style="{StaticResource AccentActionButtonStyle}"
+                            Height="25" Padding="10,0" FontSize="11" Margin="0,2,8,2"
+                            Command="{Binding ApplyCustomRangeCommand}" />
+
+                    <Button Content="1h" Style="{StaticResource SubtleActionButtonStyle}"
+                            Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,3,2"
+                            Command="{Binding SetCustomLast1HourCommand}" />
+                    <Button Content="6h" Style="{StaticResource SubtleActionButtonStyle}"
+                            Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,3,2"
+                            Command="{Binding SetCustomLast6HoursCommand}" />
+                    <Button Content="Yesterday" Style="{StaticResource SubtleActionButtonStyle}"
+                            Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,8,2"
+                            Command="{Binding SetCustomYesterdayCommand}" />
+
+                    <TextBlock Text="{Binding CustomRangeError, Mode=OneWay}"
+                               Foreground="{DynamicResource ErrorAccentBrush}"
+                               FontSize="11"
+                               VerticalAlignment="Center"
+                               Margin="0,2,8,2"
+                               Visibility="{Binding HasCustomRangeError, Converter={StaticResource BoolToVis}}" />
+                </WrapPanel>
+
+                <TextBlock Grid.Column="1"
+                           Text="{Binding ActiveRangeSummary, Mode=OneWay}"
+                           Style="{StaticResource MutedLabelTextStyle}"
+                           Typography.NumeralAlignment="Tabular"
+                           FontSize="10.5"
+                           VerticalAlignment="Center"
+                           Margin="8,0,0,0" />
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Selected Senders Series Legend + Data Source Summary -->
+        <Border Grid.Row="2"
+                Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="12,5">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right"
+                           Text="{Binding DataSourceSummary, Mode=OneWay}"
+                           Style="{StaticResource MutedLabelTextStyle}"
+                           Typography.NumeralAlignment="Tabular"
+                           FontSize="10.5"
+                           VerticalAlignment="Center"
+                           Margin="12,0,0,0" />
+
+                <ItemsControl ItemsSource="{Binding ActiveLegendItems}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:EnOceanChartLegendItemViewModel}">
+                            <Border CornerRadius="5"
+                                    Padding="7,3"
+                                    Margin="0,1,6,1"
+                                    Background="{DynamicResource CardSurfaceBrush}"
+                                    BorderBrush="{DynamicResource CardBorderBrush}"
+                                    BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Width="8" Height="8" CornerRadius="2"
+                                            Background="{Binding SeriesBrush}"
+                                            Margin="0,0,6,0" />
+                                    <TextBlock Text="{Binding DisplayName, Mode=OneWay}"
+                                               FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource LiveValueBrush}"
+                                               Margin="0,0,5,0" />
+                                    <TextBlock Text="{Binding LatestDisplay, Mode=OneWay}"
+                                               Style="{StaticResource TabularValueTextStyle}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TemperatureAccentBrush}"
+                                               Margin="0,0,5,0" />
+                                    <TextBlock Text="{Binding MinMaxDisplay, Mode=OneWay}"
+                                               Style="{StaticResource MutedLabelTextStyle}"
+                                               Typography.NumeralAlignment="Tabular"
+                                               FontSize="10" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DockPanel>
+        </Border>
+
+        <!-- Row 3: Airspace-Safe D3DChartHost + Empty States -->
+        <Grid Grid.Row="3">
+            <Border x:Name="ChartHostContainer"
+                    ClipToBounds="True"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Visibility="{Binding ShowNativeChartHost, Converter={StaticResource BoolToVis}}" />
+
+            <!-- Empty State A: No Senders Selected -->
+            <Border Visibility="{Binding ShowNoSendersEmptyState, Converter={StaticResource BoolToVis}}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="450"
+                    Margin="24"
+                    Style="{StaticResource FluentCardStyle}"
+                    Padding="24,20">
+                <StackPanel>
+                    <TextBlock Text="No EnOcean senders selected"
+                               FontSize="15.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource LiveValueBrush}"
+                               Margin="0,0,0,6" />
+                    <TextBlock Text="Charts are built dynamically from the app's stored history and live telegrams for the senders you select in the sidebar or Senders tab."
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               FontSize="12" TextWrapping="Wrap" LineHeight="18"
+                               Margin="0,0,0,16" />
+                    <WrapPanel>
+                        <Button Content="Select All Senders"
+                                Style="{StaticResource AccentActionButtonStyle}"
+                                Margin="0,0,8,6"
+                                Command="{Binding SelectAllSendersCommand}" />
+                        <Button Content="Configure Senders"
+                                Style="{StaticResource SubtleActionButtonStyle}"
+                                Margin="0,0,8,6"
+                                Command="{Binding OpenSendersSectionCommand}" />
+                        <Button Content="Try Sample Data"
+                                Style="{StaticResource SubtleActionButtonStyle}"
+                                Margin="0,0,0,6"
+                                Command="{Binding LoadSampleDataCommand}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Empty State B: Senders Selected, No Plottable Data in Range -->
+            <Border Visibility="{Binding ShowNoDataEmptyState, Converter={StaticResource BoolToVis}}"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="460"
+                    Margin="24"
+                    Style="{StaticResource FluentCardStyle}"
+                    Padding="24,20">
+                <StackPanel>
+                    <TextBlock Text="No plottable EnOcean telemetry in this range"
+                               FontSize="15.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource LiveValueBrush}"
+                               Margin="0,0,0,6" />
+                    <TextBlock Text="No decoded metrics were found for the selected senders in this time window. Load all recorded SQLite history, verify each sender's EEP profile in Senders, or preview sample EnOcean telemetry."
+                               Style="{StaticResource MutedLabelTextStyle}"
+                               FontSize="12" TextWrapping="Wrap" LineHeight="18"
+                               Margin="0,0,0,16" />
+                    <WrapPanel>
+                        <Button Content="Show All History"
+                                Style="{StaticResource AccentActionButtonStyle}"
+                                Margin="0,0,8,6"
+                                Command="{Binding SelectAllCommand}" />
+                        <Button Content="Try Sample Data"
+                                Style="{StaticResource SubtleActionButtonStyle}"
+                                Margin="0,0,8,6"
+                                Command="{Binding LoadSampleDataCommand}" />
+                        <Button Content="Open Senders"
+                                Style="{StaticResource SubtleActionButtonStyle}"
+                                Margin="0,0,0,6"
+                                Command="{Binding OpenSendersSectionCommand}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
+

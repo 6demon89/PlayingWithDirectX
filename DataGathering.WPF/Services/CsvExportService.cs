@@ -76,7 +76,7 @@ public sealed class WpfCsvExportService : ICsvExportService
         await Task.Run(() =>
         {
             using var writer = new StreamWriter(filePath, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            writer.WriteLine("Time,Direction,Dongle,Protocol,RORG,SenderId,EEP,RSSI,Summary,DataHex,RawFrameHex");
+            writer.WriteLine("Time,Direction,Dongle,Protocol,RORG,SenderAlias,SenderId,EEP,RSSI,Summary,DataHex,RawFrameHex");
 
             for (int i = 0; i < snapshot.Length; i++)
             {
@@ -91,6 +91,8 @@ public sealed class WpfCsvExportService : ICsvExportService
                 writer.Write(EscapeCsv(row.Protocol));
                 writer.Write(',');
                 writer.Write(EscapeCsv(row.RorgDisplay));
+                writer.Write(',');
+                writer.Write(EscapeCsv(row.SenderAlias));
                 writer.Write(',');
                 writer.Write(EscapeCsv(row.SenderHex));
                 writer.Write(',');

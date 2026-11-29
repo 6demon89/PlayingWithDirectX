@@ -143,7 +143,7 @@ public sealed class EepRegistry
             RorgName = packet.KnownPacketType.ToString(),
             ProfileId = packet.KnownPacketType.ToString(),
             ProfileTitle = packet.KnownPacketType.ToString(),
-            SenderHex = Convert.ToHexString(packet.Sender),
+            SenderHex = string.Empty,
             StatusByte = packet.Status,
             Summary = desc,
             Fields = new[]

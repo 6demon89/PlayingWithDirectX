@@ -13,6 +13,7 @@ public class DataStorage : DbContext
     public DbSet<BleAdvertisement> BLEDataSet { get; set; }
     public DbSet<UartData> UartDatas { get; set; }
     public DbSet<FTDIDevice> FTDIDevices { get; set; }
+    public DbSet<EnOceanSenderConfig> EnOceanSenderConfigs { get; set; }
 
     public async Task<int> AddFTDIDevice(
         string deviceSerialNumber,
@@ -183,21 +184,54 @@ public class DataStorage : DbContext
         if (InitializedPaths.ContainsKey(dbPath) && File.Exists(dbPath))
             return;
 
-        Database.EnsureCreated();
-        using (var connection = new SqliteConnection($"Data Source={dbPath};Default Timeout=5"))
+        try
         {
-            connection.Open();
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = """
-                PRAGMA journal_mode=WAL;
-                PRAGMA synchronous=NORMAL;
-                PRAGMA busy_timeout=5000;
-                CREATE INDEX IF NOT EXISTS IX_BLEDataSet_RecievedAt ON BLEDataSet(RecievedAt);
-                CREATE INDEX IF NOT EXISTS IX_UartDatas_RecievedAt ON UartDatas(RecievedAt);
-                """;
-            cmd.ExecuteNonQuery();
+            Database.EnsureCreated();
+            using (var connection = new SqliteConnection($"Data Source={dbPath};Default Timeout=5"))
+            {
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = """
+                    PRAGMA journal_mode=WAL;
+                    PRAGMA synchronous=NORMAL;
+                    PRAGMA busy_timeout=5000;
+                    CREATE INDEX IF NOT EXISTS IX_BLEDataSet_RecievedAt ON BLEDataSet(RecievedAt);
+                    CREATE INDEX IF NOT EXISTS IX_UartDatas_RecievedAt ON UartDatas(RecievedAt);
+                    CREATE TABLE IF NOT EXISTS EnOceanSenderConfigs (
+                        Id INTEGER NOT NULL CONSTRAINT PK_EnOceanSenderConfigs PRIMARY KEY AUTOINCREMENT,
+                        SenderId TEXT NOT NULL,
+                        Alias TEXT NULL,
+                        EepProfileId TEXT NULL,
+                        IsSelected INTEGER NOT NULL DEFAULT 1,
+                        Notes TEXT NULL,
+                        CreatedAtUtc TEXT NOT NULL,
+                        UpdatedAtUtc TEXT NOT NULL
+                    );
+                    CREATE UNIQUE INDEX IF NOT EXISTS UX_EnOceanSenderConfigs_SenderId
+                        ON EnOceanSenderConfigs(SenderId COLLATE NOCASE);
+                    CREATE UNIQUE INDEX IF NOT EXISTS UX_EnOceanSenderConfigs_Alias
+                        ON EnOceanSenderConfigs(Alias COLLATE NOCASE)
+                        WHERE Alias IS NOT NULL AND TRIM(Alias) <> '';
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 8 && File.Exists(dbPath))
+        {
+            // Existing database is read-only for the current process (e.g. WPF reading CoreService's ProgramData DB).
+            // Skip write DDL and allow read queries to proceed.
         }
         InitializedPaths.TryAdd(dbPath, 1);
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<EnOceanSenderConfig>(entity =>
+        {
+            entity.Property(e => e.SenderId).IsRequired();
+            entity.HasIndex(e => e.SenderId).IsUnique();
+        });
     }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)

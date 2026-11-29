@@ -75,7 +75,7 @@ public sealed class Erp1Telegram
     public static bool TryParse(Esp3Packet packet, out Erp1Telegram? telegram)
     {
         telegram = null;
-        if (packet is null || packet.PacketType != (byte)Esp3PacketType.RadioErp1 || packet.Data.Length < 6)
+        if (packet is null || packet.PacketType != (byte)Esp3PacketType.RadioErp1 || packet.Data.Length < 7)
             return false;
 
         var data = packet.Data;
@@ -183,14 +183,7 @@ public sealed class Erp2Telegram
         {
             if (idx >= data.Length) return false;
             extHeader = data[idx++];
-            optErp2Len = extHeader.Value & 0x03;
-        }
-
-        byte? extTelType = null;
-        if (telType == Erp2TelegramType.Extended)
-        {
-            if (idx >= data.Length) return false;
-            extTelType = data[idx++];
+            optErp2Len = (extHeader.Value >> 2) & 0x03;
         }
 
         int origLen = addrCtrl switch
@@ -202,8 +195,9 @@ public sealed class Erp2Telegram
             _ => 0
         };
         int destLen = addrCtrl == Erp2AddressControl.Originator32BitDestination32Bit ? 4 : 0;
+        int extTelTypeLen = telType == Erp2TelegramType.Extended ? 1 : 0;
 
-        if (origLen == 0 || idx + origLen + destLen + optErp2Len > data.Length)
+        if (origLen == 0 || idx + origLen + destLen + extTelTypeLen + optErp2Len > data.Length)
             return false;
 
         var originator = new byte[origLen];
@@ -216,6 +210,10 @@ public sealed class Erp2Telegram
             Buffer.BlockCopy(data, idx, destination, 0, destLen);
             idx += destLen;
         }
+
+        byte? extTelType = null;
+        if (telType == Erp2TelegramType.Extended)
+            extTelType = data[idx++];
 
         // Remaining bytes contain [Payload...][OptionalErp2Data(optErp2Len)] (CRC is stripped by ESP3 ERP2 encapsulation or optional trailing byte)
         int payloadLen = Math.Max(0, data.Length - idx - optErp2Len);
@@ -277,12 +275,12 @@ public sealed class Erp2Telegram
 
         if (extendedHeader.HasValue)
             bytes.Add(extendedHeader.Value);
-        if (telegramType == Erp2TelegramType.Extended)
-            bytes.Add(extendedTelegramType ?? 0x00);
 
         bytes.AddRange(originatorId.ToArray());
         if (!destinationId.IsEmpty)
             bytes.AddRange(destinationId.ToArray());
+        if (telegramType == Erp2TelegramType.Extended)
+            bytes.Add(extendedTelegramType ?? 0x00);
         bytes.AddRange(payload.ToArray());
 
         return Esp3Codec.CreateRadioErp2Packet(bytes.ToArray(), esp3OptionalData);

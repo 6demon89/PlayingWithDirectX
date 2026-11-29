@@ -207,5 +207,83 @@ public class EepErpAndEsp3CommandTests
         Assert.AreEqual("A5-04-01", erp2Decoded.ProfileId);
         StringAssert.Contains(erp2Decoded.Summary, "20.0 °C");
     }
+
+    [TestMethod]
+    public void Erp2ExtendedTelegram_RoundTripsOriginatorBeforeExtendedType_AndExtractsOptionalDataLength()
+    {
+        // EnOcean ERP2 Spec v1.0 Section 4.3:
+        // Header: AddrCtrl=32-bit(001 << 5 = 0x20) | ExtHeader(0x10) | TelType=Extended(0x0F) => 0x3F
+        // ExtendedHeader: Optional data length in bits 3..2 => 2 bytes (0b10 << 2 = 0x08)
+        // OriginatorID (4B) comes BEFORE ExtendedTelegramType (1B)!
+        byte[] originator = new byte[] { 0x05, 0x11, 0x22, 0x33 };
+        byte extHeader = 0x08;
+        byte extTelType = 0x21;
+        byte[] payloadAndOpt = new byte[] { 0xAA, 0xBB, 0xCC, 0x11, 0x22 }; // payload=AA BB CC, optErp2=11 22
+
+        var pkt = Erp2Telegram.BuildEsp3Packet(
+            Erp2TelegramType.Extended,
+            originator,
+            payloadAndOpt,
+            extendedHeader: extHeader,
+            extendedTelegramType: extTelType);
+
+        Assert.IsTrue(Erp2Telegram.TryParse(pkt, out var parsed));
+        Assert.IsNotNull(parsed);
+        Assert.AreEqual(Erp2TelegramType.Extended, parsed.TelegramType);
+        Assert.IsTrue(parsed.HasExtendedHeader);
+        Assert.AreEqual(extHeader, parsed.ExtendedHeader);
+        Assert.AreEqual("05112233", parsed.OriginatorHex);
+        Assert.AreEqual(extTelType, parsed.ExtendedTelegramType);
+        CollectionAssert.AreEqual(new byte[] { 0xAA, 0xBB, 0xCC }, parsed.Payload);
+        CollectionAssert.AreEqual(new byte[] { 0x11, 0x22 }, parsed.OptionalErp2Data);
+    }
+
+    [TestMethod]
+    public void DecodeEsp3_NonRadioPackets_AndZeroPayloadErp1_DoNotEmitBogusSenderIds()
+    {
+        var reg = new EepRegistry();
+
+        var versionResp = new Esp3Packet
+        {
+            PacketType = (byte)Esp3PacketType.Response,
+            Data = new byte[33]
+        };
+        versionResp.Data[0] = 0x00;
+        versionResp.Data[9] = 0x01;
+        versionResp.Data[10] = 0x99;
+        Assert.AreEqual(string.Empty, reg.DecodeEsp3(versionResp).SenderHex);
+
+        var okResp = new Esp3Packet
+        {
+            PacketType = (byte)Esp3PacketType.Response,
+            Data = new byte[] { 0x00 }
+        };
+        Assert.AreEqual(string.Empty, reg.DecodeEsp3(okResp).SenderHex);
+
+        var evt = new Esp3Packet
+        {
+            PacketType = (byte)Esp3PacketType.Event,
+            Data = new byte[] { (byte)Esp3EventCode.CoReady, 0x00 }
+        };
+        Assert.AreEqual(string.Empty, reg.DecodeEsp3(evt).SenderHex);
+
+        var subTel = new Esp3Packet
+        {
+            PacketType = (byte)Esp3PacketType.RadioSubTel,
+            Data = new byte[] { 0xF6, 0x30, 0x01, 0x02, 0x03, 0x04, 0x30 }
+        };
+        Assert.AreEqual(string.Empty, reg.DecodeEsp3(subTel).SenderHex);
+
+        var cmd = Esp3CommandFactory.ReadVersion();
+        Assert.AreEqual(string.Empty, reg.DecodeEsp3(cmd).SenderHex);
+
+        // 6-byte RadioErp1 has zero payload bytes and must not parse as valid ERP1
+        var shortErp1 = new Esp3Packet
+        {
+            PacketType = (byte)Esp3PacketType.RadioErp1,
+            Data = new byte[] { 0xF6, 0x01, 0x02, 0x03, 0x04, 0x30 }
+        };
+        Assert.IsFalse(Erp1Telegram.TryParse(shortErp1, out _));
+    }
 }
 

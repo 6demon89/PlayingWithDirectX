@@ -20,6 +20,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IPeriodicTimerService _timerService;
     private readonly IShellService _shellService;
     private readonly ICoreServiceClient? _coreServiceClient;
+    private readonly IEnOceanDataRepository? _enOceanRepository;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _pollInterval;
 
@@ -36,6 +37,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private DateTime? _lastSyncAt;
     private (DateTime StartInclusive, DateTime ToInclusiveDisplay, DateTime EndExclusive) _customRange;
     private int _lastSeenId;
+    private bool _hasLoadedRange;
+    private string? _lastLoadErrorShort;
+    private string? _lastLoadErrorFull;
     private int _isPolling;
     private int _initialized;
     private int _disposed;
@@ -137,7 +141,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         TimeProvider? timeProvider = null,
         TimeSpan? pollInterval = null,
         ICoreServiceClient? coreServiceClient = null,
-        ICsvExportService? csvExportService = null)
+        ICsvExportService? csvExportService = null,
+        IEnOceanDataRepository? enOceanRepository = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(decoder);
@@ -153,6 +158,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _timerService = timerService;
         _shellService = shellService ?? new WpfShellService();
         _coreServiceClient = coreServiceClient;
+        _enOceanRepository = enOceanRepository;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _pollInterval = pollInterval ?? DefaultPollInterval;
 
@@ -163,7 +169,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             coreServiceClient,
             dispatcher,
             csvExportService: csvExportService,
-            openSetupGuide: () => OpenHelpTopic("2"));
+            openSetupGuide: () => OpenHelpTopic("2"),
+            repository: enOceanRepository,
+            timeProvider: _timeProvider);
+        EnOcean.IsWorkspaceActive = IsEnOceanWorkspaceSelected;
         EnOcean.ServiceConnected += OnCoreServiceConnected;
 
         if (_coreServiceClient is not null)
@@ -221,7 +230,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedWorkspaceIndexChanged(int value)
     {
-        Chart.IsWorkspaceActive = value == 0;
+        if (value != 0) Chart.IsWorkspaceActive = false;
+        if (value != 1) EnOcean.IsWorkspaceActive = false;
+        if (value == 0) Chart.IsWorkspaceActive = true;
+        if (value == 1) EnOcean.IsWorkspaceActive = true;
     }
 
     private void OnThemeApplied(bool isLightTheme)
@@ -230,6 +242,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             for (int i = 0; i < Sensors.Count; i++)
                 Sensors[i].RefreshThemeBrush();
+            EnOcean.RefreshThemeBrushes();
         });
     }
 
@@ -258,8 +271,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (Interlocked.Exchange(ref _initialized, 1) != 0)
             return;
 
+        _ = EnOcean.InitializeAsync();
         await LoadDataAsync(SelectedRange).ConfigureAwait(false);
-        _ = EnOcean.ConnectAndRefreshAsync();
 
         if (Volatile.Read(ref _disposed) == 0)
             _timerService.Start(_pollInterval, PollForNewDataAsync);
@@ -480,12 +493,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             Trace.TraceError("Failed to load BLE data for range {0}: {1}", range, ex);
+            string shortError = FormatShortSyncError(ex);
+            string fullError = $"BLE load error ({FormatRangeLabel(range)}): {ex.Message}\nDB: {DbPath}";
+            _lastLoadErrorShort = shortError;
+            _lastLoadErrorFull = fullError;
             try
             {
                 await _dispatcher.InvokeAsync(() =>
                 {
                     StatusText = "Load failed — check trace log";
-                    SyncIndicatorText = "Sync error";
+                    SyncIndicatorText = shortError;
+                    SyncIndicatorTooltip = fullError;
                 }).ConfigureAwait(false);
             }
             catch
@@ -540,16 +558,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             DataRange currentRange = SelectedRange;
             (DateTime? startInclusive, DateTime? endExclusive) = GetRangeBounds(currentRange);
             bool isRollingWindow = currentRange is DataRange.Last12Hours or DataRange.Last24Hours;
-            if (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd))
+            if (!_hasLoadedRange ||
+                (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd)))
             {
                 await LoadDataCoreAsync(currentRange, token).ConfigureAwait(false);
                 return;
             }
 
             int watermark = await _repository.GetMaxAdvertisementIdAsync(token).ConfigureAwait(false);
+            bool isUnboundedPipe = watermark == SqliteBleDataRepository.UnboundedPipeWatermark;
             DateTime now = _timeProvider.GetLocalNow().DateTime;
 
-            if (watermark <= _lastSeenId)
+            if (!isUnboundedPipe && watermark <= _lastSeenId)
             {
                 await _dispatcher.InvokeAsync(() =>
                 {
@@ -560,14 +580,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            int? afterIdExclusive = isUnboundedPipe
+                ? (_lastSeenId > 0 ? _lastSeenId : null)
+                : _lastSeenId;
+
             IReadOnlyList<BleAdvertisementProjection> newAdvertisements = await _repository
-                .GetAdvertisementsAsync(startInclusive, isRollingWindow ? null : endExclusive, _lastSeenId, watermark, token)
+                .GetAdvertisementsAsync(startInclusive, isRollingWindow ? null : endExclusive, afterIdExclusive, watermark, token)
                 .ConfigureAwait(false);
 
             var unseen = FilterUnseenAdvertisements(newAdvertisements);
+            int batchMaxId = GetMaxAdvertisementId(newAdvertisements, _lastSeenId);
             if (unseen.Count == 0)
             {
-                _lastSeenId = watermark;
+                _lastSeenId = isUnboundedPipe ? batchMaxId : watermark;
                 await _dispatcher.InvokeAsync(() =>
                 {
                     _lastSyncAt = now;
@@ -579,7 +604,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             await AppendBleAdvertisementsAsync(unseen, now, $"Synced +{unseen.Count:N0} packets", token).ConfigureAwait(false);
 
-            _lastSeenId = watermark;
+            _lastSeenId = isUnboundedPipe ? batchMaxId : watermark;
         }
         catch (OperationCanceledException)
         {
@@ -654,9 +679,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             UpdateSyncIndicator(updateTimestamp);
         }, cancellationToken).ConfigureAwait(false);
 
+        int resolvedLastSeenId = watermark == SqliteBleDataRepository.UnboundedPipeWatermark
+            ? GetMaxAdvertisementId(advertisements, 0)
+            : watermark;
+
         _loadedRangeStart = startInclusive;
         _loadedRangeEnd = endExclusive;
-        _lastSeenId = watermark;
+        _hasLoadedRange = true;
+        _lastLoadErrorShort = null;
+        _lastLoadErrorFull = null;
+        _lastSeenId = resolvedLastSeenId;
         _seenBleIds.Clear();
         for (int i = 0; i < advertisements.Count; i++)
         {
@@ -694,7 +726,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             (DateTime? startInclusive, DateTime? endExclusive) = GetRangeBounds(currentRange);
             bool isRollingWindow = currentRange is DataRange.Last12Hours or DataRange.Last24Hours;
 
-            if (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd))
+            if (!_hasLoadedRange ||
+                (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd)))
             {
                 await LoadDataCoreAsync(currentRange, token).ConfigureAwait(false);
                 return;
@@ -715,8 +748,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 await AppendBleAdvertisementsAsync(unseen, now, $"Synced +{unseen.Count:N0} BLE", token).ConfigureAwait(false);
             }
 
-            if (watermark > _lastSeenId)
-                _lastSeenId = watermark;
+            int targetWatermark = watermark == SqliteBleDataRepository.UnboundedPipeWatermark
+                ? GetMaxAdvertisementId(rows, _lastSeenId)
+                : watermark;
+            if (targetWatermark > _lastSeenId)
+                _lastSeenId = targetWatermark;
         }
         catch (OperationCanceledException)
         {
@@ -727,6 +763,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             Trace.TraceError("Failed to catch up BLE data on CoreService connect: {0}", ex);
+            if (!_hasLoadedRange)
+            {
+                string shortError = FormatShortSyncError(ex);
+                string fullError = $"BLE catch-up error ({FormatRangeLabel(SelectedRange)}): {ex.Message}\nDB: {DbPath}";
+                _lastLoadErrorShort = shortError;
+                _lastLoadErrorFull = fullError;
+                try
+                {
+                    await _dispatcher.InvokeAsync(() =>
+                    {
+                        SyncIndicatorText = shortError;
+                        SyncIndicatorTooltip = fullError;
+                    }).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
         }
         finally
         {
@@ -764,10 +818,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             (DateTime? startInclusive, DateTime? endExclusive) = GetRangeBounds(currentRange);
             bool isRollingWindow = currentRange is DataRange.Last12Hours or DataRange.Last24Hours;
 
-            if (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd))
+            if (!_hasLoadedRange ||
+                (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd)))
             {
-                await LoadDataCoreAsync(currentRange, token).ConfigureAwait(false);
-                return;
+                try
+                {
+                    await LoadDataCoreAsync(currentRange, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception loadEx)
+                {
+                    Trace.TraceWarning("Live BLE range reload failed; continuing with live batch: {0}", loadEx.Message);
+                    _lastLoadErrorShort = FormatShortSyncError(loadEx);
+                    _lastLoadErrorFull = $"BLE load error ({FormatRangeLabel(currentRange)}): {loadEx.Message}\nDB: {DbPath}";
+                }
             }
 
             var applicable = new List<BleAdvertisementProjection>(incoming.Count);
@@ -827,6 +894,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    private static int GetMaxAdvertisementId(IReadOnlyList<BleAdvertisementProjection> rows, int seed)
+    {
+        int maxId = seed;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].Id > maxId)
+                maxId = rows[i].Id;
+        }
+        return maxId;
+    }
+
     private List<BleAdvertisementProjection> FilterUnseenAdvertisements(IReadOnlyList<BleAdvertisementProjection> rows)
     {
         var unseen = new List<BleAdvertisementProjection>(rows.Count);
@@ -881,7 +959,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
             _lastSyncAt = now;
             StatusText = statusMessage;
-            UpdateSyncIndicator(now);
+            if (!_hasLoadedRange && !string.IsNullOrEmpty(_lastLoadErrorShort))
+            {
+                const string prefix = "Sync error: ";
+                string detail = _lastLoadErrorShort.StartsWith(prefix, StringComparison.Ordinal)
+                    ? _lastLoadErrorShort[prefix.Length..]
+                    : _lastLoadErrorShort;
+                SyncIndicatorText = string.IsNullOrEmpty(detail) ? "Live only · Sync error" : $"Live only · {detail}";
+                SyncIndicatorTooltip = $"{statusMessage}\n{_lastLoadErrorFull}";
+            }
+            else
+            {
+                UpdateSyncIndicator(now);
+            }
         }, token).ConfigureAwait(false);
     }
 
@@ -963,6 +1053,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : $"Synced: {(int)elapsed.TotalMinutes} min ago";
 
         SyncIndicatorTooltip = $"{StatusText}\nLast sync: {_lastSyncAt.Value:HH:mm:ss dd.MM.yyyy}\nDB: {DbPath}";
+    }
+
+    private static string FormatShortSyncError(Exception ex)
+    {
+        string raw = ex.Message ?? string.Empty;
+        int nl = raw.IndexOfAny(['\r', '\n']);
+        string line = (nl >= 0 ? raw[..nl] : raw).Trim();
+        if (string.IsNullOrEmpty(line))
+            return "Sync error";
+        if (line.Length > 46)
+            line = string.Concat(line.AsSpan(0, 45), "…");
+        return $"Sync error: {line}";
     }
 
     private static string FormatRangeLabel(DataRange range) => range switch
@@ -1093,6 +1195,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _repository.Dispose();
+        _enOceanRepository?.Dispose();
         _disposeCts.Dispose();
         _dataLock.Dispose();
     }

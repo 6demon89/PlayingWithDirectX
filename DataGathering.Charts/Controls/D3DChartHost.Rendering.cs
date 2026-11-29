@@ -691,7 +691,7 @@ public partial class D3DChartHost
             {
                 case ChartSeriesType.Line:
                     DrawLineSeries(ref cb, count, thickness, lineStyle);
-                    if (bound?.ShowMarkers == true && count <= 25_000)
+                    if ((bound?.ShowMarkers == true && count <= 25_000) || count == 1)
                         DrawScatterPass(ref cb, count, markerShape);
                     break;
 
@@ -705,6 +705,10 @@ public partial class D3DChartHost
                         _context.DrawInstanced(4, (uint)(count - 1), 0, 0);
                         DrawLineSeries(ref cb, count, thickness, lineStyle);
                     }
+                    else if (count == 1)
+                    {
+                        DrawScatterPass(ref cb, count, markerShape);
+                    }
                     break;
 
                 case ChartSeriesType.StepLine:
@@ -716,6 +720,10 @@ public partial class D3DChartHost
                         _context.VSSetShader(_stepLineVertexShader);
                         _context.PSSetShader(_lineThickPixelShader);
                         _context.DrawInstanced(4, (uint)((count - 1) * 2), 0, 0);
+                    }
+                    else if (count == 1)
+                    {
+                        DrawScatterPass(ref cb, count, markerShape);
                     }
                     break;
 
@@ -733,6 +741,10 @@ public partial class D3DChartHost
                         _context.VSSetShader(_stepLineVertexShader);
                         _context.PSSetShader(_lineThickPixelShader);
                         _context.DrawInstanced(4, (uint)((count - 1) * 2), 0, 0);
+                    }
+                    else if (count == 1)
+                    {
+                        DrawScatterPass(ref cb, count, markerShape);
                     }
                     break;
 
@@ -769,6 +781,10 @@ public partial class D3DChartHost
                         _context.PSSetShader(_lineThickPixelShader);
                         _context.DrawInstanced(4, (uint)(count - 1) * subs, 0, 0);
                     }
+                    else if (count == 1)
+                    {
+                        DrawScatterPass(ref cb, count, markerShape);
+                    }
                     break;
 
                 case ChartSeriesType.RangeBand:
@@ -788,6 +804,10 @@ public partial class D3DChartHost
                             _context.VSSetShaderResources(0, _dualSrvs);
                         }
                         DrawLineSeries(ref cb, count, thickness, lineStyle);
+                    }
+                    else if (count == 1)
+                    {
+                        DrawScatterPass(ref cb, count, markerShape);
                     }
                     break;
             }

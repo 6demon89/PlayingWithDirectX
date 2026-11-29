@@ -69,7 +69,7 @@ public sealed partial class DongleCardViewModel : ObservableObject
     }
 }
 
-public sealed class EnOceanTelegramRow
+public sealed partial class EnOceanTelegramRow : ObservableObject
 {
     public DateTime TimestampLocal { get; init; }
     public string TimeDisplay { get; init; } = string.Empty;
@@ -81,16 +81,28 @@ public sealed class EnOceanTelegramRow
     public string PacketTypeName { get; init; } = string.Empty;
     public string RorgDisplay { get; init; } = string.Empty;
     public string SenderHex { get; init; } = string.Empty;
+    public string SenderNormalizedId { get; init; } = string.Empty;
     public string DestinationHex { get; init; } = "FFFFFFFF";
-    public string ProfileId { get; set; } = string.Empty;
-    public string ProfileTitle { get; set; } = string.Empty;
+    public int? RssiDbm { get; init; }
     public string RssiDisplay { get; init; } = "—";
-    public string Summary { get; set; } = string.Empty;
     public string DataHex { get; init; } = string.Empty;
     public string OptionalDataHex { get; init; } = string.Empty;
     public string RawFrameHex { get; init; } = string.Empty;
     public bool IsTeachIn { get; init; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSenderAlias))]
+    [NotifyPropertyChangedFor(nameof(SenderDisplay))]
+    private string _senderAlias = string.Empty;
+
+    [ObservableProperty] private string _profileId = string.Empty;
+    [ObservableProperty] private string _profileTitle = string.Empty;
+    [ObservableProperty] private string _summary = string.Empty;
+
     public List<EepFieldDto> DecodedFields { get; set; } = new();
+
+    public bool HasSenderAlias => !string.IsNullOrWhiteSpace(SenderAlias);
+    public string SenderDisplay => HasSenderAlias ? SenderAlias : SenderHex;
 }
 
 public sealed record Erp1PresetItem(string Name, byte Rorg, string PayloadHex, byte Status, string ProfileId);
@@ -142,28 +154,46 @@ public sealed partial class CommandParameterInputViewModel : ObservableObject
 }
 
 /// <summary>
-/// High-performance DolphinView-grade EnOcean workbench ViewModel.
-/// Uses lock-free background ingestion, 60ms coalesced UI batch flushing, an O(1) bounded ring buffer,
-/// debounced off-thread filtering, live hex validation, and plain-English guidance for newer users.
+/// Multi-view EnOcean workbench ViewModel with sub-navigation (Live Feed, Charts, Senders, Dongles, Transmit),
+/// noise-reducing sender filtering, persistent 1-to-1 SenderId ↔ Alias configuration, activity/locate animations,
+/// and dynamic hardware-accelerated charts built from persisted + live EnOcean telemetry.
 /// </summary>
 public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDisposable
 {
     private const int MaxStoredRows = 5000;
+    private const int MaxLiveSamples = 20_000;
     private const int FilterDebounceMs = 120;
     private const int AsyncFilterThreshold = 256;
     private static readonly TimeSpan UiFlushInterval = TimeSpan.FromMilliseconds(60);
+    private static readonly TimeSpan AgeRefreshInterval = TimeSpan.FromSeconds(10);
 
     private readonly ICoreServiceClient? _client;
     private readonly IDispatcherService _dispatcher;
     private readonly IPeriodicTimerService _flushTimer;
     private readonly ICsvExportService? _csvExportService;
+    private readonly IEnOceanDataRepository? _repository;
+    private readonly TimeProvider _timeProvider;
     private readonly Action? _openSetupGuide;
+
     private readonly ConcurrentQueue<EnOceanTelegramRow> _incomingQueue = new();
     private readonly Dictionary<string, DongleCardViewModel> _dongleMap = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, EnOceanSenderViewModel> _senderMap = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, EnOceanSenderConfigRecord> _senderConfigs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<EnOceanTelemetrySample> _storedSamples = new();
+    private readonly List<EnOceanTelemetrySample> _liveSamples = new();
+    private readonly HashSet<string> _seenStoredKeys = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _disposeCts = new();
+    private readonly object _historyCtsSync = new();
+
     private CancellationTokenSource? _filterCts;
+    private CancellationTokenSource? _historyLoadCts;
+    private (DateTime StartLocal, DateTime ToLocalDisplay, DateTime EndLocalExclusive) _customRange;
     private ProtocolDefinition _activeProtocol = ProtocolDefinitionLoader.Default;
+    private DateTime _lastAgeRefreshUtc = DateTime.MinValue;
+    private int _samplePingCounter;
     private bool _suppressParameterSync;
+    private bool _suppressAliasClearFeedback;
+    private int _initialized;
     private int _disposed;
     private int _isConnecting;
     private int _isAutoReconnecting;
@@ -171,8 +201,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private long _totalTxCount;
 
     public event Action? ServiceConnected;
+    public event Action<EnOceanSenderViewModel>? ScrollSenderIntoViewRequested;
+
+    public EnOceanChartViewModel Charts { get; }
 
     public ObservableCollection<DongleCardViewModel> Dongles { get; } = new();
+    public ObservableCollection<EnOceanSenderViewModel> Senders { get; } = new();
     public BoundedLogCollection<EnOceanTelegramRow> DisplayedTelegrams { get; } = new(MaxStoredRows);
     public ObservableCollection<EepFieldDto> SelectedPacketFields { get; } = new();
     public ObservableCollection<string> DongleFilterOptions { get; } = new() { "All Dongles (*)" };
@@ -182,6 +216,94 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     public ObservableCollection<string> CommandCategories { get; } = new() { "All" };
     public ObservableCollection<ProtocolCommandDefinition> FilteredProtocolCommands { get; } = new();
     public ObservableCollection<CommandParameterInputViewModel> ActiveCommandParameters { get; } = new();
+
+    // Sub-Navigation State
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLiveFeedSectionSelected))]
+    [NotifyPropertyChangedFor(nameof(IsChartsSectionSelected))]
+    [NotifyPropertyChangedFor(nameof(IsSendersSectionSelected))]
+    [NotifyPropertyChangedFor(nameof(IsDonglesSectionSelected))]
+    [NotifyPropertyChangedFor(nameof(IsTransmitSectionSelected))]
+    private EnOceanSubSection _selectedSubSection = EnOceanSubSection.LiveFeed;
+
+    public bool IsLiveFeedSectionSelected => SelectedSubSection == EnOceanSubSection.LiveFeed;
+    public bool IsChartsSectionSelected => SelectedSubSection == EnOceanSubSection.Charts;
+    public bool IsSendersSectionSelected => SelectedSubSection == EnOceanSubSection.Senders;
+    public bool IsDonglesSectionSelected => SelectedSubSection == EnOceanSubSection.Dongles;
+    public bool IsTransmitSectionSelected => SelectedSubSection == EnOceanSubSection.Transmit;
+
+    [ObservableProperty] private bool _isWorkspaceActive;
+    [ObservableProperty] private bool _isSampleMode;
+
+    // Senders Filtering & 1-to-1 Alias Configuration
+    [ObservableProperty] private bool _filterFeedBySelectedSenders = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSenderSearchText))]
+    private string _senderSearchText = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDirFilterAll))]
+    [NotifyPropertyChangedFor(nameof(IsDirFilterSelected))]
+    [NotifyPropertyChangedFor(nameof(IsDirFilterNamed))]
+    [NotifyPropertyChangedFor(nameof(IsDirFilterActive))]
+    private string _senderDirectoryFilterMode = "All";
+
+    [ObservableProperty] private bool _isIdentifyModeEnabled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedConfigSender))]
+    [NotifyPropertyChangedFor(nameof(CanSaveAlias))]
+    private EnOceanSenderViewModel? _selectedConfigSender;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSaveAlias))]
+    private string _editAliasText = string.Empty;
+
+    [ObservableProperty] private string _editNotesText = string.Empty;
+    [ObservableProperty] private EepProfileInfo? _selectedSenderEepProfile;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAliasValidationError))]
+    [NotifyPropertyChangedFor(nameof(CanSaveAlias))]
+    private string _aliasValidationError = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAliasSaveFeedback))]
+    private string _aliasSaveFeedback = string.Empty;
+
+    public bool HasSenderSearchText => !string.IsNullOrWhiteSpace(SenderSearchText);
+    public bool IsDirFilterAll => string.Equals(SenderDirectoryFilterMode, "All", StringComparison.Ordinal);
+    public bool IsDirFilterSelected => string.Equals(SenderDirectoryFilterMode, "Selected", StringComparison.Ordinal);
+    public bool IsDirFilterNamed => string.Equals(SenderDirectoryFilterMode, "Named", StringComparison.Ordinal);
+    public bool IsDirFilterActive => string.Equals(SenderDirectoryFilterMode, "Active", StringComparison.Ordinal);
+    public bool HasSelectedConfigSender => SelectedConfigSender is not null;
+    public bool HasAliasValidationError => !string.IsNullOrEmpty(AliasValidationError);
+    public bool HasAliasSaveFeedback => !string.IsNullOrEmpty(AliasSaveFeedback);
+    public bool CanSaveAlias => SelectedConfigSender is not null && !HasAliasValidationError;
+
+    public int TotalSenderCount => Senders.Count;
+    public int SelectedSenderCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < Senders.Count; i++)
+            {
+                if (Senders[i].IsSelected)
+                    count++;
+            }
+            return count;
+        }
+    }
+    public bool HasAnySenders => Senders.Count > 0;
+    public string SenderFilterSummary => Senders.Count == 0
+        ? "0 senders"
+        : $"{SelectedSenderCount}/{Senders.Count} senders";
+
+    public string DongleRailSummary => Dongles.Count == 0
+        ? "No dongles attached"
+        : $"{Dongles.Count(d => d.IsStreaming)}/{Dongles.Count} streaming";
 
     [ObservableProperty] private ProtocolProfileInfoDto? _selectedProtocolProfile;
     [ObservableProperty] private string _activeProtocolName = string.Empty;
@@ -259,6 +381,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasSelectedTelegram))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedTelegramSender))]
     [NotifyPropertyChangedFor(nameof(SelectedPacketGuidance))]
     private EnOceanTelegramRow? _selectedTelegram;
 
@@ -266,7 +389,6 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [ObservableProperty] private long _rxCountDisplay;
     [ObservableProperty] private long _txCountDisplay;
     [ObservableProperty] private bool _isInspectorExpanded = true;
-    [ObservableProperty] private bool _isTransmitDrawerExpanded = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsErp1TabSelected))]
@@ -279,10 +401,14 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     public bool IsErp2TabSelected => SelectedTransmitTabIndex == 1;
     public bool IsEsp3TabSelected => SelectedTransmitTabIndex == 2;
     public bool HasSelectedTelegram => SelectedTelegram is not null;
+    public bool HasSelectedTelegramSender =>
+        SelectedTelegram is not null &&
+        SelectedTelegram.PacketType is (byte)Esp3PacketType.RadioErp1 or (byte)Esp3PacketType.RadioErp2 &&
+        EnOceanIdNormalizer.IsValidRadioSenderId(SelectedTelegram.SenderNormalizedId);
 
     public string TargetDongleSummary => SelectedDongle is not null
-        ? $"Target: {SelectedDongle.SerialNumber} ({SelectedDongle.Frequency})"
-        : "Target: No dongle detected";
+        ? $"{SelectedDongle.SerialNumber} ({SelectedDongle.Frequency})"
+        : "No dongle detected";
 
     public string ActiveTransmitTabHelp => SelectedTransmitTabIndex switch
     {
@@ -296,14 +422,18 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         get
         {
             if (SelectedTelegram is null)
-                return "Click any telegram row in the log to decode its physical fields, inspect raw ESP3 bytes, or assign an EEP profile.";
+                return "Click any telegram row in the feed to decode its physical fields, inspect raw ESP3 bytes, assign an EEP profile, or configure its 1-to-1 alias.";
+
+            string senderLabel = SelectedTelegram.HasSenderAlias
+                ? $"{SelectedTelegram.SenderAlias} ({SelectedTelegram.SenderHex})"
+                : SelectedTelegram.SenderHex;
 
             if (string.IsNullOrWhiteSpace(SelectedTelegram.ProfileId))
-                return "No EEP profile assigned yet for this sender. Select a matching RORG-FUNC-TYPE profile below and click Apply to decode values.";
+                return $"No EEP profile assigned yet for {senderLabel}. Select a matching RORG-FUNC-TYPE profile below and click Apply to decode values.";
 
             return string.IsNullOrWhiteSpace(SelectedTelegram.ProfileTitle)
-                ? $"Decoded using EEP {SelectedTelegram.ProfileId} from sender {SelectedTelegram.SenderHex}."
-                : $"{SelectedTelegram.ProfileId} — {SelectedTelegram.ProfileTitle}";
+                ? $"Decoded using EEP {SelectedTelegram.ProfileId} from sender {senderLabel}."
+                : $"{SelectedTelegram.ProfileId} — {SelectedTelegram.ProfileTitle} ({senderLabel})";
         }
     }
 
@@ -362,17 +492,38 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         IDispatcherService dispatcher,
         IPeriodicTimerService? flushTimer = null,
         ICsvExportService? csvExportService = null,
-        Action? openSetupGuide = null)
+        Action? openSetupGuide = null,
+        IEnOceanDataRepository? repository = null,
+        TimeProvider? timeProvider = null)
     {
         _client = client;
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
         _flushTimer = flushTimer ?? new WpfPeriodicTimerService();
         _csvExportService = csvExportService;
         _openSetupGuide = openSetupGuide;
+        _repository = repository;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+
+        DateTime localToday = _timeProvider.GetLocalNow().DateTime.Date;
+        _customRange = (localToday.AddDays(-1), localToday.AddDays(1).AddSeconds(-1), localToday.AddDays(1));
+
+        Charts = new EnOceanChartViewModel(
+            LoadEnOceanHistoryAsync,
+            LoadEnOceanCustomRangeAsync,
+            SelectAllSenders,
+            () => SelectedSubSection = EnOceanSubSection.Senders,
+            LoadEnOceanSampleData);
+
+        Charts.CustomFromDate = _customRange.StartLocal.Date;
+        Charts.CustomFromTimeText = "00:00:00";
+        Charts.CustomToDate = localToday;
+        Charts.CustomToTimeText = "23:59:59";
+        Charts.ActiveRangeSummary = "All Stored + Live";
 
         SelectedEsp3Command = AvailableEsp3Commands[0];
         SelectedErp1Preset = Erp1Presets[0];
         SelectedAssignProfile = AvailableEepProfiles[0];
+        SelectedSenderEepProfile = AvailableEepProfiles[0];
 
         if (_client is not null)
         {
@@ -395,6 +546,111 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         ValidateErp2Inputs();
         ValidateEsp3Inputs();
         ValidateProtocolCommandInputs();
+    }
+
+    public async Task InitializeAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+        if (Interlocked.Exchange(ref _initialized, 1) != 0)
+            return;
+
+        // Start NamedPipe connection immediately so shared live BLE/EnOcean events aren't blocked by SQLite history load
+        _ = ConnectAndRefreshAsync();
+        await LoadSavedSenderConfigsAsync().ConfigureAwait(false);
+        await LoadEnOceanHistoryAsync(Charts.SelectedRange).ConfigureAwait(false);
+    }
+
+    public async Task LoadSavedSenderConfigsAsync()
+    {
+        if (_repository is null || Volatile.Read(ref _disposed) != 0)
+            return;
+
+        try
+        {
+            IReadOnlyList<EnOceanSenderConfigRecord> configs = await _repository
+                .GetAllSenderConfigsAsync(_disposeCts.Token)
+                .ConfigureAwait(false);
+
+            await _dispatcher.InvokeAsync(() =>
+            {
+                _senderConfigs.Clear();
+                foreach (EnOceanSenderConfigRecord cfg in configs)
+                {
+                    if (!EnOceanIdNormalizer.IsValidRadioSenderId(cfg.SenderId))
+                        continue;
+
+                    _senderConfigs[cfg.SenderId] = cfg;
+                    if (!string.IsNullOrWhiteSpace(cfg.EepProfileId))
+                        EepRegistry.Default.BindSenderProfile(cfg.SenderId, cfg.EepProfileId);
+
+                    EnOceanSenderViewModel sender = GetOrCreateSender(cfg.SenderId);
+                    sender.ApplyConfig(cfg);
+                }
+
+                ApplySenderVisibilityFilters();
+                NotifySenderCountProperties();
+                ScheduleFilter(debounce: false);
+            }, _disposeCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Failed loading saved EnOcean sender configs: {0}", ex.Message);
+        }
+    }
+
+    partial void OnSelectedSubSectionChanged(EnOceanSubSection value)
+    {
+        Charts.IsChartsSectionSelected = value == EnOceanSubSection.Charts;
+    }
+
+    partial void OnIsWorkspaceActiveChanged(bool value)
+    {
+        Charts.IsWorkspaceActive = value;
+    }
+
+    partial void OnFilterFeedBySelectedSendersChanged(bool value) => ScheduleFilter(debounce: false);
+
+    partial void OnSenderSearchTextChanged(string value) => ApplySenderVisibilityFilters();
+
+    partial void OnSenderDirectoryFilterModeChanged(string value) => ApplySenderVisibilityFilters();
+
+    partial void OnSelectedConfigSenderChanged(EnOceanSenderViewModel? value)
+    {
+        if (!_suppressAliasClearFeedback)
+            AliasSaveFeedback = string.Empty;
+
+        if (value is null)
+        {
+            EditAliasText = string.Empty;
+            EditNotesText = string.Empty;
+            AliasValidationError = string.Empty;
+            return;
+        }
+
+        EditAliasText = value.Alias;
+        EditNotesText = value.Notes;
+
+        if (!string.IsNullOrWhiteSpace(value.EepProfileId))
+        {
+            var match = AvailableEepProfiles.FirstOrDefault(p =>
+                p.ProfileId.Equals(value.EepProfileId, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+                SelectedSenderEepProfile = match;
+        }
+
+        ValidateEditAlias();
+        value.TriggerLocatePulse();
+    }
+
+    partial void OnEditAliasTextChanged(string value)
+    {
+        if (!_suppressAliasClearFeedback)
+            AliasSaveFeedback = string.Empty;
+        ValidateEditAlias();
     }
 
     partial void OnSelectedErp1PresetChanged(Erp1PresetItem? value)
@@ -464,6 +720,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             Erp1SenderIdHex = value.BaseId;
             Erp2OriginatorIdHex = value.BaseId;
         }
+        OnPropertyChanged(nameof(TargetDongleSummary));
     }
 
     partial void OnSelectedTelegramChanged(EnOceanTelegramRow? value)
@@ -483,11 +740,508 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     partial void OnFilterTextChanged(string value) => ScheduleFilter(debounce: true);
     partial void OnSelectedDongleFilterChanged(string value) => ScheduleFilter(debounce: false);
 
+    public void RefreshThemeBrushes()
+    {
+        for (int i = 0; i < Senders.Count; i++)
+            Senders[i].RefreshThemeBrush();
+
+        Charts.RefreshThemeColors(_senderMap);
+    }
+
+    [RelayCommand]
+    private void SelectSubSection(string? sectionIndex)
+    {
+        if (int.TryParse(sectionIndex, out int idx) && Enum.IsDefined(typeof(EnOceanSubSection), idx))
+            SelectedSubSection = (EnOceanSubSection)idx;
+    }
+
     [RelayCommand]
     private void SelectTransmitTab(string? tabIndex)
     {
         if (int.TryParse(tabIndex, out int idx) && idx >= 0 && idx <= 2)
             SelectedTransmitTabIndex = idx;
+    }
+
+    [RelayCommand]
+    private void ClearSenderSearch() => SenderSearchText = string.Empty;
+
+    [RelayCommand]
+    private void SetDirectoryFilterMode(string? mode)
+    {
+        if (!string.IsNullOrWhiteSpace(mode))
+            SenderDirectoryFilterMode = mode;
+    }
+
+    [RelayCommand]
+    private void SelectAllSenders()
+    {
+        var batch = new Dictionary<string, bool>(Senders.Count, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < Senders.Count; i++)
+        {
+            Senders[i].IsSolo = false;
+            Senders[i].SetIsSelectedSilently(true);
+            batch[Senders[i].SenderId] = true;
+        }
+        FinishBulkSenderSelectionChange(batch);
+    }
+
+    [RelayCommand]
+    private void DeselectAllSenders()
+    {
+        var batch = new Dictionary<string, bool>(Senders.Count, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < Senders.Count; i++)
+        {
+            Senders[i].IsSolo = false;
+            Senders[i].SetIsSelectedSilently(false);
+            batch[Senders[i].SenderId] = false;
+        }
+        FinishBulkSenderSelectionChange(batch);
+    }
+
+    [RelayCommand]
+    private void SelectNamedSendersOnly()
+    {
+        var batch = new Dictionary<string, bool>(Senders.Count, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < Senders.Count; i++)
+        {
+            bool keep = Senders[i].HasAlias;
+            Senders[i].IsSolo = false;
+            Senders[i].SetIsSelectedSilently(keep);
+            batch[Senders[i].SenderId] = keep;
+        }
+        FinishBulkSenderSelectionChange(batch);
+    }
+
+    private void FinishBulkSenderSelectionChange(Dictionary<string, bool> batch)
+    {
+        ApplySenderVisibilityFilters();
+        NotifySenderCountProperties();
+        ScheduleFilter(debounce: false);
+        RebuildChartsFromEffectiveSamples();
+        PersistSelectionsInBackground(batch);
+    }
+
+    private void SoloSender(EnOceanSenderViewModel target)
+    {
+        if (target.IsSolo)
+        {
+            SelectAllSenders();
+            return;
+        }
+
+        var batch = new Dictionary<string, bool>(Senders.Count, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < Senders.Count; i++)
+        {
+            EnOceanSenderViewModel s = Senders[i];
+            bool keep = string.Equals(s.SenderId, target.SenderId, StringComparison.OrdinalIgnoreCase);
+            s.IsSolo = keep;
+            s.SetIsSelectedSilently(keep);
+            batch[s.SenderId] = keep;
+        }
+
+        FinishBulkSenderSelectionChange(batch);
+    }
+
+    private void OnSenderSelectionChanged(EnOceanSenderViewModel sender, bool isSelected)
+    {
+        for (int i = 0; i < Senders.Count; i++)
+            Senders[i].IsSolo = false;
+
+        ApplySenderVisibilityFilters();
+        NotifySenderCountProperties();
+        ScheduleFilter(debounce: false);
+        RebuildChartsFromEffectiveSamples();
+
+        if (!IsSampleMode && _repository is not null)
+        {
+            string id = sender.SenderId;
+            _ = PersistSingleSelectionAsync(id, isSelected);
+        }
+    }
+
+    private async Task PersistSingleSelectionAsync(string senderId, bool isSelected)
+    {
+        if (_repository is null || IsSampleMode)
+            return;
+
+        try
+        {
+            await _repository.UpdateSenderSelectionAsync(senderId, isSelected, _disposeCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Failed persisting sender selection for {0}: {1}", senderId, ex.Message);
+        }
+    }
+
+    private void PersistSelectionsInBackground(Dictionary<string, bool> batch)
+    {
+        if (_repository is null || IsSampleMode || batch.Count == 0)
+            return;
+
+        foreach (var (id, sel) in batch)
+        {
+            if (_senderConfigs.TryGetValue(id, out var existing))
+                _senderConfigs[id] = existing with { IsSelected = sel, UpdatedAtUtc = DateTime.UtcNow };
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _repository.UpdateSenderSelectionsBatchAsync(batch, _disposeCts.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning("Failed persisting sender selection batch: {0}", ex.Message);
+            }
+        });
+    }
+
+    private void OnSenderConfigureRequested(EnOceanSenderViewModel sender)
+    {
+        LocateSender(sender);
+    }
+
+    [RelayCommand]
+    private void LocateSender(EnOceanSenderViewModel? sender)
+    {
+        if (sender is null)
+            return;
+
+        SelectedSubSection = EnOceanSubSection.Senders;
+        SelectedConfigSender = sender;
+        sender.TriggerLocatePulse();
+        ScrollSenderIntoViewRequested?.Invoke(sender);
+    }
+
+    [RelayCommand]
+    private void ConfigureSenderFromTelegram()
+    {
+        if (SelectedTelegram is null || string.IsNullOrWhiteSpace(SelectedTelegram.SenderNormalizedId))
+            return;
+
+        EnOceanSenderViewModel sender = GetOrCreateSender(SelectedTelegram.SenderNormalizedId);
+        LocateSender(sender);
+    }
+
+    [RelayCommand]
+    private async Task SaveSelectedSenderAliasAsync()
+    {
+        if (SelectedConfigSender is null)
+            return;
+
+        ValidateEditAlias();
+        if (HasAliasValidationError)
+            return;
+
+        EnOceanSenderViewModel sender = SelectedConfigSender;
+        string? normalizedAlias = EnOceanIdNormalizer.NormalizeAlias(EditAliasText);
+        string? normalizedNotes = EnOceanIdNormalizer.NormalizeAlias(EditNotesText);
+        string? eep = string.IsNullOrWhiteSpace(sender.EepProfileId) ? null : sender.EepProfileId;
+
+        var record = new EnOceanSenderConfigRecord(
+            sender.SenderId,
+            normalizedAlias,
+            eep,
+            sender.IsSelected,
+            normalizedNotes,
+            DateTime.UtcNow);
+
+        if (!IsSampleMode && _repository is not null)
+        {
+            SenderAliasSaveResult result = await _repository
+                .UpsertSenderConfigAsync(record, _disposeCts.Token)
+                .ConfigureAwait(false);
+
+            if (!result.Success)
+            {
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    AliasValidationError = result.ErrorMessage ?? "Could not save 1-to-1 alias.";
+                    AliasSaveFeedback = string.Empty;
+                }).ConfigureAwait(false);
+                return;
+            }
+        }
+
+        await _dispatcher.InvokeAsync(() =>
+        {
+            _senderConfigs[sender.SenderId] = record;
+            sender.Alias = normalizedAlias ?? string.Empty;
+            sender.Notes = normalizedNotes ?? string.Empty;
+
+            UpdateTelegramRowsForSender(sender.SenderId, normalizedAlias ?? string.Empty);
+            ApplySenderVisibilityFilters();
+            RebuildChartsFromEffectiveSamples();
+
+            _suppressAliasClearFeedback = true;
+            try
+            {
+                AliasValidationError = string.Empty;
+                AliasSaveFeedback = normalizedAlias is null
+                    ? $"Cleared alias for {sender.SenderId}"
+                    : $"Saved 1-to-1 alias '{normalizedAlias}' ↔ {sender.SenderId}";
+            }
+            finally
+            {
+                _suppressAliasClearFeedback = false;
+            }
+
+            OnPropertyChanged(nameof(SelectedPacketGuidance));
+            sender.TriggerLocatePulse();
+        }).ConfigureAwait(false);
+    }
+
+    [RelayCommand]
+    private Task ClearSelectedSenderAliasAsync()
+    {
+        EditAliasText = string.Empty;
+        return SaveSelectedSenderAliasAsync();
+    }
+
+    [RelayCommand]
+    private async Task ApplySelectedSenderEepAsync()
+    {
+        if (SelectedConfigSender is null || SelectedSenderEepProfile is null)
+            return;
+
+        EnOceanSenderViewModel sender = SelectedConfigSender;
+        EepProfileInfo profile = SelectedSenderEepProfile;
+
+        EepRegistry.Default.BindSenderProfile(sender.SenderId, profile.ProfileId);
+
+        var record = new EnOceanSenderConfigRecord(
+            sender.SenderId,
+            EnOceanIdNormalizer.NormalizeAlias(sender.Alias),
+            profile.ProfileId,
+            sender.IsSelected,
+            EnOceanIdNormalizer.NormalizeAlias(sender.Notes),
+            DateTime.UtcNow);
+
+        if (!IsSampleMode && _repository is not null)
+            await _repository.UpsertSenderConfigAsync(record, _disposeCts.Token).ConfigureAwait(false);
+
+        await _dispatcher.InvokeAsync(() =>
+        {
+            _senderConfigs[sender.SenderId] = record;
+            sender.EepProfileId = profile.ProfileId;
+            sender.EepProfileTitle = profile.Title;
+
+            ReDecodeSamplesAndRowsForSender(sender, profile.ProfileId);
+            RebuildChartsFromEffectiveSamples();
+            AliasSaveFeedback = $"Applied {profile.ProfileId} to {sender.DisplayName}";
+            sender.TriggerLocatePulse();
+        }).ConfigureAwait(false);
+    }
+
+    [RelayCommand]
+    private void CopySenderId()
+    {
+        if (SelectedConfigSender is null)
+            return;
+
+        try
+        {
+            Clipboard.SetText(SelectedConfigSender.SenderId);
+            AliasSaveFeedback = $"Copied {SelectedConfigSender.SenderId}";
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Clipboard copy failed: {0}", ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private void OpenChartsForSelectedSender()
+    {
+        if (SelectedConfigSender is not null && !SelectedConfigSender.IsSelected)
+            SelectedConfigSender.IsSelected = true;
+
+        SelectedSubSection = EnOceanSubSection.Charts;
+    }
+
+    [RelayCommand]
+    private void OpenLiveFeedForSelectedSender()
+    {
+        if (SelectedConfigSender is not null && !SelectedConfigSender.IsSelected)
+            SelectedConfigSender.IsSelected = true;
+
+        SelectedSubSection = EnOceanSubSection.LiveFeed;
+    }
+
+    private void ValidateEditAlias()
+    {
+        if (SelectedConfigSender is null)
+        {
+            AliasValidationError = string.Empty;
+            return;
+        }
+
+        string? trimmed = EnOceanIdNormalizer.NormalizeAlias(EditAliasText);
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            AliasValidationError = string.Empty;
+            return;
+        }
+
+        foreach (EnOceanSenderViewModel other in Senders)
+        {
+            if (string.Equals(other.SenderId, SelectedConfigSender.SenderId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!string.IsNullOrWhiteSpace(other.Alias) &&
+                string.Equals(other.Alias.Trim(), trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                AliasValidationError = $"'{trimmed}' is already assigned to {other.SenderId} (must be 1-to-1).";
+                return;
+            }
+        }
+
+        AliasValidationError = string.Empty;
+    }
+
+    [RelayCommand]
+    private void LoadEnOceanSampleData()
+    {
+        DateTime now = _timeProvider.GetLocalNow().DateTime;
+        var (samples, rows) = EnOceanSampleDataGenerator.GenerateBatch(now);
+
+        IsSampleMode = true;
+        CancelPendingFilter();
+        while (_incomingQueue.TryDequeue(out _)) { }
+        _storedSamples.Clear();
+        _liveSamples.Clear();
+        _seenStoredKeys.Clear();
+        _senderMap.Clear();
+        Senders.Clear();
+
+        foreach (var seed in EnOceanSampleDataGenerator.Seeds)
+        {
+            EnOceanSenderViewModel sender = GetOrCreateSender(seed.SenderId);
+            // Leave the last seed unnamed so users can test assigning a 1-to-1 alias immediately!
+            if (!string.Equals(seed.SenderId, "0512FF06", StringComparison.OrdinalIgnoreCase))
+                sender.Alias = seed.SuggestedAlias;
+            sender.EepProfileId = seed.ProfileId;
+            sender.EepProfileTitle = seed.ProfileTitle;
+        }
+
+        foreach (EnOceanTelemetrySample sample in samples)
+        {
+            _liveSamples.Add(sample);
+            EnOceanSenderViewModel sender = GetOrCreateSender(sample.SenderId);
+            sender.RecordTelemetry(
+                sample.TimestampLocal,
+                now,
+                sample.SerialNumber,
+                sample.RorgDisplay,
+                sample.ProfileId,
+                sample.ProfileTitle,
+                sample.RssiDbm,
+                sample.Summary,
+                sample.Metrics);
+        }
+
+        DisplayedTelegrams.Clear();
+        DisplayedTelegrams.AppendBatch(rows, CreateFilterPredicate());
+
+        Interlocked.Exchange(ref _totalRxCount, rows.Count);
+        Interlocked.Exchange(ref _totalTxCount, 0);
+        RxCountDisplay = rows.Count;
+        TxCountDisplay = 0;
+
+        SelectedConfigSender = Senders.FirstOrDefault();
+        ApplySenderVisibilityFilters();
+        NotifySenderCountProperties();
+        Charts.SelectedRange = EnOceanChartRange.All;
+        RebuildChartsFromEffectiveSamples();
+        SetCommandFeedback(true, $"Sample mode: {Senders.Count} senders, {rows.Count:N0} telegrams");
+    }
+
+    [RelayCommand]
+    private async Task ExitEnOceanSampleDataAsync()
+    {
+        IsSampleMode = false;
+        CancelPendingFilter();
+        while (_incomingQueue.TryDequeue(out _)) { }
+        DisplayedTelegrams.Clear();
+        _storedSamples.Clear();
+        _liveSamples.Clear();
+        _seenStoredKeys.Clear();
+        _senderMap.Clear();
+        Senders.Clear();
+        SelectedConfigSender = null;
+        Interlocked.Exchange(ref _totalRxCount, 0);
+        Interlocked.Exchange(ref _totalTxCount, 0);
+        RxCountDisplay = 0;
+        TxCountDisplay = 0;
+
+        await LoadSavedSenderConfigsAsync().ConfigureAwait(false);
+        await LoadEnOceanHistoryAsync(Charts.SelectedRange).ConfigureAwait(false);
+    }
+
+    [RelayCommand]
+    private void SimulateSamplePing()
+    {
+        if (!IsSampleMode)
+            return;
+
+        DateTime now = _timeProvider.GetLocalNow().DateTime;
+        DateTime nowUtc = now.ToUniversalTime();
+        int idx = Interlocked.Increment(ref _samplePingCounter);
+        var seed = EnOceanSampleDataGenerator.Seeds[idx % EnOceanSampleDataGenerator.Seeds.Count];
+        EnOceanTelemetrySample sample = EnOceanSampleDataGenerator.CreateLivePingSample(seed, now, idx);
+
+        _liveSamples.Add(sample);
+        if (_liveSamples.Count > MaxLiveSamples)
+            _liveSamples.RemoveAt(0);
+
+        EnOceanSenderViewModel sender = GetOrCreateSender(sample.SenderId);
+        sender.RecordTelemetry(
+            sample.TimestampLocal,
+            now,
+            sample.SerialNumber,
+            sample.RorgDisplay,
+            sample.ProfileId,
+            sample.ProfileTitle,
+            sample.RssiDbm,
+            sample.Summary,
+            sample.Metrics);
+        sender.TriggerActivityPulse(nowUtc);
+
+        if (IsIdentifyModeEnabled)
+            MoveSenderToTop(sender);
+
+        var row = new EnOceanTelegramRow
+        {
+            TimestampLocal = sample.TimestampLocal,
+            TimeDisplay = sample.TimestampLocal.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture),
+            Direction = "RX",
+            SerialNumber = sample.SerialNumber,
+            Protocol = sample.Protocol,
+            PacketType = 1,
+            PacketTypeName = "RadioErp1",
+            RorgDisplay = sample.RorgDisplay,
+            SenderHex = sample.SenderId,
+            SenderNormalizedId = sample.SenderId,
+            SenderAlias = sender.Alias,
+            DestinationHex = "FFFFFFFF",
+            ProfileId = sample.ProfileId,
+            ProfileTitle = sample.ProfileTitle,
+            RssiDbm = sample.RssiDbm,
+            RssiDisplay = sample.RssiDbm.HasValue ? $"{sample.RssiDbm.Value} dBm" : "—",
+            Summary = sample.Summary,
+            DataHex = "LIVE",
+            OptionalDataHex = string.Empty,
+            RawFrameHex = string.Empty
+        };
+
+        DisplayedTelegrams.AppendBatch(new[] { row }, CreateFilterPredicate());
+        long rx = Interlocked.Increment(ref _totalRxCount);
+        RxCountDisplay = rx;
+
+        if (sender.IsSelected && IsSampleInActiveRange(sample) && !Charts.AppendLiveSample(sample, sender))
+            RebuildChartsFromEffectiveSamples();
     }
 
     [RelayCommand]
@@ -662,6 +1416,46 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     }
 
     [RelayCommand]
+    private async Task StartAllDonglesAsync()
+    {
+        if (_client is null || !_client.IsConnected) return;
+        try
+        {
+            foreach (DongleCardViewModel d in Dongles.ToArray())
+            {
+                if (!d.IsStreaming)
+                    await _client.StartDeviceAsync(d.SerialNumber).ConfigureAwait(false);
+            }
+            var devices = await _client.GetDevicesAsync().ConfigureAwait(false);
+            await _dispatcher.InvokeAsync(() => SyncDongleList(devices)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            ReportCommandError("Start All Dongles", ex.Message);
+        }
+    }
+
+    [RelayCommand]
+    private async Task StopAllDonglesAsync()
+    {
+        if (_client is null || !_client.IsConnected) return;
+        try
+        {
+            foreach (DongleCardViewModel d in Dongles.ToArray())
+            {
+                if (d.IsStreaming)
+                    await _client.StopDeviceAsync(d.SerialNumber).ConfigureAwait(false);
+            }
+            var devices = await _client.GetDevicesAsync().ConfigureAwait(false);
+            await _dispatcher.InvokeAsync(() => SyncDongleList(devices)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            ReportCommandError("Stop All Dongles", ex.Message);
+        }
+    }
+
+    [RelayCommand]
     private async Task DisconnectDongleAsync(DongleCardViewModel? dongle)
     {
         if (_client is null || !_client.IsConnected || dongle is null) return;
@@ -692,49 +1486,77 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     }
 
     [RelayCommand]
-    private void ToggleTransmitDrawer() => IsTransmitDrawerExpanded = !IsTransmitDrawerExpanded;
-
-    [RelayCommand]
-    private void AssignSelectedEepProfile()
+    private async Task AssignSelectedEepProfileAsync()
     {
         if (SelectedTelegram is null || SelectedAssignProfile is null) return;
         if (string.IsNullOrWhiteSpace(SelectedTelegram.SenderHex)) return;
 
-        EepRegistry.Default.BindSenderProfile(SelectedTelegram.SenderHex, SelectedAssignProfile.ProfileId);
+        string senderId = EnOceanIdNormalizer.Normalize(SelectedTelegram.SenderHex);
+        EepProfileInfo profile = SelectedAssignProfile;
+        EepRegistry.Default.BindSenderProfile(senderId, profile.ProfileId);
 
-        if (!string.IsNullOrWhiteSpace(SelectedTelegram.RawFrameHex))
+        EnOceanSenderViewModel sender = GetOrCreateSender(senderId);
+        sender.EepProfileId = profile.ProfileId;
+        sender.EepProfileTitle = profile.Title;
+
+        if (!IsSampleMode && _repository is not null)
         {
-            try
+            var record = new EnOceanSenderConfigRecord(
+                sender.SenderId,
+                EnOceanIdNormalizer.NormalizeAlias(sender.Alias),
+                profile.ProfileId,
+                sender.IsSelected,
+                EnOceanIdNormalizer.NormalizeAlias(sender.Notes),
+                DateTime.UtcNow);
+            await _repository.UpsertSenderConfigAsync(record, _disposeCts.Token).ConfigureAwait(false);
+            _senderConfigs[sender.SenderId] = record;
+        }
+
+        await _dispatcher.InvokeAsync(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(SelectedTelegram.RawFrameHex))
             {
-                var parser = new Esp3ParserContext();
-                Esp3Packet? parsed = null;
-                parser.PacketReceived += (_, p) => parsed = p;
-                parser.Feed(Convert.FromHexString(SelectedTelegram.RawFrameHex));
-
-                if (parsed is not null)
+                try
                 {
-                    var decoded = EepRegistry.Default.DecodeEsp3(parsed, SelectedAssignProfile.ProfileId);
-                    SelectedTelegram.ProfileId = decoded.ProfileId;
-                    SelectedTelegram.ProfileTitle = decoded.ProfileTitle;
-                    SelectedTelegram.Summary = decoded.Summary;
-                    SelectedTelegram.DecodedFields = decoded.Fields
-                        .Select(f => new EepFieldDto { Name = f.Name, Value = f.Value, Unit = f.Unit })
-                        .ToList();
+                    var parser = new Esp3ParserContext();
+                    Esp3Packet? parsed = null;
+                    parser.PacketReceived += (_, p) => parsed = p;
+                    parser.Feed(Convert.FromHexString(SelectedTelegram.RawFrameHex));
 
-                    SelectedPacketFields.Clear();
-                    foreach (var f in SelectedTelegram.DecodedFields)
-                        SelectedPacketFields.Add(f);
+                    if (parsed is not null)
+                    {
+                        var decoded = EepRegistry.Default.DecodeEsp3(parsed, profile.ProfileId);
+                        SelectedTelegram.ProfileId = decoded.ProfileId;
+                        SelectedTelegram.ProfileTitle = decoded.ProfileTitle;
+                        SelectedTelegram.Summary = decoded.Summary;
+                        SelectedTelegram.DecodedFields = decoded.Fields
+                            .Select(f => new EepFieldDto
+                            {
+                                Name = f.Name,
+                                Value = f.Value,
+                                Unit = f.Unit,
+                                NumericValue = f.NumericValue
+                            })
+                            .ToList();
 
-                    OnPropertyChanged(nameof(SelectedPacketGuidance));
-                    DisplayedTelegrams.RebuildFilterSynchronously(CreateFilterPredicate());
-                    SetCommandFeedback(true, $"Assigned {SelectedAssignProfile.ProfileId} to {SelectedTelegram.SenderHex}");
+                        SelectedPacketFields.Clear();
+                        foreach (var f in SelectedTelegram.DecodedFields)
+                            SelectedPacketFields.Add(f);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ReportCommandError("EEP Decode Failed", ex.Message);
+                    return;
                 }
             }
-            catch (Exception ex)
-            {
-                ReportCommandError("EEP Decode Failed", ex.Message);
-            }
-        }
+
+            ReDecodeSamplesAndRowsForSender(sender, profile.ProfileId);
+            RebuildChartsFromEffectiveSamples();
+            OnPropertyChanged(nameof(SelectedPacketGuidance));
+            DisplayedTelegrams.RebuildFilterSynchronously(CreateFilterPredicate());
+            SetCommandFeedback(true, $"Assigned {profile.ProfileId} to {sender.DisplayName}");
+        }).ConfigureAwait(false);
     }
 
     [RelayCommand]
@@ -1030,6 +1852,394 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         catch (Exception ex)
         {
             ReportCommandError("Protocol Command Failed", ex.Message);
+        }
+    }
+
+    public Task LoadEnOceanCustomRangeAsync(DateTime fromLocalInclusive, DateTime toLocalInclusive)
+    {
+        if (fromLocalInclusive > toLocalInclusive)
+            (fromLocalInclusive, toLocalInclusive) = (toLocalInclusive, fromLocalInclusive);
+
+        lock (_historyCtsSync)
+        {
+            _customRange = (fromLocalInclusive, toLocalInclusive, toLocalInclusive.AddSeconds(1));
+        }
+
+        return LoadEnOceanHistoryAsync(EnOceanChartRange.Custom);
+    }
+
+    public async Task LoadEnOceanHistoryAsync(EnOceanChartRange range)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        if (IsSampleMode)
+        {
+            await _dispatcher.InvokeAsync(() =>
+            {
+                Charts.SelectedRange = range;
+                RebuildChartsFromEffectiveSamples();
+            }).ConfigureAwait(false);
+            return;
+        }
+
+        CancellationTokenSource loadCts = ReplaceHistoryLoadCts();
+        CancellationToken ct = loadCts.Token;
+
+        try
+        {
+            await _dispatcher.InvokeAsync(() =>
+            {
+                Charts.SelectedRange = range;
+                Charts.IsLoadingHistory = true;
+            }, ct).ConfigureAwait(false);
+
+            IReadOnlyList<EnOceanTelemetrySample> decodedStored = Array.Empty<EnOceanTelemetrySample>();
+            (DateTime? startLocal, DateTime? endLocalExclusive) = GetChartRangeBoundsLocal(range);
+
+            if (range != EnOceanChartRange.LiveOnly && _repository is not null)
+            {
+                DateTime? startUtc = startLocal?.ToUniversalTime();
+                DateTime? endUtc = endLocalExclusive?.ToUniversalTime();
+
+                IReadOnlyList<StoredUartChunk> chunks = await _repository
+                    .GetStoredUartChunksAsync(startUtc, endUtc, 50_000, ct)
+                    .ConfigureAwait(false);
+
+                if (chunks.Count > 0)
+                {
+                    decodedStored = await Task
+                        .Run(() => EnOceanHistoryDecoder.DecodeChunks(chunks), ct)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            ct.ThrowIfCancellationRequested();
+
+            DateTime nowLocal = _timeProvider.GetLocalNow().DateTime;
+            string summary = FormatChartRangeSummary(range, startLocal, endLocalExclusive);
+
+            await _dispatcher.InvokeAsync(() =>
+            {
+                _storedSamples.Clear();
+                _seenStoredKeys.Clear();
+
+                for (int i = 0; i < decodedStored.Count; i++)
+                {
+                    EnOceanTelemetrySample sample = decodedStored[i];
+                    if (!EnOceanIdNormalizer.IsValidRadioSenderId(sample.SenderId))
+                        continue;
+
+                    _storedSamples.Add(sample);
+                    _seenStoredKeys.Add(BuildSampleDedupKey(sample));
+
+                    EnOceanSenderViewModel sender = GetOrCreateSender(sample.SenderId);
+                    sender.RecordTelemetry(
+                        sample.TimestampLocal,
+                        nowLocal,
+                        sample.SerialNumber,
+                        sample.RorgDisplay,
+                        sample.ProfileId,
+                        sample.ProfileTitle,
+                        sample.RssiDbm,
+                        sample.Summary,
+                        sample.Metrics);
+                }
+
+                ApplySenderVisibilityFilters();
+                NotifySenderCountProperties();
+                RebuildChartsFromEffectiveSamples(summary);
+            }, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning("Failed loading EnOcean UART history: {0}", ex.Message);
+        }
+        finally
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                try
+                {
+                    await _dispatcher.InvokeAsync(() => Charts.IsLoadingHistory = false).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+            ReleaseHistoryLoadCts(loadCts);
+        }
+    }
+
+    private void RebuildChartsFromEffectiveSamples(string? explicitRangeSummary = null)
+    {
+        List<EnOceanTelemetrySample> effective = BuildEffectiveSamplesForActiveRange();
+        var selectedSenders = new List<EnOceanSenderViewModel>(Senders.Count);
+        for (int i = 0; i < Senders.Count; i++)
+        {
+            if (Senders[i].IsSelected)
+                selectedSenders.Add(Senders[i]);
+        }
+
+        string rangeSummary = explicitRangeSummary ?? Charts.ActiveRangeSummary;
+        if (explicitRangeSummary is null)
+        {
+            (DateTime? s, DateTime? e) = GetChartRangeBoundsLocal(Charts.SelectedRange);
+            rangeSummary = FormatChartRangeSummary(Charts.SelectedRange, s, e);
+        }
+
+        Charts.RebuildFromSamples(effective, selectedSenders, rangeSummary);
+    }
+
+    private List<EnOceanTelemetrySample> BuildEffectiveSamplesForActiveRange()
+    {
+        var merged = new List<EnOceanTelemetrySample>(_storedSamples.Count + _liveSamples.Count);
+        var seen = new HashSet<string>(_seenStoredKeys, StringComparer.Ordinal);
+
+        for (int i = 0; i < _storedSamples.Count; i++)
+        {
+            if (IsSampleInActiveRange(_storedSamples[i]))
+                merged.Add(_storedSamples[i]);
+        }
+
+        for (int i = 0; i < _liveSamples.Count; i++)
+        {
+            EnOceanTelemetrySample live = _liveSamples[i];
+            if (!IsSampleInActiveRange(live))
+                continue;
+            if (seen.Add(BuildSampleDedupKey(live)))
+                merged.Add(live);
+        }
+
+        return merged;
+    }
+
+    private bool IsSampleInActiveRange(EnOceanTelemetrySample sample)
+    {
+        if (Charts.SelectedRange == EnOceanChartRange.LiveOnly && sample.IsStoredHistory)
+            return false;
+
+        (DateTime? startLocal, DateTime? endLocalExclusive) = GetChartRangeBoundsLocal(Charts.SelectedRange);
+        if (startLocal.HasValue && sample.TimestampLocal < startLocal.Value)
+            return false;
+        if (endLocalExclusive.HasValue && sample.TimestampLocal >= endLocalExclusive.Value)
+            return false;
+        return true;
+    }
+
+    private (DateTime? StartLocal, DateTime? EndLocalExclusive) GetChartRangeBoundsLocal(EnOceanChartRange range)
+    {
+        DateTime now = _timeProvider.GetLocalNow().DateTime;
+        DateTime today = now.Date;
+        return range switch
+        {
+            EnOceanChartRange.Last12Hours => (now.AddHours(-12), null),
+            EnOceanChartRange.Last24Hours => (now.AddHours(-24), null),
+            EnOceanChartRange.Today => (today, today.AddDays(1)),
+            EnOceanChartRange.ThisWeek => GetCurrentWeekBounds(today),
+            EnOceanChartRange.Custom => GetCustomRangeBoundsLocal(),
+            _ => (null, null)
+        };
+    }
+
+    private (DateTime? StartLocal, DateTime? EndLocalExclusive) GetCustomRangeBoundsLocal()
+    {
+        lock (_historyCtsSync)
+            return (_customRange.StartLocal, _customRange.EndLocalExclusive);
+    }
+
+    private static (DateTime? StartLocal, DateTime? EndLocalExclusive) GetCurrentWeekBounds(DateTime today)
+    {
+        int daysSinceMonday = ((int)today.DayOfWeek + 6) % 7;
+        DateTime weekStart = today.AddDays(-daysSinceMonday);
+        return (weekStart, weekStart.AddDays(7));
+    }
+
+    private string FormatChartRangeSummary(EnOceanChartRange range, DateTime? startLocal, DateTime? endLocalExclusive)
+    {
+        if (IsSampleMode)
+            return "Sample 24h Dataset (In-Memory)";
+
+        return range switch
+        {
+            EnOceanChartRange.Last12Hours => "Last 12 Hours",
+            EnOceanChartRange.Last24Hours => "Last 24 Hours",
+            EnOceanChartRange.Today when startLocal.HasValue => $"Today ({startLocal.Value:yyyy-MM-dd})",
+            EnOceanChartRange.ThisWeek when startLocal.HasValue && endLocalExclusive.HasValue =>
+                $"This Week ({startLocal.Value:MM-dd} → {endLocalExclusive.Value.AddDays(-1):MM-dd})",
+            EnOceanChartRange.LiveOnly => "Live Session Only",
+            EnOceanChartRange.Custom => FormatCustomSummary(),
+            _ => "All Stored + Live"
+        };
+    }
+
+    private string FormatCustomSummary()
+    {
+        lock (_historyCtsSync)
+            return $"{_customRange.StartLocal:yyyy-MM-dd HH:mm:ss} → {_customRange.ToLocalDisplay:yyyy-MM-dd HH:mm:ss}";
+    }
+
+    private static bool IsRadioRxSenderRow(EnOceanTelegramRow row) =>
+        string.Equals(row.Direction, "RX", StringComparison.OrdinalIgnoreCase) &&
+        row.PacketType is (byte)Esp3PacketType.RadioErp1 or (byte)Esp3PacketType.RadioErp2 &&
+        EnOceanIdNormalizer.IsValidRadioSenderId(row.SenderNormalizedId);
+
+    private static string BuildSampleDedupKey(EnOceanTelemetrySample sample) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"{sample.SenderId}|{sample.TimestampUtc.Ticks / TimeSpan.TicksPerSecond}|{sample.RawFrameHex}");
+
+    private void ReDecodeSamplesAndRowsForSender(EnOceanSenderViewModel sender, string profileId)
+    {
+        var metricNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        for (int i = 0; i < _storedSamples.Count; i++)
+        {
+            if (string.Equals(_storedSamples[i].SenderId, sender.SenderId, StringComparison.OrdinalIgnoreCase))
+            {
+                EnOceanTelemetrySample updated = EnOceanHistoryDecoder.ReDecodeSample(_storedSamples[i], profileId);
+                _storedSamples[i] = updated;
+                foreach (var m in updated.Metrics)
+                    metricNames.Add(m.DisplayName);
+                if (updated.TimestampLocal >= sender.LastSeenLocal)
+                {
+                    sender.LastSummary = updated.Summary;
+                    sender.EepProfileTitle = updated.ProfileTitle;
+                }
+            }
+        }
+
+        for (int i = 0; i < _liveSamples.Count; i++)
+        {
+            if (string.Equals(_liveSamples[i].SenderId, sender.SenderId, StringComparison.OrdinalIgnoreCase))
+            {
+                EnOceanTelemetrySample updated = EnOceanHistoryDecoder.ReDecodeSample(_liveSamples[i], profileId);
+                _liveSamples[i] = updated;
+                foreach (var m in updated.Metrics)
+                    metricNames.Add(m.DisplayName);
+                if (updated.TimestampLocal >= sender.LastSeenLocal)
+                {
+                    sender.LastSummary = updated.Summary;
+                    sender.EepProfileTitle = updated.ProfileTitle;
+                }
+            }
+        }
+
+        if (metricNames.Count > 0)
+            sender.ReplaceMetricChips(metricNames);
+
+        EnOceanTelegramRow[] rows = DisplayedTelegrams.CaptureSnapshot();
+        for (int i = 0; i < rows.Length; i++)
+        {
+            EnOceanTelegramRow row = rows[i];
+            if (!string.Equals(row.SenderNormalizedId, sender.SenderId, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(row.RawFrameHex))
+            {
+                continue;
+            }
+
+            try
+            {
+                var parser = new Esp3ParserContext();
+                Esp3Packet? parsed = null;
+                parser.PacketReceived += (_, p) => parsed = p;
+                parser.Feed(Convert.FromHexString(row.RawFrameHex));
+                if (parsed is null) continue;
+
+                var decoded = EepRegistry.Default.DecodeEsp3(parsed, profileId);
+                row.ProfileId = decoded.ProfileId;
+                row.ProfileTitle = decoded.ProfileTitle;
+                row.Summary = decoded.Summary;
+                row.DecodedFields = decoded.Fields
+                    .Select(f => new EepFieldDto
+                    {
+                        Name = f.Name,
+                        Value = f.Value,
+                        Unit = f.Unit,
+                        NumericValue = f.NumericValue
+                    })
+                    .ToList();
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private EnOceanSenderViewModel GetOrCreateSender(string normalizedSenderId)
+    {
+        if (_senderMap.TryGetValue(normalizedSenderId, out EnOceanSenderViewModel? existing))
+            return existing;
+
+        int colorIndex = Senders.Count;
+        var sender = new EnOceanSenderViewModel(
+            normalizedSenderId,
+            colorIndex,
+            OnSenderSelectionChanged,
+            SoloSender,
+            OnSenderConfigureRequested);
+
+        if (_senderConfigs.TryGetValue(normalizedSenderId, out EnOceanSenderConfigRecord? cfg))
+            sender.ApplyConfig(cfg);
+
+        _senderMap[normalizedSenderId] = sender;
+        Senders.Add(sender);
+        return sender;
+    }
+
+    private void MoveSenderToTop(EnOceanSenderViewModel sender)
+    {
+        int idx = Senders.IndexOf(sender);
+        if (idx > 0)
+            Senders.Move(idx, 0);
+    }
+
+    private void ApplySenderVisibilityFilters()
+    {
+        string query = SenderSearchText?.Trim() ?? string.Empty;
+        bool hasQuery = query.Length > 0;
+        string mode = SenderDirectoryFilterMode;
+
+        for (int i = 0; i < Senders.Count; i++)
+        {
+            EnOceanSenderViewModel s = Senders[i];
+            bool matchesQuery = !hasQuery
+                || s.SenderId.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.Alias.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.EepProfileId.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.LastSummary.Contains(query, StringComparison.OrdinalIgnoreCase);
+
+            s.IsVisibleInSidebar = matchesQuery;
+
+            bool matchesMode = mode switch
+            {
+                "Selected" => s.IsSelected,
+                "Named" => s.HasAlias,
+                "Active" => s.IsRecentlyActive,
+                _ => true
+            };
+
+            s.IsVisibleInDirectory = matchesQuery && matchesMode;
+        }
+    }
+
+    private void NotifySenderCountProperties()
+    {
+        OnPropertyChanged(nameof(TotalSenderCount));
+        OnPropertyChanged(nameof(SelectedSenderCount));
+        OnPropertyChanged(nameof(HasAnySenders));
+        OnPropertyChanged(nameof(SenderFilterSummary));
+    }
+
+    private void UpdateTelegramRowsForSender(string senderId, string alias)
+    {
+        EnOceanTelegramRow[] snapshot = DisplayedTelegrams.CaptureSnapshot();
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            if (string.Equals(snapshot[i].SenderNormalizedId, senderId, StringComparison.OrdinalIgnoreCase))
+                snapshot[i].SenderAlias = alias;
         }
     }
 
@@ -1379,20 +2589,24 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private void OnPipePacketReceived(Esp3PacketDto dto)
     {
         Interlocked.Increment(ref _totalRxCount);
-        if (IsCapturePaused) return;
+        if (IsCapturePaused || IsSampleMode) return;
         _incomingQueue.Enqueue(ToRow(dto));
     }
 
     private void OnPipePacketSent(Esp3PacketDto dto)
     {
         Interlocked.Increment(ref _totalTxCount);
-        if (IsCapturePaused) return;
+        if (IsCapturePaused || IsSampleMode) return;
         _incomingQueue.Enqueue(ToRow(dto));
     }
 
     private static EnOceanTelegramRow ToRow(Esp3PacketDto dto)
     {
-        DateTime local = dto.TimestampUtc.ToLocalTime();
+        DateTime local = dto.TimestampUtc.Kind == DateTimeKind.Utc
+            ? dto.TimestampUtc.ToLocalTime()
+            : dto.TimestampUtc;
+        string normalizedSender = EnOceanIdNormalizer.Normalize(dto.SenderHex);
+
         return new EnOceanTelegramRow
         {
             TimestampLocal = local,
@@ -1404,9 +2618,11 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             PacketTypeName = dto.PacketTypeName,
             RorgDisplay = string.IsNullOrEmpty(dto.RorgName) ? dto.PacketTypeName : $"{dto.RorgName} ({dto.RorgHex})",
             SenderHex = dto.SenderHex,
+            SenderNormalizedId = normalizedSender,
             DestinationHex = dto.DestinationHex,
             ProfileId = dto.ProfileId,
             ProfileTitle = dto.ProfileTitle,
+            RssiDbm = dto.RssiDbm,
             RssiDisplay = dto.RssiDbm.HasValue ? $"{dto.RssiDbm.Value} dBm" : "—",
             Summary = dto.Summary,
             DataHex = dto.DataHex,
@@ -1423,8 +2639,10 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
         long rx = Interlocked.Read(ref _totalRxCount);
         long tx = Interlocked.Read(ref _totalTxCount);
+        DateTime nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+        bool shouldRefreshAges = nowUtc - _lastAgeRefreshUtc >= AgeRefreshInterval && Senders.Count > 0;
 
-        if (_incomingQueue.IsEmpty && rx == RxCountDisplay && tx == TxCountDisplay)
+        if (_incomingQueue.IsEmpty && rx == RxCountDisplay && tx == TxCountDisplay && !shouldRefreshAges)
             return;
 
         var drained = new List<EnOceanTelegramRow>(128);
@@ -1433,11 +2651,109 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
         await _dispatcher.InvokeAsync(() =>
         {
+            if (shouldRefreshAges)
+            {
+                _lastAgeRefreshUtc = nowUtc;
+                DateTime nowLocal = _timeProvider.GetLocalNow().DateTime;
+                for (int i = 0; i < Senders.Count; i++)
+                    Senders[i].RefreshRelativeTime(nowLocal);
+            }
+
             RxCountDisplay = rx;
             TxCountDisplay = tx;
 
-            if (drained.Count == 0) return;
+            if (drained.Count == 0)
+                return;
+
+            DateTime currentLocal = _timeProvider.GetLocalNow().DateTime;
+            bool senderListChanged = false;
+            bool needsChartRebuild = false;
+            bool appendedChartPoints = false;
+
+            for (int i = 0; i < drained.Count; i++)
+            {
+                EnOceanTelegramRow row = drained[i];
+                if (!IsRadioRxSenderRow(row))
+                {
+                    if (!string.IsNullOrEmpty(row.SenderNormalizedId) &&
+                        _senderMap.TryGetValue(row.SenderNormalizedId, out EnOceanSenderViewModel? knownSender))
+                    {
+                        row.SenderAlias = knownSender.Alias;
+                    }
+                    continue;
+                }
+
+                bool existed = _senderMap.ContainsKey(row.SenderNormalizedId);
+                EnOceanSenderViewModel sender = GetOrCreateSender(row.SenderNormalizedId);
+                if (!existed)
+                    senderListChanged = true;
+
+                row.SenderAlias = sender.Alias;
+
+                IReadOnlyList<EnOceanMetricPoint> metrics = EnOceanMetricExtractor.Extract(row.DecodedFields, row.RssiDbm);
+                sender.RecordTelemetry(
+                    row.TimestampLocal,
+                    currentLocal,
+                    row.SerialNumber,
+                    row.RorgDisplay,
+                    row.ProfileId,
+                    row.ProfileTitle,
+                    row.RssiDbm,
+                    row.Summary,
+                    metrics);
+                sender.TriggerActivityPulse(nowUtc);
+
+                if (IsIdentifyModeEnabled)
+                    MoveSenderToTop(sender);
+
+                DateTime tsUtc = row.TimestampLocal.Kind == DateTimeKind.Utc
+                    ? row.TimestampLocal
+                    : row.TimestampLocal.ToUniversalTime();
+
+                var sample = new EnOceanTelemetrySample
+                {
+                    TimestampUtc = tsUtc,
+                    TimestampLocal = row.TimestampLocal,
+                    UnixSeconds = (tsUtc - DateTime.UnixEpoch).TotalSeconds,
+                    SerialNumber = row.SerialNumber,
+                    SenderId = row.SenderNormalizedId,
+                    Direction = row.Direction,
+                    Protocol = row.Protocol,
+                    RorgDisplay = row.RorgDisplay,
+                    ProfileId = row.ProfileId,
+                    ProfileTitle = row.ProfileTitle,
+                    RssiDbm = row.RssiDbm,
+                    Summary = row.Summary,
+                    RawFrameHex = row.RawFrameHex,
+                    IsStoredHistory = false,
+                    Metrics = metrics
+                };
+
+                _liveSamples.Add(sample);
+                if (_liveSamples.Count > MaxLiveSamples)
+                    _liveSamples.RemoveAt(0);
+
+                if (sender.IsSelected && IsSampleInActiveRange(sample))
+                {
+                    if (Charts.AppendLiveSample(sample, sender, deferLegendUpdate: true))
+                        appendedChartPoints = true;
+                    else
+                        needsChartRebuild = true;
+                }
+            }
+
+            if (senderListChanged)
+            {
+                ApplySenderVisibilityFilters();
+                NotifySenderCountProperties();
+            }
+
             DisplayedTelegrams.AppendBatch(drained, CreateFilterPredicate());
+
+            if (needsChartRebuild)
+                RebuildChartsFromEffectiveSamples();
+            else if (appendedChartPoints)
+                Charts.RefreshLegend();
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -1448,11 +2764,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         bool hasDongleFilter = !string.IsNullOrEmpty(dongleFilter) &&
                                !dongleFilter.StartsWith("All Dongles", StringComparison.OrdinalIgnoreCase);
         bool hasTextFilter = query.Length > 0;
+        bool hasSenderFilter = FilterFeedBySelectedSenders && Senders.Count > 0;
 
-        if (!hasDongleFilter && !hasTextFilter)
+        if (!hasDongleFilter && !hasTextFilter && !hasSenderFilter)
             return null;
 
-        return row => MatchesFilter(row, hasDongleFilter ? dongleFilter : null, query);
+        return row => MatchesFilter(row, hasDongleFilter ? dongleFilter : null, query, hasSenderFilter);
     }
 
     private void ScheduleFilter(bool debounce)
@@ -1513,7 +2830,6 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
                 if (ct.IsCancellationRequested || Volatile.Read(ref _disposed) != 0)
                     return;
 
-                // Reconcile if new items arrived while filtering off-thread
                 if (DisplayedTelegrams.TotalCount == snapshot.Length)
                     DisplayedTelegrams.ApplyFilter(indices, indices.Length);
                 else
@@ -1535,8 +2851,14 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         }
     }
 
-    private static bool MatchesFilter(EnOceanTelegramRow row, string? dongleSerial, string query)
+    private bool MatchesFilter(EnOceanTelegramRow row, string? dongleSerial, string query, bool filterBySelectedSenders)
     {
+        if (filterBySelectedSenders && !string.IsNullOrEmpty(row.SenderNormalizedId))
+        {
+            if (_senderMap.TryGetValue(row.SenderNormalizedId, out var sender) && !sender.IsSelected)
+                return false;
+        }
+
         if (dongleSerial is not null && !string.Equals(row.SerialNumber, dongleSerial, StringComparison.OrdinalIgnoreCase))
             return false;
 
@@ -1544,6 +2866,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             return true;
 
         return row.SenderHex.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               row.SenderAlias.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                row.ProfileId.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                row.Summary.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                row.RorgDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
@@ -1586,6 +2909,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             SelectedDongle = Dongles.FirstOrDefault();
 
         OnPropertyChanged(nameof(TargetDongleSummary));
+        OnPropertyChanged(nameof(DongleRailSummary));
     }
 
     private void OnPipeDeviceConnected(DongleInfoDto dto)
@@ -1607,6 +2931,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             }
             ServicePillText = $"Connected · {Dongles.Count}";
             OnPropertyChanged(nameof(TargetDongleSummary));
+            OnPropertyChanged(nameof(DongleRailSummary));
         });
     }
 
@@ -1623,6 +2948,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             }
             ServicePillText = $"Connected · {Dongles.Count}";
             OnPropertyChanged(nameof(TargetDongleSummary));
+            OnPropertyChanged(nameof(DongleRailSummary));
         });
     }
 
@@ -1632,6 +2958,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         {
             if (_dongleMap.TryGetValue(dto.SerialNumber, out var card))
                 card.UpdateFrom(dto);
+            OnPropertyChanged(nameof(DongleRailSummary));
         });
     }
 
@@ -1702,6 +3029,29 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         });
     }
 
+    private CancellationTokenSource ReplaceHistoryLoadCts()
+    {
+        var nextCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        CancellationTokenSource? prev;
+        lock (_historyCtsSync)
+        {
+            prev = _historyLoadCts;
+            _historyLoadCts = nextCts;
+        }
+        try { prev?.Cancel(); } catch (ObjectDisposedException) { }
+        return nextCts;
+    }
+
+    private void ReleaseHistoryLoadCts(CancellationTokenSource cts)
+    {
+        lock (_historyCtsSync)
+        {
+            if (ReferenceEquals(_historyLoadCts, cts))
+                _historyLoadCts = null;
+        }
+        cts.Dispose();
+    }
+
     private static string CleanHex(string? input) =>
         string.IsNullOrWhiteSpace(input)
             ? string.Empty
@@ -1714,6 +3064,16 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         CancelPendingFilter();
         _disposeCts.Cancel();
         _flushTimer.Dispose();
+
+        CancellationTokenSource? histCts;
+        lock (_historyCtsSync)
+        {
+            histCts = _historyLoadCts;
+            _historyLoadCts = null;
+        }
+        try { histCts?.Cancel(); } catch { }
+        histCts?.Dispose();
+
         _disposeCts.Dispose();
 
         if (_client is not null)

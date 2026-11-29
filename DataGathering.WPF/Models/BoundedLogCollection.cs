@@ -129,7 +129,7 @@ public sealed class BoundedLogCollection<T> : IReadOnlyList<T>, IList, INotifyCo
         {
             if (evicted || activeFilterPredicate is null)
             {
-                RebuildFilterSynchronously(activeFilterPredicate);
+                RebuildFilterState(activeFilterPredicate);
             }
             else
             {
@@ -182,11 +182,16 @@ public sealed class BoundedLogCollection<T> : IReadOnlyList<T>, IList, INotifyCo
 
     public void RebuildFilterSynchronously(Func<T, bool>? predicate)
     {
+        RebuildFilterState(predicate);
+        RaiseResetNotifications();
+    }
+
+    private void RebuildFilterState(Func<T, bool>? predicate)
+    {
         if (predicate is null)
         {
             _filteredLogicalIndices = null;
             _filteredCount = 0;
-            RaiseResetNotifications();
             return;
         }
 
@@ -199,7 +204,6 @@ public sealed class BoundedLogCollection<T> : IReadOnlyList<T>, IList, INotifyCo
 
         _filteredLogicalIndices = matched.ToArray();
         _filteredCount = matched.Count;
-        RaiseResetNotifications();
     }
 
     public void Clear()

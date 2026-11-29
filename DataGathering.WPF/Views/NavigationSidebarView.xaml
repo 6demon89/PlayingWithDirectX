@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:behaviors="clr-namespace:DataGathering.WPF.Behaviors"
              xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}">
@@ -396,141 +397,277 @@
                     </TextBlock>
                 </Grid>
 
-                <!-- Context 1: EnOcean USB Dongles Panel -->
+                <!-- Context 1: EnOcean Senders Quick-Filter & Activity Rail + Compact Dongles Summary -->
                 <Grid Margin="8,8,8,6" Visibility="{Binding IsEnOceanWorkspaceSelected, Converter={StaticResource BoolToVis}}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <DockPanel Grid.Row="0" Margin="2,0,0,8">
-                        <Button DockPanel.Dock="Right"
-                                Content="Scan USB"
-                                Style="{StaticResource CompactToolbarButtonStyle}"
-                                Height="22" FontSize="10.5"
-                                Command="{Binding EnOcean.ScanDevicesCommand}" />
+                    <DockPanel Grid.Row="0" Margin="2,0,0,6">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="All"
+                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="21" FontSize="10.5" Padding="6,0"
+                                    Foreground="{DynamicResource MutedLabelBrush}"
+                                    Command="{Binding EnOcean.SelectAllSendersCommand}"
+                                    ToolTip="Select all EnOcean senders for Live Feed &amp; Charts" />
+                            <Button Content="None"
+                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="21" FontSize="10.5" Padding="6,0"
+                                    Foreground="{DynamicResource MutedLabelBrush}"
+                                    Command="{Binding EnOcean.DeselectAllSendersCommand}"
+                                    ToolTip="Mute all EnOcean senders" />
+                            <Button Content="⚙"
+                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="21" Width="22" FontSize="11" Padding="0"
+                                    Foreground="{DynamicResource MutedLabelBrush}"
+                                    Command="{Binding EnOcean.SelectSubSectionCommand}"
+                                    CommandParameter="2"
+                                    ToolTip="Open Senders directory &amp; 1-to-1 alias configuration" />
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="USB DONGLES" Style="{StaticResource SectionHeaderTextStyle}" />
-                            <TextBlock Text="{Binding EnOcean.Dongles.Count, Mode=OneWay}"
+                            <TextBlock Text="SENDERS" Style="{StaticResource SectionHeaderTextStyle}" />
+                            <TextBlock Text="{Binding EnOcean.SenderFilterSummary, Mode=OneWay}"
                                        Style="{StaticResource MutedLabelTextStyle}"
                                        Typography.NumeralAlignment="Tabular"
-                                       FontSize="10.5"
+                                       FontSize="10"
                                        Margin="6,0,0,0" />
                         </StackPanel>
                     </DockPanel>
 
-                    <Grid Grid.Row="1">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl ItemsSource="{Binding EnOcean.Dongles}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate DataType="{x:Type vm:DongleCardViewModel}">
-                                        <Border CornerRadius="7" Padding="9,7" Margin="0,0,0,6" BorderThickness="1" Cursor="Hand">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Background" Value="{DynamicResource CardSurfaceBrush}" />
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                                            <Setter Property="Background" Value="{DynamicResource AccentSoftSurfaceBrush}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <Border.InputBindings>
-                                                <MouseBinding MouseAction="LeftClick"
-                                                              Command="{Binding DataContext.EnOcean.SelectDongleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                              CommandParameter="{Binding}" />
-                                            </Border.InputBindings>
-                                            <StackPanel>
-                                                <DockPanel LastChildFill="False">
-                                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                            <Ellipse.Style>
-                                                                <Style TargetType="Ellipse">
-                                                                    <Setter Property="Fill" Value="{DynamicResource BusySyncDotBrush}" />
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding IsStreaming}" Value="True">
-                                                                            <Setter Property="Fill" Value="{DynamicResource LiveSyncDotBrush}" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </Ellipse.Style>
-                                                        </Ellipse>
-                                                        <TextBlock Text="{Binding SerialNumber}"
-                                                                   Style="{StaticResource TabularValueTextStyle}"
-                                                                   FontSize="12" FontWeight="SemiBold" />
-                                                    </StackPanel>
-
-                                                    <Button DockPanel.Dock="Right"
-                                                            Style="{StaticResource CompactToolbarButtonStyle}"
-                                                            Height="20" MinWidth="40" FontSize="10" Padding="6,0"
-                                                            Command="{Binding DataContext.EnOcean.ToggleDongleStreamingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                            CommandParameter="{Binding}">
-                                                        <TextBlock>
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="Text" Value="Start" />
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding IsStreaming}" Value="True">
-                                                                            <Setter Property="Text" Value="Stop" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </Button>
-                                                </DockPanel>
-
-                                                <TextBlock Text="{Binding DeviceFamily}"
-                                                           FontSize="10.5"
-                                                           Foreground="{DynamicResource LiveValueBrush}"
-                                                           Margin="13,2,0,0" />
-                                                <TextBlock Text="{Binding BandAndProtocol}"
-                                                           Style="{StaticResource MutedLabelTextStyle}"
-                                                           FontSize="10"
-                                                           Margin="13,2,0,0" />
-                                                <TextBlock Text="{Binding MetaLine, Mode=OneWay}"
-                                                           Style="{StaticResource MutedLabelTextStyle}"
-                                                           Typography.NumeralAlignment="Tabular"
-                                                           FontSize="10"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Margin="13,2,0,0" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-
-                        <Border VerticalAlignment="Top" Margin="0,4,0,0">
-                            <Border.Style>
-                                <Style TargetType="Border" BasedOn="{StaticResource TipCalloutBorderStyle}">
+                    <Grid Grid.Row="1" Margin="0,0,0,6">
+                        <TextBox Height="25"
+                                 FontSize="11.5"
+                                 Padding="7,0,24,0"
+                                 VerticalContentAlignment="Center"
+                                 Text="{Binding EnOcean.SenderSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="Filter EnOcean senders by alias, Sender ID, or EEP" />
+                        <TextBlock Text="Filter senders…"
+                                   IsHitTestVisible="False"
+                                   FontSize="11"
+                                   Margin="8,0,0,0"
+                                   VerticalAlignment="Center"
+                                   Foreground="{DynamicResource MutedLabelBrush}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding EnOcean.Dongles.Count}" Value="0">
+                                        <DataTrigger Binding="{Binding EnOcean.HasSenderSearchText}" Value="False">
                                             <Setter Property="Visibility" Value="Visible" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
-                            </Border.Style>
-                            <StackPanel>
-                                <TextBlock Text="No USB Dongles Found" FontSize="11.5" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource LiveValueBrush}" Margin="0,0,0,4" />
-                                <TextBlock Style="{StaticResource MutedLabelTextStyle}"
-                                           FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,8">
-                                    <Run Text="Plug in an FTDI transceiver matching " />
-                                    <Run Text="{Binding EnOcean.ActiveProtocolName, Mode=OneWay}" FontWeight="SemiBold" />
-                                    <Run Text=", ensure DataGathering.CoreService is running, and click Scan USB." />
-                                </TextBlock>
-                                <Button Content="Open Setup Guide"
-                                        Style="{StaticResource SubtleActionButtonStyle}"
-                                        Height="24" FontSize="10.5"
-                                        Command="{Binding OpenHelpTopicCommand}"
-                                        CommandParameter="2" />
-                            </StackPanel>
-                        </Border>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Button Content="✕"
+                                HorizontalAlignment="Right"
+                                Style="{StaticResource CompactToolbarButtonStyle}"
+                                Width="22" Height="22" Padding="0" Margin="0,0,2,0"
+                                Command="{Binding EnOcean.ClearSenderSearchCommand}"
+                                Visibility="{Binding EnOcean.HasSenderSearchText, Converter={StaticResource BoolToVis}}" />
                     </Grid>
+
+                    <Grid Grid.Row="2">
+                        <ListBox ItemsSource="{Binding EnOcean.Senders}"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 ScrollViewer.CanContentScroll="True"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling"
+                                 VirtualizingPanel.ScrollUnit="Pixel">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Visibility" Value="{Binding IsVisibleInSidebar, Converter={StaticResource BoolToVis}}" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <ContentPresenter />
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:EnOceanSenderViewModel}">
+                                    <ToggleButton Style="{StaticResource SensorRowToggleStyle}"
+                                                  Padding="7,6"
+                                                  IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  ToolTip="{Binding FullTooltip, Mode=OneWay}">
+                                        <Grid ClipToBounds="True">
+                                            <!-- Subtle activity flash on live packet arrival -->
+                                            <Border CornerRadius="4"
+                                                    Margin="-4,-3"
+                                                    IsHitTestVisible="False"
+                                                    Opacity="0"
+                                                    Background="{Binding SeriesBrush}"
+                                                    behaviors:PulseHighlightBehavior.ActivityPulseTrigger="{Binding ActivityPulseVersion}" />
+
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="2" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="2" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+
+                                                <!-- Line 1: Radar pulse swatch + DisplayName + Solo + Configure -->
+                                                <Grid Grid.Row="0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Grid Grid.Column="0" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                        <Ellipse Width="10" Height="10"
+                                                                 HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                 Stroke="{Binding SeriesBrush}"
+                                                                 StrokeThickness="1.5"
+                                                                 Opacity="0"
+                                                                 IsHitTestVisible="False"
+                                                                 behaviors:PulseHighlightBehavior.RadarRingPulseTrigger="{Binding ActivityPulseVersion}" />
+                                                        <Border Width="8" Height="8" CornerRadius="2"
+                                                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                Background="{Binding SeriesBrush}" />
+                                                    </Grid>
+
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding DisplayName, Mode=OneWay}"
+                                                               Style="{StaticResource TabularValueTextStyle}"
+                                                               FontSize="11.5"
+                                                               FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis" />
+
+                                                    <Button Grid.Column="2"
+                                                            Content="Solo"
+                                                            Style="{StaticResource CompactToolbarButtonStyle}"
+                                                            Height="17" MinWidth="28" Padding="4,0" Margin="3,0,2,0"
+                                                            FontSize="9.5"
+                                                            Foreground="{DynamicResource MutedLabelBrush}"
+                                                            Command="{Binding SoloCommand}"
+                                                            ToolTip="Isolate this sender on Live Feed &amp; Charts" />
+
+                                                    <Button Grid.Column="3"
+                                                            Content="✎"
+                                                            Style="{StaticResource CompactToolbarButtonStyle}"
+                                                            Height="17" MinWidth="18" Padding="3,0"
+                                                            FontSize="10"
+                                                            Foreground="{DynamicResource MutedLabelBrush}"
+                                                            Command="{Binding ConfigureCommand}"
+                                                            ToolTip="Locate &amp; configure 1-to-1 alias or EEP" />
+                                                </Grid>
+
+                                                <!-- Line 2: Latest reading / summary -->
+                                                <TextBlock Grid.Row="2"
+                                                           Margin="19,0,0,0"
+                                                           Text="{Binding LastSummary, Mode=OneWay, FallbackValue='No decoded payload yet'}"
+                                                           Style="{StaticResource TabularValueTextStyle}"
+                                                           FontSize="10.5"
+                                                           TextTrimming="CharacterEllipsis" />
+
+                                                <!-- Line 3: Subtitle ID/EEP + Signal dot + RSSI + Age -->
+                                                <Grid Grid.Row="4" Margin="19,0,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <TextBlock Grid.Column="0"
+                                                               Text="{Binding SubtitleId, Mode=OneWay}"
+                                                               Style="{StaticResource MutedLabelTextStyle}"
+                                                               Typography.NumeralAlignment="Tabular"
+                                                               FontSize="10"
+                                                               TextTrimming="CharacterEllipsis" />
+
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="5,0,0,0" VerticalAlignment="Center">
+                                                        <Ellipse Width="6" Height="6" Fill="{Binding RssiBrush, Mode=OneWay}"
+                                                                 Margin="0,0,3,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding RssiDisplay, Mode=OneWay}"
+                                                                   Style="{StaticResource MutedLabelTextStyle}"
+                                                                   Typography.NumeralAlignment="Tabular"
+                                                                   FontSize="10" />
+                                                    </StackPanel>
+
+                                                    <TextBlock Grid.Column="2"
+                                                               Text="{Binding LastSeenAgeDisplay, Mode=OneWay}"
+                                                               Style="{StaticResource MutedLabelTextStyle}"
+                                                               Typography.NumeralAlignment="Tabular"
+                                                               FontSize="10"
+                                                               Margin="6,0,0,0" />
+                                                </Grid>
+                                            </Grid>
+                                        </Grid>
+                                    </ToggleButton>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding EnOcean.HasAnySenders}" Value="False">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="No EnOcean senders yet"
+                                       Style="{StaticResource MutedLabelTextStyle}"
+                                       FontSize="11.5"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,0,0,6" />
+                            <Button Content="Try Sample Data"
+                                    Style="{StaticResource SubtleActionButtonStyle}"
+                                    Height="25" FontSize="11"
+                                    Margin="0,0,0,6"
+                                    Command="{Binding EnOcean.LoadEnOceanSampleDataCommand}" />
+                            <Button Content="Open Dongles"
+                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="23" FontSize="10.5"
+                                    Command="{Binding EnOcean.SelectSubSectionCommand}"
+                                    CommandParameter="3" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Compact Bottom Dongles Summary Link -->
+                    <Border Grid.Row="3"
+                            Margin="0,6,0,0"
+                            CornerRadius="6"
+                            Padding="8,6"
+                            Background="{DynamicResource CardSurfaceBrush}"
+                            BorderBrush="{DynamicResource CardBorderBrush}"
+                            BorderThickness="1">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right"
+                                    Content="Config"
+                                    Style="{StaticResource CompactToolbarButtonStyle}"
+                                    Height="20" FontSize="10" Padding="6,0"
+                                    Command="{Binding EnOcean.SelectSubSectionCommand}"
+                                    CommandParameter="3" />
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding EnOcean.DongleRailSummary, Mode=OneWay}"
+                                           FontSize="10.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource LiveValueBrush}" />
+                                <TextBlock Text="{Binding EnOcean.TargetDongleSummary, Mode=OneWay}"
+                                           Style="{StaticResource MutedLabelTextStyle}"
+                                           FontSize="9.5" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
                 </Grid>
 
                 <!-- Context 2: Help Center Quick-Jump Topics -->

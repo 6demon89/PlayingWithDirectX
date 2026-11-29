@@ -715,7 +715,7 @@ public sealed class MultiDongleCoordinator : IDisposable
             DataHex = Convert.ToHexString(packet.Data),
             OptionalDataHex = Convert.ToHexString(packet.OptionalData),
             RawFrameHex = rawHex,
-            SenderHex = string.IsNullOrEmpty(decoded.SenderHex) ? Convert.ToHexString(packet.Sender) : decoded.SenderHex,
+            SenderHex = decoded.SenderHex,
             DestinationHex = decoded.DestinationHex,
             StatusByte = decoded.StatusByte,
             ReturnCode = packet.ReturnCode.HasValue ? (byte)packet.ReturnCode.Value : null,
@@ -725,7 +725,8 @@ public sealed class MultiDongleCoordinator : IDisposable
             {
                 Name = f.Name,
                 Value = f.Value,
-                Unit = f.Unit
+                Unit = f.Unit,
+                NumericValue = f.NumericValue
             }).ToList(),
             TimestampUtc = DateTime.UtcNow
         };
@@ -763,7 +764,8 @@ public sealed class MultiDongleCoordinator : IDisposable
             {
                 Name = f.Name,
                 Value = f.Value,
-                Unit = f.Unit
+                Unit = f.Unit,
+                NumericValue = f.NumericValue
             }).ToList(),
             TimestampUtc = frame.TimestampUtc
         };

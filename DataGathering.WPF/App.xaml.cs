@@ -24,9 +24,10 @@ public partial class App : Application
         base.OnStartup(e);
         ThemePaletteManager.Initialize(this);
 
-        _coreServiceClient = new CoreServicePipeClient(PipeServerNames.PipeName);
+        _coreServiceClient = new CoreServicePipeClient(PipeServerNames.PipeName, TimeSpan.FromSeconds(15));
 
-        IBleDataRepository repository = new SqliteBleDataRepository();
+        IBleDataRepository repository = new SqliteBleDataRepository(coreServiceClient: _coreServiceClient);
+        IEnOceanDataRepository enOceanRepository = new SqliteEnOceanDataRepository();
         IBleTelegramDecoder decoder = new Stm550bTelegramDecoder();
         IDispatcherService dispatcher = new WpfDispatcherService(Dispatcher);
         IPeriodicTimerService timer = new WpfPeriodicTimerService();
@@ -43,7 +44,8 @@ public partial class App : Application
             new HumidityAxis(),
             shellService,
             coreServiceClient: _coreServiceClient,
-            csvExportService: csvExportService);
+            csvExportService: csvExportService,
+            enOceanRepository: enOceanRepository);
 
         var mainWindow = new MainWindow(_mainViewModel);
         MainWindow = mainWindow;
