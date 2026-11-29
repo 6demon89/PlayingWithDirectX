@@ -1,3 +1,15 @@
+// ============================================================================
+// File: EepEngine.cs
+// Role in UART / EnOcean Hardware Layer:
+//   Implements the EnOcean Equipment Profile (EEP) engine. Raw EnOcean radio
+//   bytes only tell you a device's RORG family (RPS, 1BS, 4BS, VLD, UTE) and
+//   hex payload—an EEP (such as "A5-04-01" or "F6-02-01") defines how to turn
+//   those raw bits into real-world values like °C, % humidity, lux, CO2 ppm,
+//   or button presses. This file catalogs supported EEPs, remembers which EEP
+//   each sensor Sender ID uses (via Teach-In learning or manual binding),
+//   decodes incoming ERP1/ERP2/ESP3 packets, and encodes UTE/D2-01 commands.
+// ============================================================================
+
 using System.Collections.Concurrent;
 using System.Globalization;
 
@@ -6,6 +18,11 @@ namespace UARTLib;
 /// <summary>
 /// Single decoded physical or logical field from an EnOcean EEP telegram.
 /// </summary>
+/// <param name="Name">Human-readable field label (for example, "Temperature" or "Occupancy").</param>
+/// <param name="Value">Formatted display value string (for example, "22.5" or "Closed").</param>
+/// <param name="Unit">Physical measurement unit (for example, "°C", "% r.h.", "lx", "ppm"), or empty if unitless.</param>
+/// <param name="NumericValue">Optional raw numeric value for charting/logging (<c>null</c> for non-numeric text fields).</param>
+/// <param name="DataType">Optional standardized <see cref="TELEGRAM_DATA_TYPES"/> category for telemetry routing.</param>
 public sealed record EepFieldValue(
     string Name,
     string Value,
@@ -16,6 +33,12 @@ public sealed record EepFieldValue(
 /// <summary>
 /// Metadata describing a supported EnOcean Equipment Profile (EEP).
 /// </summary>
+/// <param name="ProfileId">Standard 3-part EEP code formatted as <c>RORG-FUNC-TYPE</c> (for example, "A5-04-01").</param>
+/// <param name="Rorg">The top-level RORG telegram family.</param>
+/// <param name="Func">The 1-byte EEP Function code.</param>
+/// <param name="Type">The 1-byte EEP Type variant code.</param>
+/// <param name="Title">Plain-English name describing the sensor or actuator profile.</param>
+/// <param name="SamplePayloadHex">Example payload bytes in hex for testing or UI prefill.</param>
 public sealed record EepProfileInfo(
     string ProfileId,
     EnOceanRorg Rorg,
@@ -29,18 +52,43 @@ public sealed record EepProfileInfo(
 /// </summary>
 public sealed class EepDecodedTelegram
 {
+    /// <summary>Gets the source protocol layer (<c>"ERP1"</c>, <c>"ERP2"</c>, or <c>"ESP3"</c>).</summary>
     public string Protocol { get; init; } = "ESP3";
+
+    /// <summary>Gets the RORG or PacketType formatted as hex (for example, <c>"0xA5"</c>).</summary>
     public string RorgHex { get; init; } = string.Empty;
+
+    /// <summary>Gets the friendly RORG or PacketType name (for example, <c>"FourBs"</c>).</summary>
     public string RorgName { get; init; } = string.Empty;
+
+    /// <summary>Gets the resolved EEP profile identifier (for example, <c>"A5-04-01"</c>).</summary>
     public string ProfileId { get; init; } = string.Empty;
+
+    /// <summary>Gets the human-readable title of the resolved profile.</summary>
     public string ProfileTitle { get; init; } = string.Empty;
+
+    /// <summary>Gets the uppercase hexadecimal sender/originator radio ID.</summary>
     public string SenderHex { get; init; } = string.Empty;
+
+    /// <summary>Gets the uppercase hexadecimal destination radio ID (<c>"FFFFFFFF"</c> for broadcast).</summary>
     public string DestinationHex { get; init; } = "FFFFFFFF";
+
+    /// <summary>Gets the received radio signal strength in dBm (<c>null</c> for non-radio or unavailable).</summary>
     public int? RssiDbm { get; init; }
+
+    /// <summary>Gets the trailing status byte from the packet.</summary>
     public byte StatusByte { get; init; }
+
+    /// <summary>Gets a value indicating whether this packet was a Teach-In pairing telegram.</summary>
     public bool IsTeachIn { get; init; }
+
+    /// <summary>Gets the EEP profile code learned from a 4BS or UTE Teach-In telegram, if any.</summary>
     public string? LearnedProfileId { get; init; }
+
+    /// <summary>Gets a concise one-line human-readable summary of the decoded telegram.</summary>
     public string Summary { get; init; } = string.Empty;
+
+    /// <summary>Gets the structured list of individual decoded fields and measurements.</summary>
     public IReadOnlyList<EepFieldValue> Fields { get; init; } = Array.Empty<EepFieldValue>();
 }
 
@@ -50,10 +98,17 @@ public sealed class EepDecodedTelegram
 /// </summary>
 public sealed class EepRegistry
 {
+    // Thread-safe dictionary mapping normalized Sender ID hex (e.g., "01A2B3C4") -> EEP Profile ID (e.g., "A5-04-01").
     private readonly ConcurrentDictionary<string, string> _senderProfileBindings = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Gets the shared default singleton <see cref="EepRegistry"/> instance used across the library.
+    /// </summary>
     public static EepRegistry Default { get; } = new();
 
+    /// <summary>
+    /// Gets the built-in catalog of supported EnOcean Equipment Profiles (EEPs) with sample payloads.
+    /// </summary>
     public static IReadOnlyList<EepProfileInfo> SupportedProfiles { get; } = new EepProfileInfo[]
     {
         // RPS (F6)
@@ -97,6 +152,11 @@ public sealed class EepRegistry
         new("D4-00-00", EnOceanRorg.Ute, 0x00, 0x00, "Universal Bidirectional Teach-In (UTE)", "A0 01 46 00 01 01 D2")
     };
 
+    /// <summary>
+    /// Associates a sensor's radio Sender ID with a specific EEP profile ID for future decoding.
+    /// </summary>
+    /// <param name="senderHex">The 4-byte sender radio ID in hex (spaces, hyphens, or colons are stripped).</param>
+    /// <param name="profileId">The EEP profile code (for example, <c>"A5-04-01"</c>).</param>
     public void BindSenderProfile(string senderHex, string profileId)
     {
         if (string.IsNullOrWhiteSpace(senderHex) || string.IsNullOrWhiteSpace(profileId))
@@ -104,6 +164,12 @@ public sealed class EepRegistry
         _senderProfileBindings[NormalizeHex(senderHex)] = profileId.Trim().ToUpperInvariant();
     }
 
+    /// <summary>
+    /// Looks up a previously learned or manually bound EEP profile ID for <paramref name="senderHex"/>.
+    /// </summary>
+    /// <param name="senderHex">The sender radio ID in hex.</param>
+    /// <param name="profileId">Receives the bound profile ID if found; otherwise <c>null</c>.</param>
+    /// <returns><c>true</c> if a binding exists for this sender; otherwise <c>false</c>.</returns>
     public bool TryGetSenderProfile(string senderHex, out string? profileId)
     {
         if (string.IsNullOrWhiteSpace(senderHex))
@@ -114,6 +180,10 @@ public sealed class EepRegistry
         return _senderProfileBindings.TryGetValue(NormalizeHex(senderHex), out profileId);
     }
 
+    /// <summary>
+    /// Returns a snapshot copy of all current Sender ID to EEP Profile ID bindings.
+    /// </summary>
+    /// <returns>A read-only case-insensitive dictionary of sender hex -&gt; profile ID.</returns>
     public IReadOnlyDictionary<string, string> GetAllSenderBindings() =>
         new Dictionary<string, string>(_senderProfileBindings, StringComparer.OrdinalIgnoreCase);
 
@@ -121,20 +191,26 @@ public sealed class EepRegistry
     /// Decodes ANY ESP3 packet (ERP1, ERP2, CommonCommand, Response, Event, SmartAck, RemoteMan).
     /// Automatically applies learned or manually bound EEP profiles by Sender ID.
     /// </summary>
+    /// <param name="packet">The parsed ESP3 packet to decode.</param>
+    /// <param name="explicitProfileId">Optional EEP profile override (used instead of bound/default profile).</param>
+    /// <returns>A fully populated <see cref="EepDecodedTelegram"/>.</returns>
     public EepDecodedTelegram DecodeEsp3(Esp3Packet packet, string? explicitProfileId = null)
     {
         ArgumentNullException.ThrowIfNull(packet);
 
+        // First try parsing as a classic ERP1 radio telegram (PacketType 0x01).
         if (Erp1Telegram.TryParse(packet, out var erp1) && erp1 is not null)
         {
             return DecodeRadio("ERP1", erp1.Rorg, erp1.Payload, erp1.SenderHex, erp1.DestinationHex, erp1.Status, erp1.RssiDbm, explicitProfileId);
         }
 
+        // Next try parsing as a compact ERP2 radio telegram (PacketType 0x0A).
         if (Erp2Telegram.TryParse(packet, out var erp2) && erp2 is not null)
         {
             return DecodeRadio("ERP2", erp2.MappedRorg, erp2.Payload, erp2.OriginatorHex, erp2.DestinationHex, 0, erp2.RssiDbm, explicitProfileId);
         }
 
+        // Non-radio ESP3 packet (Response, Event, CommonCommand, etc.): format via Esp3CommandFactory.
         string desc = Esp3CommandFactory.DescribePacket(packet);
         return new EepDecodedTelegram
         {
@@ -155,6 +231,18 @@ public sealed class EepRegistry
         };
     }
 
+    /// <summary>
+    /// Decodes a radio telegram payload given its protocol name, RORG, sender/destination IDs, status, and optional RSSI.
+    /// </summary>
+    /// <param name="protocol">Protocol label (<c>"ERP1"</c> or <c>"ERP2"</c>).</param>
+    /// <param name="rorg">The telegram's RORG family.</param>
+    /// <param name="payload">Raw sensor/actuator payload bytes.</param>
+    /// <param name="senderHex">Sender radio ID in hex.</param>
+    /// <param name="destinationHex">Destination radio ID in hex (defaults to broadcast <c>"FFFFFFFF"</c>).</param>
+    /// <param name="status">ERP1 status byte (0 for ERP2).</param>
+    /// <param name="rssiDbm">Optional signal strength in dBm.</param>
+    /// <param name="explicitProfileId">Optional EEP profile override; when <c>null</c>, looks up any learned binding for <paramref name="senderHex"/>.</param>
+    /// <returns>A decoded <see cref="EepDecodedTelegram"/>.</returns>
     public EepDecodedTelegram DecodeRadio(
         string protocol,
         EnOceanRorg rorg,
@@ -165,10 +253,12 @@ public sealed class EepRegistry
         int? rssiDbm = null,
         string? explicitProfileId = null)
     {
+        // Use the caller's explicit profile if given; otherwise check if we previously learned one for this sender.
         string? profileId = explicitProfileId;
         if (string.IsNullOrWhiteSpace(profileId))
             TryGetSenderProfile(senderHex, out profileId);
 
+        // Route to the specialized decoder for the telegram's RORG family.
         return rorg switch
         {
             EnOceanRorg.Rps => DecodeRps(protocol, payload, senderHex, destinationHex, status, rssiDbm, profileId),
@@ -180,13 +270,18 @@ public sealed class EepRegistry
         };
     }
 
+    /// <summary>
+    /// Decodes a 1-byte RPS (RORG <c>0xF6</c>) telegram used by batteryless rocker switches, key-card switches, and window handles.
+    /// </summary>
     private EepDecodedTelegram DecodeRps(
         string protocol, byte[] payload, string senderHex, string destHex, byte status, int? rssiDbm, string? profileId)
     {
+        // Default to standard 2-rocker switch (F6-02-01) if no profile was explicitly specified or bound.
         string resolved = string.IsNullOrWhiteSpace(profileId) ? "F6-02-01" : profileId;
         var fields = new List<EepFieldValue>();
         byte b = payload.Length > 0 ? payload[0] : (byte)0;
 
+        // Profile F6-10-00: Mechanical window handle encodes handle position in the upper 4 bits (b & 0xF0).
         if (resolved == "F6-10-00")
         {
             string pos = (b & 0xF0) switch
@@ -200,6 +295,7 @@ public sealed class EepRegistry
             return CreateRadioResult(protocol, EnOceanRorg.Rps, resolved, "Mechanical Window Handle", senderHex, destHex, status, rssiDbm, false, null, $"Handle: {pos}", fields);
         }
 
+        // Profile F6-04-01: Hotel key-card switch reports 0x70 when inserted.
         if (resolved == "F6-04-01")
         {
             bool inserted = b == 0x70;
@@ -209,6 +305,7 @@ public sealed class EepRegistry
         }
 
         // Default RPS Rocker Switch (F6-02-01 / F6-02-02 / F6-03-01)
+        // Bit 4 (0x10) is the Energy Bow flag (1 = pressed, 0 = released); bits 7..5 select rocker button AI/AO/BI/BO.
         bool energyBowPressed = (b & 0x10) != 0;
         int rocker1 = (b >> 5) & 0x07;
         string buttonName = rocker1 switch
@@ -228,11 +325,17 @@ public sealed class EepRegistry
         return CreateRadioResult(protocol, EnOceanRorg.Rps, resolved, "Rocker Switch", senderHex, destHex, status, rssiDbm, false, null, $"Switch {action}", fields);
     }
 
+    /// <summary>
+    /// Decodes a 1-byte 1BS (RORG <c>0xD5</c>) single-input contact sensor telegram (for example, door/window sensor).
+    /// </summary>
     private EepDecodedTelegram Decode1Bs(
         string protocol, byte[] payload, string senderHex, string destHex, byte status, int? rssiDbm, string? profileId)
     {
+        // Default to D5-00-01 (Single Input Contact) when no profile was bound.
         string resolved = string.IsNullOrWhiteSpace(profileId) ? "D5-00-01" : profileId;
         byte b = payload.Length > 0 ? payload[0] : (byte)0;
+
+        // In 1BS: bit 3 (0x08) == 0 means Teach-In button pressed; bit 0 (0x01) == 1 means contact closed.
         bool isTeachIn = (b & 0x08) == 0;
         bool closed = (b & 0x01) != 0;
 
@@ -247,23 +350,34 @@ public sealed class EepRegistry
         return CreateRadioResult(protocol, EnOceanRorg.OneBs, resolved, "Single Input Contact", senderHex, destHex, status, rssiDbm, isTeachIn, null, summary, fields);
     }
 
+    /// <summary>
+    /// Decodes a 4-byte 4BS (RORG <c>0xA5</c>) sensor or actuator telegram, including automatic 4BS Teach-In profile learning.
+    /// </summary>
     private EepDecodedTelegram Decode4Bs(
         string protocol, byte[] payload, string senderHex, string destHex, byte status, int? rssiDbm, string? profileId)
     {
+        // 4BS telegrams always carry 4 payload bytes (DB3, DB2, DB1, DB0). Fall back if shorter.
         if (payload.Length < 4)
             return BuildGenericRadio(protocol, EnOceanRorg.FourBs, payload, senderHex, destHex, status, rssiDbm, profileId);
 
+        // Name the 4 bytes using EnOcean convention: DB3 is byte 0 down to DB0 at byte 3.
         byte db3 = payload[0], db2 = payload[1], db1 = payload[2], db0 = payload[3];
+
+        // Bit 3 (0x08) of DB0 is the LRN (Learn) bit: 0 = Teach-In telegram, 1 = normal data telegram.
         bool isTeachIn = (db0 & 0x08) == 0;
 
         if (isTeachIn)
         {
+            // Bit 7 (0x80) of DB0 indicates whether the sensor included its EEP Func/Type and Manufacturer ID.
             bool hasEepInfo = (db0 & 0x80) != 0;
+
+            // Unpack 6-bit Func (DB3 bits 7..2), 7-bit Type (DB3 bits 1..0 + DB2 bits 7..3), and 11-bit Manufacturer ID (DB2 bits 2..0 + DB1).
             byte func = (byte)((db3 >> 2) & 0x3F);
             byte type = (byte)(((db3 & 0x03) << 5) | ((db2 >> 3) & 0x1F));
             ushort mfr = (ushort)(((db2 & 0x07) << 8) | db1);
             string learned = hasEepInfo ? $"A5-{func:X2}-{type:X2}" : "A5-00-00";
 
+            // Automatically bind this sender's radio ID to the learned EEP for future data telegrams.
             if (hasEepInfo && !string.IsNullOrWhiteSpace(senderHex))
                 BindSenderProfile(senderHex, learned);
 
@@ -278,6 +392,7 @@ public sealed class EepRegistry
                 $"4BS Teach-In → {learned} (Mfr 0x{mfr:X3})", tf);
         }
 
+        // Normal 4BS data telegram: default to A5-04-01 if the sender's profile is unknown.
         string resolved = string.IsNullOrWhiteSpace(profileId) ? "A5-04-01" : profileId.ToUpperInvariant();
         var fields = new List<EepFieldValue>();
 
@@ -297,12 +412,14 @@ public sealed class EepRegistry
             double tempC;
             if (resolved == "A5-04-03")
             {
+                // A5-04-03 uses 8-bit humidity in DB3 and 10-bit temperature across DB2[1:0] + DB1[7:0].
                 humidity = db3 * 100.0 / 255.0;
                 int rawT = ((db2 & 0x03) << 8) | db1;
                 tempC = -20.0 + rawT * 80.0 / 1023.0;
             }
             else
             {
+                // A5-04-01 (0..40°C) and A5-04-02 (-20..60°C) scale 0..250 raw counts in DB2 (humidity) and DB1 (temp).
                 humidity = db2 * 100.0 / 250.0;
                 double minT = resolved == "A5-04-02" ? -20.0 : 0.0;
                 double span = resolved == "A5-04-02" ? 80.0 : 40.0;
@@ -318,6 +435,7 @@ public sealed class EepRegistry
         // A5-06-01 / A5-06-02 Light Sensors
         if (resolved is "A5-06-01" or "A5-06-02")
         {
+            // DB3 measures solar/storage supply voltage (0..5.1V); DB0 bit 0 selects range 1 vs range 2 on A5-06-01.
             double supplyV = db3 * 5.1 / 255.0;
             double lux = resolved == "A5-06-01"
                 ? ((db0 & 0x01) != 0 ? 300.0 + db2 * (30000.0 - 300.0) / 255.0 : 600.0 + db1 * (60000.0 - 600.0) / 255.0)
@@ -333,6 +451,7 @@ public sealed class EepRegistry
         if (resolved is "A5-07-01" or "A5-07-03")
         {
             double supplyV = db3 * 5.0 / 250.0;
+            // A5-07-01 signals PIR motion via DB1 >= 128; A5-07-03 uses bit 7 of DB0 and packs 10-bit lux in DB2 + DB1[7:6].
             bool occupied = resolved == "A5-07-01" ? db1 >= 128 : (db0 & 0x80) != 0;
             double lux = resolved == "A5-07-03" ? (((db2 << 2) | (db1 >> 6)) * 1000.0 / 1000.0) : 0;
 
@@ -347,6 +466,7 @@ public sealed class EepRegistry
         // A5-08-01 Light, Temp & Occupancy
         if (resolved == "A5-08-01")
         {
+            // Scale DB3 (supply voltage), DB2 (0..510 lx), DB1 (0..51 °C), and DB0 bit 1 (0 = occupied).
             double supplyV = db3 * 5.1 / 255.0;
             double lux = db2 * 510.0 / 255.0;
             double tempC = db1 * 51.0 / 255.0;
@@ -363,6 +483,7 @@ public sealed class EepRegistry
         // A5-09-04 CO2, Humidity & Temperature
         if (resolved == "A5-09-04")
         {
+            // Direct linear scaling: 0.5% per count for humidity, 10 ppm per count for CO2, 0.2°C per count for temp.
             double humidity = db3 * 0.5;
             double co2 = db2 * 10.0;
             double tempC = db1 * 0.2;
@@ -377,6 +498,7 @@ public sealed class EepRegistry
         // A5-10-03 Room Operating Panel
         if (resolved == "A5-10-03")
         {
+            // DB2 is dial setpoint (0..100%); DB1 is inverted temperature (255 = 0°C, 0 = 40°C).
             double setpoint = db2 * 100.0 / 255.0;
             double tempC = 40.0 - db1 * 40.0 / 255.0;
             fields.Add(new("Temperature", tempC.ToString("F1", CultureInfo.InvariantCulture), "°C", tempC, TELEGRAM_DATA_TYPES.Temperature));
@@ -388,6 +510,7 @@ public sealed class EepRegistry
         // A5-12-01 Automated Meter Reading
         if (resolved == "A5-12-01")
         {
+            // Combine DB3, DB2, DB1 into a 24-bit integer; DB0 bits 1..0 give power-of-10 divisor, bit 2 selects W vs kWh.
             int rawVal = (db3 << 16) | (db2 << 8) | db1;
             int divCode = db0 & 0x03;
             double divisor = Math.Pow(10, divCode);
@@ -403,6 +526,7 @@ public sealed class EepRegistry
         // A5-20-01 HVAC Actuator
         if (resolved == "A5-20-01")
         {
+            // DB3 gives current valve opening (0..100%); DB1 gives temperature (0..40°C).
             double valvePct = db3;
             double tempC = db1 * 40.0 / 255.0;
             fields.Add(new("Valve Position", valvePct.ToString("F0", CultureInfo.InvariantCulture), "%", valvePct, TELEGRAM_DATA_TYPES.ValvePosition));
@@ -414,6 +538,7 @@ public sealed class EepRegistry
         // A5-38-08 Central Command
         if (resolved == "A5-38-08")
         {
+            // DB3 is the sub-command ID (e.g., 0x01 Switching); DB0 bit 0 is ON/OFF state.
             byte cmdId = db3;
             bool on = (db0 & 0x01) != 0;
             fields.Add(new("Command ID", $"0x{cmdId:X2}", string.Empty, cmdId));
@@ -422,9 +547,17 @@ public sealed class EepRegistry
                 $"Central Cmd 0x{cmdId:X2}: {(on ? "ON" : "OFF")}", fields);
         }
 
+        // Fallback when the 4BS profile ID is not one of the specialized handlers above.
         return BuildGenericRadio(protocol, EnOceanRorg.FourBs, payload, senderHex, destHex, status, rssiDbm, resolved);
     }
 
+    /// <summary>
+    /// Decodes 8-bit or 10-bit temperature values for the <c>A5-02-xx</c> family of EnOcean temperature sensors.
+    /// </summary>
+    /// <param name="profileId">The specific <c>A5-02-xx</c> profile code.</param>
+    /// <param name="db2">Payload byte DB2 (holds upper 2 bits for 10-bit profiles A5-02-20 / A5-02-30).</param>
+    /// <param name="db1">Payload byte DB1 (holds 8-bit temperature or lower 8 bits of 10-bit temperature).</param>
+    /// <returns>The decoded temperature in degrees Celsius.</returns>
     private static double DecodeA502Temperature(string profileId, byte db2, byte db1) => profileId switch
     {
         "A5-02-01" => 0.0 - db1 * 40.0 / 255.0,
@@ -438,15 +571,20 @@ public sealed class EepRegistry
         _ => 40.0 - db1 * 40.0 / 255.0
     };
 
+    /// <summary>
+    /// Decodes Variable Length Data (VLD, RORG <c>0xD2</c>) telegrams used by multi-sensors, dimmers, blinds, and current clamps.
+    /// </summary>
     private EepDecodedTelegram DecodeVld(
         string protocol, byte[] payload, string senderHex, string destHex, byte status, int? rssiDbm, string? profileId)
     {
+        // If no profile is bound, infer D2-14-41 when payload has 8+ bytes; otherwise default to D2-01-01 actuator.
         string resolved = string.IsNullOrWhiteSpace(profileId)
             ? (payload.Length >= 8 ? "D2-14-41" : "D2-01-01")
             : profileId.ToUpperInvariant();
 
         var fields = new List<EepFieldValue>();
 
+        // D2-14-41 / D2-14-40 Multi-Sensor (Temp, Humidity, Light, Magnet, 3-axis Accelerometer).
         if (resolved is "D2-14-41" or "D2-14-40" && payload.Length >= 8)
         {
             double tempC = payload[0] * 40.0 / 255.0;
@@ -469,8 +607,10 @@ public sealed class EepRegistry
                     tempC, hum, lux, magnetOpen ? "Open" : "Closed"), fields);
         }
 
+        // D2-01-xx Electronic Switch / Dimmer Actuator.
         if (resolved.StartsWith("D2-01-", StringComparison.Ordinal) && payload.Length >= 3)
         {
+            // Mask command ID (low 4 bits), I/O channel (low 5 bits), and output percentage 0..100 (low 7 bits).
             int cmd = payload[0] & 0x0F;
             int channel = payload[1] & 0x1F;
             int outputValue = payload[2] & 0x7F;
@@ -492,6 +632,7 @@ public sealed class EepRegistry
                 $"{cmdName} · Ch {channel} · {outputValue}%", fields);
         }
 
+        // D2-05-00 Blinds / Shutter Control (position % and slat angle %).
         if (resolved == "D2-05-00" && payload.Length >= 4)
         {
             byte pos = payload[1];
@@ -502,6 +643,7 @@ public sealed class EepRegistry
                 $"Blinds Pos={pos}%, Angle={angle}%", fields);
         }
 
+        // D2-32-xx AC Current Clamp (12-bit current value scaled by 0.1 A per count).
         if (resolved.StartsWith("D2-32-", StringComparison.Ordinal) && payload.Length >= 3)
         {
             double currentA = (((payload[1] << 8) | payload[2]) & 0x0FFF) * 0.1;
@@ -513,12 +655,18 @@ public sealed class EepRegistry
         return BuildGenericRadio(protocol, EnOceanRorg.Vld, payload, senderHex, destHex, status, rssiDbm, resolved);
     }
 
+    /// <summary>
+    /// Decodes a 7-byte Universal Teach-In (UTE, RORG <c>0xD4</c>) pairing request/response and automatically
+    /// binds the announced EEP profile to the sender's radio ID.
+    /// </summary>
     private EepDecodedTelegram DecodeUte(
         string protocol, byte[] payload, string senderHex, string destHex, byte status, int? rssiDbm)
     {
+        // UTE payloads must be at least 7 bytes; fall back to generic display if truncated.
         if (payload.Length < 7)
             return BuildGenericRadio(protocol, EnOceanRorg.Ute, payload, senderHex, destHex, status, rssiDbm, "D4-00-00");
 
+        // Unpack header flags (DB6), channel count (DB5), 11-bit Manufacturer ID (DB3..DB4), and EEP (Type, Func, RORG).
         byte db6 = payload[0];
         bool bidirectional = (db6 & 0x80) != 0;
         bool responseExpected = (db6 & 0x40) == 0;
@@ -529,6 +677,7 @@ public sealed class EepRegistry
         byte func = payload[5];
         byte rorgByte = payload[6];
 
+        // Format and remember the announced RORG-FUNC-TYPE profile for this sender.
         string learned = $"{rorgByte:X2}-{func:X2}-{type:X2}";
         if (!string.IsNullOrWhiteSpace(senderHex))
             BindSenderProfile(senderHex, learned);
@@ -547,6 +696,9 @@ public sealed class EepRegistry
             $"UTE Teach-In → {learned} ({(bidirectional ? "Bidir" : "Unidir")}, Mfr 0x{mfr:X3})", fields);
     }
 
+    /// <summary>
+    /// Builds a generic decoded result displaying raw RORG, payload hex, and status when no specialized EEP decoder matches.
+    /// </summary>
     private static EepDecodedTelegram BuildGenericRadio(
         string protocol, EnOceanRorg rorg, byte[] payload, string senderHex, string destHex, byte status, int? rssiDbm, string? profileId)
     {
@@ -562,6 +714,10 @@ public sealed class EepRegistry
             $"{protocol} {rorg} · {Convert.ToHexString(payload)}", fields);
     }
 
+    /// <summary>
+    /// Shared factory helper that appends RSSI (when available) to <paramref name="fields"/> and constructs
+    /// an <see cref="EepDecodedTelegram"/>.
+    /// </summary>
     private static EepDecodedTelegram CreateRadioResult(
         string protocol,
         EnOceanRorg rorg,
@@ -576,6 +732,7 @@ public sealed class EepRegistry
         string summary,
         List<EepFieldValue> fields)
     {
+        // Append signal strength as a standard field whenever the dongle reported an RSSI value.
         if (rssiDbm.HasValue)
             fields.Add(new("RSSI", rssiDbm.Value.ToString(CultureInfo.InvariantCulture), "dBm", rssiDbm.Value));
 
@@ -600,11 +757,15 @@ public sealed class EepRegistry
     /// <summary>
     /// Encodes a UTE Teach-In Response (RORG 0xD4) for bidirectional actuator pairing.
     /// </summary>
+    /// <param name="teachInRequestPayload">The 7-byte UTE teach-in query payload received from the actuator.</param>
+    /// <param name="accepted"><c>true</c> to accept pairing; <c>false</c> to reject it.</param>
+    /// <returns>The 7-byte UTE response payload ready to transmit back to the device.</returns>
     public static byte[] BuildUteResponsePayload(byte[] teachInRequestPayload, bool accepted = true)
     {
         if (teachInRequestPayload is null || teachInRequestPayload.Length < 7)
             throw new ArgumentException("UTE request payload must be 7 bytes.", nameof(teachInRequestPayload));
 
+        // Echo bytes 1..6 (channels, manufacturer ID, and EEP) unchanged from the incoming request.
         var resp = new byte[7];
         Buffer.BlockCopy(teachInRequestPayload, 0, resp, 0, 7);
         // Bit 7: Bidirectional (1), Bit 6: Response (0), Bits 5..4: 01 = Accepted / 00 = Not accepted, Bits 3..0: CMD = 0x1 (Response)
@@ -615,16 +776,25 @@ public sealed class EepRegistry
     /// <summary>
     /// Encodes a D2-01 Actuator Set Output (CMD 0x01) payload for turning EnOcean smart plugs/dimmers ON or OFF.
     /// </summary>
+    /// <param name="channel">Target output channel (0..31; 30 targets all channels on some actuators).</param>
+    /// <param name="outputPercent">Desired output level (0 = OFF, 1..100 = ON / dim %).</param>
+    /// <param name="dimValue">Dimming ramp speed code (0..7, packed into the upper 3 bits of byte 1).</param>
+    /// <returns>The 3-byte <c>D2-01</c> VLD command payload.</returns>
     public static byte[] BuildD201SetOutputPayload(byte channel, byte outputPercent, byte dimValue = 0)
     {
         return new byte[]
         {
             0x01, // CMD 0x01: Actuator Set Output
+            // Pack 3-bit dimValue into bits 7..5 and 5-bit channel into bits 4..0.
             (byte)(((dimValue & 0x07) << 5) | (channel & 0x1F)),
+            // Clamp percentage to 0..100% so out-of-range inputs cannot corrupt the VLD frame.
             (byte)Math.Clamp((int)outputPercent, 0, 100)
         };
     }
 
+    /// <summary>
+    /// Normalizes a hexadecimal ID string by removing spaces, hyphens, and colons and converting to uppercase.
+    /// </summary>
     private static string NormalizeHex(string hex) =>
         hex.Replace(" ", string.Empty).Replace("-", string.Empty).Replace(":", string.Empty).Trim().ToUpperInvariant();
 }

@@ -1,3 +1,16 @@
+// ============================================================================
+// File: UartDataPersistenceAndAndroidSyncTests.cs
+// Purpose: Integration tests for CoreService's SQLite persistence layer and
+//          Android BLE HTTP sync server:
+//          1) Batched multi-dongle UART frame persistence & history queries
+//          2) AndroidSyncHostedService JSON ingestion & duplicate ID skipping
+//          3) SQLite RecievedAt indexes & zero-loss DateTime range queries
+//          4) HttpSyncServer binding on '+' without admin ACLs, handling both
+//             Content-Length and chunked HTTP POSTs via HttpClient
+//          5) Exact Android companion app wire-format (STM 550B 0x03DA)
+//             without SQLite primary-key collisions + live Named Pipe push
+// ============================================================================
+
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -12,17 +25,24 @@ using UARTLib;
 
 namespace DataGathering.CoreService.Tests;
 
+/// <summary>
+/// MSTest suite covering SQLite batched UART persistence, DateTime index queries,
+/// <see cref="HttpSyncServer"/> HTTP endpoints, and <see cref="AndroidSyncHostedService"/>.
+/// </summary>
 [TestClass]
 public class UartDataPersistenceAndAndroidSyncTests
 {
+    // Isolated temporary SQLite database path per test method.
     private string _dbPath = string.Empty;
 
+    /// <summary>Creates a unique temporary SQLite database file path before each test.</summary>
     [TestInitialize]
     public void Setup()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"dg_core_test_{Guid.NewGuid():N}.db");
     }
 
+    /// <summary>Releases SQLite connection pools and deletes `.db`, `-wal`, and `-shm` files.</summary>
     [TestCleanup]
     public void Cleanup()
     {
@@ -37,9 +57,15 @@ public class UartDataPersistenceAndAndroidSyncTests
         }
     }
 
+    /// <summary>
+    /// Verifies that <see cref="UartDataPersistenceService"/> registers multiple FTDI dongles,
+    /// batches 60 enqueued UART frames into SQLite, rejects empty serials/buffers, and supports
+    /// per-dongle and unfiltered <see cref="UartDataPersistenceService.QueryUartDataAsync"/> queries.
+    /// </summary>
     [TestMethod]
     public async Task UartDataPersistence_BatchesMultiDongleRecordsAndQueriesHistory()
     {
+        // Arrange: Configure small batch size (25) and flush interval (30 ms) to force multiple batches.
         var options = Options.Create(new CoreServiceOptions
         {
             DatabasePath = _dbPath,
@@ -47,12 +73,14 @@ public class UartDataPersistenceAndAndroidSyncTests
             StorageFlushIntervalMs = 30
         });
 
+        // `await using` ensures async disposal (`DisposeAsync`) when exiting this test method.
         await using var persistence = new UartDataPersistenceService(
             options,
             NullLogger<UartDataPersistenceService>.Instance);
 
         persistence.Start();
 
+        // Arrange: Register two EnOcean dongles in the FTDIDevices table.
         var d1 = new EnOceanDongleDevice("FT_D1") { AppName = "USB 300", AppVersion = "2.15.0.0", Frequency = "868.3 MHz", EurID = "01020304" };
         var d2 = new EnOceanDongleDevice("FT_D2") { AppName = "USB 515", AppVersion = "2.16.0.0", Frequency = "868.3 MHz", EurID = "05060708" };
 
@@ -62,6 +90,7 @@ public class UartDataPersistenceAndAndroidSyncTests
         Assert.IsTrue(id2 > 0);
         Assert.AreNotEqual(id1, id2);
 
+        // Act: Enqueue 40 frames for FT_D1 and 20 frames for FT_D2 (60 total).
         // Enqueue 60 packets across both dongles (tests multi-batch flush + cache hit)
         var baseTime = DateTime.UtcNow;
         for (int i = 0; i < 40; i++)
@@ -69,13 +98,16 @@ public class UartDataPersistenceAndAndroidSyncTests
         for (int i = 0; i < 20; i++)
             Assert.IsTrue(persistence.EnqueueUartData("FT_D2", new byte[] { 0x55, 0x00, 0x02, (byte)i }, baseTime.AddMilliseconds(i)));
 
+        // Act & Assert: Empty serial number or empty byte array must be rejected immediately.
         // Invalid inputs rejected cleanly
         Assert.IsFalse(persistence.EnqueueUartData("", new byte[] { 0x55 }));
         Assert.IsFalse(persistence.EnqueueUartData("FT_D1", Array.Empty<byte>()));
 
+        // Act: Flush remaining queued records to SQLite and stop the background writer.
         await persistence.FlushAndStopAsync();
         Assert.AreEqual(60L, persistence.TotalPersistedRecords);
 
+        // Assert: Query by individual serial and across all devices.
         var d1Rows = await persistence.QueryUartDataAsync(new StoredUartQueryDto { SerialNumber = "FT_D1", Limit = 100 });
         var d2Rows = await persistence.QueryUartDataAsync(new StoredUartQueryDto { SerialNumber = "FT_D2", Limit = 100 });
         var allRows = await persistence.QueryUartDataAsync(new StoredUartQueryDto { Limit = 100 });
@@ -86,9 +118,15 @@ public class UartDataPersistenceAndAndroidSyncTests
         Assert.IsTrue(d1Rows.All(r => r.SerialNumber == "FT_D1" && r.RawDataHex.StartsWith("550001")));
     }
 
+    /// <summary>
+    /// Verifies that <see cref="AndroidSyncHostedService.ProcessPayloadAsync"/> parses both hex
+    /// string and byte-array <c>advertisementData</c> fields, updates sync status events,
+    /// deduplicates repeated Android IDs, and rejects non-array JSON payloads.
+    /// </summary>
     [TestMethod]
     public async Task AndroidSyncHostedService_IngestsAndDeduplicatesBleAdvertisements()
     {
+        // Arrange: EnableAndroidSync = false skips opening HTTP/UDP sockets while letting us test ProcessPayloadAsync directly.
         var options = Options.Create(new CoreServiceOptions
         {
             DatabasePath = _dbPath,
@@ -123,6 +161,7 @@ public class UartDataPersistenceAndAndroidSyncTests
         ]
         """;
 
+        // Act & Assert 1: First batch inserts 2 rows, verifies both IDs, and pushes status update.
         var first = await syncService.ProcessPayloadAsync(json);
         Assert.IsTrue(first.IsValid);
         Assert.AreEqual(2, first.InsertedCount);
@@ -130,24 +169,33 @@ public class UartDataPersistenceAndAndroidSyncTests
         Assert.IsNotNull(pushedStatus);
         Assert.AreEqual(2L, pushedStatus.TotalSyncedTelegrams);
 
+        // Act & Assert 2: Re-sending the same IDs must acknowledge VerifiedIds without re-inserting rows.
         // Second sync of identical IDs must deduplicate cleanly
         var second = await syncService.ProcessPayloadAsync(json);
         Assert.IsTrue(second.IsValid);
         Assert.AreEqual(0, second.InsertedCount);
         CollectionAssert.AreEqual(new long[] { 1001, 1002 }, second.VerifiedIds.ToArray());
 
+        // Act & Assert 3: A JSON object (instead of JSON array) is rejected cleanly.
         // Non-array JSON rejected cleanly
         var invalid = await syncService.ProcessPayloadAsync("{\"bad\":true}");
         Assert.IsFalse(invalid.IsValid);
 
+        // Assert: Confirm exactly 2 rows exist in SQLite BLEDataSet.
         // Confirm records exist in SQLite
         using var verifyDb = new DataStorage(_dbPath);
         Assert.AreEqual(2, verifyDb.BLEDataSet.Count());
     }
 
+    /// <summary>
+    /// Verifies that <see cref="DataStorage"/> creates the <c>IX_BLEDataSet_RecievedAt</c> and
+    /// <c>IX_UartDatas_RecievedAt</c> SQLite indexes and that parameterized half-open DateTime
+    /// range queries (<c>&gt;= start AND &lt; end</c>) return exact boundary counts.
+    /// </summary>
     [TestMethod]
     public async Task DataStorage_CreatesRecievedAtIndexes_AndSupportsZeroLossDateTimeQueries()
     {
+        // Arrange: Seed 5 BLE rows spanning prior week, Monday of current week, and 3 timestamps on Wednesday.
         using (var storage = new DataStorage(_dbPath))
         {
             var baseDay = new DateTime(2026, 11, 25, 0, 0, 0, DateTimeKind.Unspecified); // Wednesday
@@ -175,6 +223,7 @@ public class UartDataPersistenceAndAndroidSyncTests
             await storage.SaveChangesAsync();
         }
 
+        // Act: Open raw SqliteConnection and inspect sqlite_master to confirm both DateTime indexes exist.
         await using var conn = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_dbPath};Default Timeout=5");
         await conn.OpenAsync();
 
@@ -190,6 +239,7 @@ public class UartDataPersistenceAndAndroidSyncTests
         CollectionAssert.Contains(indexes, "IX_BLEDataSet_RecievedAt");
         CollectionAssert.Contains(indexes, "IX_UartDatas_RecievedAt");
 
+        // Local async helper function querying row counts inside `[start, end)` using SQL parameters (`@start`, `@end`).
         async Task<int> CountInRangeAsync(DateTime? start, DateTime? end)
         {
             await using var q = conn.CreateCommand();
@@ -208,6 +258,7 @@ public class UartDataPersistenceAndAndroidSyncTests
             return Convert.ToInt32(await q.ExecuteScalarAsync());
         }
 
+        // Assert: Verify Today (3 rows), This Week (4 rows), All Data (5 rows), and Custom window (2 rows).
         var todayStart = new DateTime(2026, 11, 25, 0, 0, 0);
         var weekStart = new DateTime(2026, 11, 23, 0, 0, 0); // Monday
 
@@ -217,9 +268,16 @@ public class UartDataPersistenceAndAndroidSyncTests
         Assert.AreEqual(2, await CountInRangeAsync(todayStart.AddMinutes(5), todayStart.AddHours(15)), "Custom");
     }
 
+    /// <summary>
+    /// Verifies that <see cref="HttpSyncServer"/> binds wildcard host <c>+</c> on an ephemeral
+    /// port (<c>httpPort: 0</c>) without needing administrator URL ACLs, handles both standard
+    /// <c>Content-Length</c> and <c>Transfer-Encoding: chunked</c> POSTs, and returns proper HTTP
+    /// 405/404/400 error codes.
+    /// </summary>
     [TestMethod]
     public async Task HttpSyncServer_ListensWithWildcardWithoutAdmin_HandlesContentLengthChunkedAndErrors()
     {
+        // Arrange: Pass port 0 so the OS assigns an available ephemeral TCP port automatically.
         using var server = new HttpSyncServer(
             () => new DataStorage(_dbPath),
             _dbPath,
@@ -230,6 +288,7 @@ public class UartDataPersistenceAndAndroidSyncTests
         using var cts = new CancellationTokenSource();
         Task serverTask = server.StartAsync(cts.Token);
 
+        // Wait up to 5s until the TCP listener finishes binding.
         DateTime deadline = DateTime.UtcNow.AddSeconds(5);
         while (!server.IsListening && DateTime.UtcNow < deadline)
             await Task.Delay(15);
@@ -239,8 +298,10 @@ public class UartDataPersistenceAndAndroidSyncTests
 
         try
         {
+            // Arrange: Create an HttpClient pointed at the ephemeral loopback port.
             using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.BoundHttpPort}") };
 
+            // Act & Assert 1: Standard POST with Content-Length header returns 200 OK and verified_ids=[2001].
             // 1. Standard Content-Length POST
             string payload1 = """
             [
@@ -259,6 +320,7 @@ public class UartDataPersistenceAndAndroidSyncTests
             Assert.AreEqual("verified", doc1.RootElement.GetProperty("status").GetString());
             Assert.AreEqual(2001L, doc1.RootElement.GetProperty("verified_ids")[0].GetInt64());
 
+            // Act & Assert 2: Chunked Transfer-Encoding POST (matches Android OkHttp streaming) returns 200 OK and verified_ids=[2002].
             // 2. Chunked Transfer-Encoding POST (StreamContent with unknown length forces chunked transfer)
             string payload2 = """
             [
@@ -283,6 +345,7 @@ public class UartDataPersistenceAndAndroidSyncTests
             Assert.AreEqual("verified", doc2.RootElement.GetProperty("status").GetString());
             Assert.AreEqual(2002L, doc2.RootElement.GetProperty("verified_ids")[0].GetInt64());
 
+            // Act & Assert 3: Verify HTTP error status codes for GET (405), unknown route (404), and invalid JSON body (400).
             // 3. Method / Route / Invalid JSON checks
             using var getResp = await http.GetAsync("/api/sync/");
             Assert.AreEqual(HttpStatusCode.MethodNotAllowed, getResp.StatusCode);
@@ -293,6 +356,7 @@ public class UartDataPersistenceAndAndroidSyncTests
             using var badResp = await http.PostAsync("/api/sync/", new StringContent("{\"bad\":true}", Encoding.UTF8, "application/json"));
             Assert.AreEqual(HttpStatusCode.BadRequest, badResp.StatusCode);
 
+            // Assert: Both valid POST payloads persisted to SQLite.
             using var verifyDb = new DataStorage(_dbPath);
             Assert.AreEqual(2, verifyDb.BLEDataSet.Count());
         }
@@ -304,9 +368,15 @@ public class UartDataPersistenceAndAndroidSyncTests
         }
     }
 
+    /// <summary>
+    /// Verifies that <see cref="AndroidSyncHostedService"/> starts cleanly with
+    /// <c>AndroidSyncListenHost = "+"</c> without throwing an <c>Access Denied</c> HTTP
+    /// listener error.
+    /// </summary>
     [TestMethod]
     public async Task AndroidSyncHostedService_StartsSuccessfullyWithWildcardListenHost()
     {
+        // Arrange: Enable Android sync on ephemeral ports (0) with wildcard listen host "+".
         var options = Options.Create(new CoreServiceOptions
         {
             DatabasePath = _dbPath,
@@ -317,6 +387,7 @@ public class UartDataPersistenceAndAndroidSyncTests
         });
 
         using var hosted = new AndroidSyncHostedService(options, NullLogger<AndroidSyncHostedService>.Instance);
+        // Act: Start the hosted service and wait up to 5 seconds for IsRunning to become true.
         await hosted.StartAsync(CancellationToken.None);
 
         try
@@ -325,6 +396,7 @@ public class UartDataPersistenceAndAndroidSyncTests
             while (!hosted.GetStatus().IsRunning && DateTime.UtcNow < deadline)
                 await Task.Delay(20);
 
+            // Assert: Confirm running state and no startup exception.
             var status = hosted.GetStatus();
             Assert.IsTrue(status.IsRunning, $"Expected AndroidSyncHostedService to listen without Access Denied; LastError={status.LastError}");
             Assert.IsNull(status.LastError);
@@ -335,9 +407,16 @@ public class UartDataPersistenceAndAndroidSyncTests
         }
     }
 
+    /// <summary>
+    /// End-to-end compatibility test matching the exact JSON payload produced by the Android
+    /// <c>geminiTestBLE</c> companion app (including <c>id = 1</c> when SQLite row <c>Id = 1</c>
+    /// is already taken by a local BLE advertisement, and <c>rawPayloadHex</c> without
+    /// <c>advertisementData</c>), verifying zero PK collision, deduplication, and live Named Pipe push.
+    /// </summary>
     [TestMethod]
     public async Task AndroidAppWireFormat_ExactGeminiTestBlePayload_NoPkCollision_DecodesAndPushesLive()
     {
+        // Arrange 1: Seed a local Windows BLE record so SQLite auto-increment Id=1 is already occupied.
         // 1. Pre-insert a local BLE record so SQLite Id = 1 is already occupied
         byte[] localBytes = { 0xAA, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44 };
         using (var seedDb = new DataStorage(_dbPath))
@@ -353,6 +432,7 @@ public class UartDataPersistenceAndAndroidSyncTests
             await seedDb.SaveChangesAsync();
         }
 
+        // Arrange: Build an exact EnOcean STM 550B 0x03DA sensor payload and legacy Android JSON without "advertisementData".
         // Exact EnOcean STM 550B 0x03DA payload:
         // Seq=01000000, Temp=0x40 2909 (23.45C), Hum=0x06 61 (48.5%), Lux=0x45 5E01 (350lx),
         // Volt=0x41 0C17 (2950mV), Magnet=0x23 02 (Closed), MIC=AABBCCDD
@@ -384,6 +464,7 @@ public class UartDataPersistenceAndAndroidSyncTests
         ]
         """;
 
+        // Act & Assert 2: POST androidJson1 (Android id=1) via HttpSyncServer; SQLite assigns Id=2 with no PK collision.
         // 2. Test HttpSyncServer HTTP POST end-to-end without PK collision
         using (var server = new HttpSyncServer(
             () => new DataStorage(_dbPath),
@@ -426,6 +507,7 @@ public class UartDataPersistenceAndAndroidSyncTests
                     CollectionAssert.AreEqual(expectedBytes, all[1].AdvertisementData);
                 }
 
+                // Act & Assert: Re-POSTing the identical batch acknowledges id=1 without inserting a duplicate row.
                 // Re-POST exact same JSON batch -> verified_ids returns [1], still only 2 rows in SQLite
                 using var dupResp = await http.PostAsync("/api/sync/", new StringContent(androidJson1, Encoding.UTF8, "application/json"));
                 Assert.AreEqual(HttpStatusCode.OK, dupResp.StatusCode);
@@ -445,6 +527,8 @@ public class UartDataPersistenceAndAndroidSyncTests
             }
         }
 
+        // Act & Assert 3: Start a CoreService Named Pipe gateway and confirm AndroidSyncHostedService pushes
+        // a second Android packet (id=2) live to a connected CoreServicePipeClient with populated hex bytes.
         // 3. Verify AndroidSyncHostedService -> PipeGatewayService -> CoreServicePipeClient live push
         string pipeName = $"DataGathering.AndroidWirePipe.{Guid.NewGuid():N}";
         var bus = new UARTLib.Tests.FakeFtdiBus();

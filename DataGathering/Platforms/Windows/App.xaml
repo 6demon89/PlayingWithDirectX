@@ -1,4 +1,9 @@
-﻿<maui:MauiWinUIApplication
+﻿<!--
+  Platforms\Windows\App.xaml: The WinUI 3 XAML entry point for running the DataGathering MAUI app on Windows.
+  MauiWinUIApplication bridges the Windows App SDK (WinUI) lifecycle with .NET MAUI.
+  x:Class links this file to DataGathering.WinUI.App in Platforms\Windows\App.xaml.cs.
+-->
+<maui:MauiWinUIApplication
     x:Class="DataGathering.WinUI.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"

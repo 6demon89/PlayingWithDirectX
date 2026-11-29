@@ -1,28 +1,40 @@
 ﻿<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  Styles.xaml: Defines default visual styles for .NET MAUI controls with automatic Light/Dark theme support.
+  Styles without an x:Key are "implicit" (applied automatically to every matching control);
+  styles with an x:Key (like Headline) are "explicit" and applied via Style="{StaticResource Headline}".
+-->
+<!-- Enables compile-time XAML compilation for faster rendering and early error checking. -->
 <?xaml-comp compile="true" ?>
+<!-- ResourceDictionary containing Setter-based Style definitions that reference colors from Colors.xaml. -->
 <ResourceDictionary 
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
 
+    <!-- ActivityIndicator (loading spinner): uses AppThemeBinding to switch color between Light and Dark OS themes. -->
     <Style TargetType="ActivityIndicator">
         <Setter Property="Color" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
     </Style>
 
+    <!-- IndicatorView (carousel page dots): sets unselected and active dot colors per theme. -->
     <Style TargetType="IndicatorView">
         <Setter Property="IndicatorColor" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray500}}"/>
         <Setter Property="SelectedIndicatorColor" Value="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource Gray100}}"/>
     </Style>
 
+    <!-- Border: draws a 1px rectangular outline around child content. -->
     <Style TargetType="Border">
         <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray500}}" />
         <Setter Property="StrokeShape" Value="Rectangle"/>
         <Setter Property="StrokeThickness" Value="1"/>
     </Style>
 
+    <!-- BoxView: simple solid-colored rectangle often used as a divider or placeholder. -->
     <Style TargetType="BoxView">
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource Gray200}}" />
     </Style>
 
+    <!-- Button: sets rounded corners, 44px minimum touch target, and VisualStateManager rules for Normal/Disabled/PointerOver states. -->
     <Style TargetType="Button">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource PrimaryDarkText}}" />
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource PrimaryDark}}" />
@@ -33,10 +45,12 @@
         <Setter Property="Padding" Value="14,10"/>
         <Setter Property="MinimumHeightRequest" Value="44"/>
         <Setter Property="MinimumWidthRequest" Value="44"/>
+        <!-- VisualStateManager lets the control automatically swap colors when its state changes (e.g., when IsEnabled="False"). -->
         <Setter Property="VisualStateManager.VisualStateGroups">
             <VisualStateGroupList>
                 <VisualStateGroup x:Name="CommonStates">
                     <VisualState x:Name="Normal" />
+                    <!-- Dim button colors when Disabled. -->
                     <VisualState x:Name="Disabled">
                         <VisualState.Setters>
                             <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource Gray200}}" />
@@ -49,6 +63,7 @@
         </Setter>
     </Style>
 
+    <!-- CheckBox: sets check color, accessible 44x44 touch target, and Disabled state color. -->
     <Style TargetType="CheckBox">
         <Setter Property="Color" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
         <Setter Property="MinimumHeightRequest" Value="44"/>
@@ -67,6 +82,7 @@
         </Setter>
     </Style>
 
+    <!-- DatePicker: styles date selection text, font, touch target, and Disabled text color. -->
     <Style TargetType="DatePicker">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}" />
         <Setter Property="BackgroundColor" Value="Transparent" />
@@ -88,6 +104,7 @@
         </Setter>
     </Style>
 
+    <!-- Editor: multi-line text input box styling including placeholder color and Disabled state. -->
     <Style TargetType="Editor">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource White}}" />
         <Setter Property="BackgroundColor" Value="Transparent" />
@@ -110,6 +127,7 @@
         </Setter>
     </Style>
 
+    <!-- Entry: single-line text input box styling including placeholder color and Disabled state. -->
     <Style TargetType="Entry">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource White}}" />
         <Setter Property="BackgroundColor" Value="Transparent" />
@@ -132,6 +150,7 @@
         </Setter>
     </Style>
 
+    <!-- Frame: rounded card container with a subtle border and no drop shadow. -->
     <Style TargetType="Frame">
         <Setter Property="HasShadow" Value="False" />
         <Setter Property="BorderColor" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray950}}" />
@@ -139,6 +158,7 @@
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Black}}" />
     </Style>
 
+    <!-- ImageButton: clickable image control that fades to 50% opacity when Disabled. -->
     <Style TargetType="ImageButton">
         <Setter Property="Opacity" Value="1" />
         <Setter Property="BorderColor" Value="Transparent"/>
@@ -161,6 +181,7 @@
         </Setter>
     </Style>
 
+    <!-- Implicit Label style: applies OpenSansRegular 14pt and theme-aware text color to all Labels in MainPage.xaml. -->
     <Style TargetType="Label">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource White}}" />
         <Setter Property="BackgroundColor" Value="Transparent" />
@@ -180,10 +201,12 @@
         </Setter>
     </Style>
 
+    <!-- Span: inline formatted text segment inside a Label's FormattedText. -->
     <Style TargetType="Span">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource White}}" />
     </Style>
 
+    <!-- Explicit Label style (x:Key="Headline"): large 32pt centered heading text. -->
     <Style TargetType="Label" x:Key="Headline">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource MidnightBlue}, Dark={StaticResource White}}" />
         <Setter Property="FontSize" Value="32" />
@@ -191,6 +214,7 @@
         <Setter Property="HorizontalTextAlignment" Value="Center" />
     </Style>
 
+    <!-- Explicit Label style (x:Key="SubHeadline"): medium 24pt centered subheading text. -->
     <Style TargetType="Label" x:Key="SubHeadline">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource MidnightBlue}, Dark={StaticResource White}}" />
         <Setter Property="FontSize" Value="24" />
@@ -198,11 +222,13 @@
         <Setter Property="HorizontalTextAlignment" Value="Center" />
     </Style>
 
+    <!-- ListView: styles row divider lines and pull-to-refresh spinner colors (used by MainPage's sensor and log lists). -->
     <Style TargetType="ListView">
         <Setter Property="SeparatorColor" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray500}}" />
         <Setter Property="RefreshControlColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource Gray200}}" />
     </Style>
 
+    <!-- Picker: dropdown selector styling with Normal and Disabled visual states. -->
     <Style TargetType="Picker">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}" />
         <Setter Property="TitleColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource Gray200}}" />
@@ -226,6 +252,7 @@
         </Setter>
     </Style>
 
+    <!-- ProgressBar: horizontal progress indicator bar color and Disabled appearance. -->
     <Style TargetType="ProgressBar">
         <Setter Property="ProgressColor" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
         <Setter Property="VisualStateManager.VisualStateGroups">
@@ -242,6 +269,7 @@
         </Setter>
     </Style>
 
+    <!-- RadioButton: mutually exclusive option button styling and Disabled state. -->
     <Style TargetType="RadioButton">
         <Setter Property="BackgroundColor" Value="Transparent"/>
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource White}}" />
@@ -263,10 +291,12 @@
         </Setter>
     </Style>
 
+    <!-- RefreshView: pull-to-refresh container spinner color. -->
     <Style TargetType="RefreshView">
         <Setter Property="RefreshColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource Gray200}}" />
     </Style>
 
+    <!-- SearchBar: search input box styling including cancel icon and placeholder colors. -->
     <Style TargetType="SearchBar">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}" />
         <Setter Property="PlaceholderColor" Value="{StaticResource Gray500}" />
@@ -291,6 +321,7 @@
         </Setter>
     </Style>
 
+    <!-- SearchHandler: Shell navigation bar search suggestion input styling. -->
     <Style TargetType="SearchHandler">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}" />
         <Setter Property="PlaceholderColor" Value="{StaticResource Gray500}" />
@@ -312,6 +343,7 @@
         </Setter>
     </Style>
 
+    <!-- Shadow: default drop-shadow radius, opacity, brush, and X/Y offset. -->
     <Style TargetType="Shadow">
         <Setter Property="Radius" Value="15" />
         <Setter Property="Opacity" Value="0.5" />
@@ -319,6 +351,7 @@
         <Setter Property="Offset" Value="10,10" />
     </Style>
 
+    <!-- Slider: range track and thumb colors with Disabled visual state. -->
     <Style TargetType="Slider">
         <Setter Property="MinimumTrackColor" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
         <Setter Property="MaximumTrackColor" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}" />
@@ -339,10 +372,12 @@
         </Setter>
     </Style>
 
+    <!-- SwipeItem: background color for contextual swipe-action buttons in lists. -->
     <Style TargetType="SwipeItem">
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Black}}" />
     </Style>
 
+    <!-- Switch: toggle switch with VisualStates for Normal, Disabled, On, and Off states. -->
     <Style TargetType="Switch">
         <Setter Property="OnColor" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
         <Setter Property="ThumbColor" Value="{StaticResource White}" />
@@ -372,6 +407,7 @@
         </Setter>
     </Style>
 
+    <!-- TimePicker: time selection control styling with Disabled state. -->
     <Style TargetType="TimePicker">
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource White}}" />
         <Setter Property="BackgroundColor" Value="Transparent"/>
@@ -393,6 +429,7 @@
         </Setter>
     </Style>
   
+    <!-- Optional desktop TitleBar style template (commented out by default in the MAUI template). -->
     <!--
     <Style TargetType="TitleBar">
         <Setter Property="MinimumHeightRequest" Value="32"/>
@@ -417,11 +454,13 @@
     </Style>
     -->
 
+    <!-- Page: ApplyToDerivedTypes="True" applies this background and padding to subclasses such as ContentPage and MainPage. -->
     <Style TargetType="Page" ApplyToDerivedTypes="True">
         <Setter Property="Padding" Value="0"/>
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource OffBlack}}" />
     </Style>
 
+    <!-- Shell: ApplyToDerivedTypes="True" styles AppShell navigation bars, titles, and tab bars across themes. -->
     <Style TargetType="Shell" ApplyToDerivedTypes="True">
         <Setter Property="Shell.BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource OffBlack}}" />
         <Setter Property="Shell.ForegroundColor" Value="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource SecondaryDarkText}}" />
@@ -435,12 +474,14 @@
         <Setter Property="Shell.TabBarUnselectedColor" Value="{AppThemeBinding Light={StaticResource Gray900}, Dark={StaticResource Gray200}}" />
     </Style>
 
+    <!-- NavigationPage: sets navigation header bar and icon colors if using traditional stack navigation. -->
     <Style TargetType="NavigationPage">
         <Setter Property="BarBackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource OffBlack}}" />
         <Setter Property="BarTextColor" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource White}}" />
         <Setter Property="IconColor" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource White}}" />
     </Style>
 
+    <!-- TabbedPage: sets tab bar colors if using a TabbedPage container. -->
     <Style TargetType="TabbedPage">
         <Setter Property="BarBackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Gray950}}" />
         <Setter Property="BarTextColor" Value="{AppThemeBinding Light={StaticResource Magenta}, Dark={StaticResource White}}" />

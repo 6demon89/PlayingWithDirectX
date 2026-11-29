@@ -1,3 +1,12 @@
+// ============================================================================
+// File: ProtocolProfileSwitchingPipeTests.cs
+// Purpose: Integration tests verifying runtime protocol-profile switching over
+//          the CoreService Named Pipe: starting with the default EnOcean ESP3
+//          profile, switching to Dolphin Non-ERP (and sending a 2.4 GHz Command24
+//          over the pipe), then switching to Generic AT UART (dropping the
+//          EnOcean dongle, connecting the AT modem, and running AT+VER).
+// ============================================================================
+
 using DataGathering.CoreService;
 using DataGathering.Pipes;
 using FTD2XX_NET;
@@ -10,17 +19,24 @@ using UARTLib.Tests;
 
 namespace DataGathering.CoreService.Tests;
 
+/// <summary>
+/// MSTest integration suite testing dynamic JSON protocol profile switching through
+/// <see cref="CoreServicePipeClient"/> and <see cref="PipeGatewayService"/>.
+/// </summary>
 [TestClass]
 public class ProtocolProfileSwitchingPipeTests
 {
+    // Temporary per-test SQLite database path.
     private string _dbPath = string.Empty;
 
+    /// <summary>Creates a fresh temporary SQLite database path before the test runs.</summary>
     [TestInitialize]
     public void Setup()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"dg_proto_test_{Guid.NewGuid():N}.db");
     }
 
+    /// <summary>Clears SQLite pools and removes temporary `.db`, `-wal`, and `-shm` files.</summary>
     [TestCleanup]
     public void Cleanup()
     {
@@ -35,15 +51,23 @@ public class ProtocolProfileSwitchingPipeTests
         }
     }
 
+    /// <summary>
+    /// Verifies runtime protocol hot-swapping over Named Pipes across three built-in JSON
+    /// profiles: <c>enocean-dolphin-esp3</c> -&gt; <c>enocean-dolphin-non-erp</c> -&gt;
+    /// <c>generic-at-uart</c>, checking <c>ProtocolChanged</c> notifications, device rescanning,
+    /// and profile-specific commands.
+    /// </summary>
     [TestMethod]
     public async Task PipeGateway_SupportsRuntimeProtocolSwitching_BetweenEsp3NonErpAndGenericAt()
     {
+        // Arrange: Put both an EnOcean USB 515 and an AT Serial Adapter into the fake bus/enumerator.
         string pipeName = $"DataGathering.ProtoPipe.{Guid.NewGuid():N}";
         var bus = new FakeFtdiBus();
         bus.Register(FakeEnOceanProfile.Usb515("FT_ENOCEAN_515"));
         var atFake = new FakeAtFtdiDevice("FT_AT_01", "ACME AT Dongle", "FW 3.1.0");
         bus.Enumerator.Devices.Add(new FtdiDeviceInfo("FT_AT_01", "FTDI AT Serial Adapter", FTDI.FT_DEVICE.FT_DEVICE_232R, 0x04036001, 20, 0));
 
+        // Local factory function returning a router that picks between FakeFtdiBus and FakeAtFtdiDevice by serial.
         IFtdiDevice CreateHybridRouter() => new SwitchableRouter(bus.CreateRouter(), atFake);
 
         var snifferOptions = new FtdiSnifferOptions
@@ -64,6 +88,7 @@ public class ProtocolProfileSwitchingPipeTests
             ReconciliationIntervalSeconds = 0
         });
 
+        // Arrange: Boot the full CoreService stack initialized with the default ESP3 protocol profile.
         using var ftdiManager = new FtdiUartManager(CreateHybridRouter, bus.Enumerator, snifferOptions, ProtocolDefinitionLoader.Default);
         using var deviceMonitor = new DeviceMonitorService(bus.Enumerator, ProtocolDefinitionLoader.Default);
         await using var persistence = new UartDataPersistenceService(options, NullLogger<UartDataPersistenceService>.Instance);
@@ -82,6 +107,7 @@ public class ProtocolProfileSwitchingPipeTests
 
         try
         {
+            // Arrange: Connect a pipe client and watch `ProtocolChanged` broadcasts using a SemaphoreSlim counter.
             using var client = new CoreServicePipeClient(pipeName, TimeSpan.FromSeconds(5));
             await client.ConnectAsync(TimeSpan.FromSeconds(5));
             await client.SubscribeAsync(new[] { PipeActions.AllDonglesWildcard });
@@ -94,6 +120,7 @@ public class ProtocolProfileSwitchingPipeTests
                 protoSignal.Release();
             };
 
+            // Act & Assert 1: Confirm default profile is active, JSON is included, >=3 profiles exist, and USB 515 connected.
             // 1. Default profile is enocean-dolphin-esp3 and FT_ENOCEAN_515 is connected
             var active = await client.GetActiveProtocolAsync();
             Assert.AreEqual(ProtocolDefinitionLoader.DefaultBuiltInProfileId, active.Id);
@@ -106,6 +133,7 @@ public class ProtocolProfileSwitchingPipeTests
             Assert.AreEqual(1, initialDevices.Count);
             Assert.AreEqual("FT_ENOCEAN_515", initialDevices[0].SerialNumber);
 
+            // Act & Assert 2: Switch to Non-ERP Dolphin JSON profile with RescanDevices=true, then send a Command24.
             // 2. Dynamically load enocean-dolphin-non-erp.protocol.json
             var nonErpInfo = await client.LoadProtocolAsync(new LoadProtocolRequestDto
             {
@@ -132,6 +160,7 @@ public class ProtocolProfileSwitchingPipeTests
             Assert.IsNotNull(cmdResp);
             Assert.AreEqual((byte)Esp3ReturnCode.Ok, cmdResp.ReturnCode);
 
+            // Act & Assert 3: Switch to Generic AT UART profile -> EnOcean dongle is dropped and AT modem connects.
             // 3. Dynamically load generic-at-uart.protocol.json -> drops EnOcean device, connects AT dongle!
             var atInfo = await client.LoadProtocolAsync(new LoadProtocolRequestDto
             {
@@ -162,20 +191,27 @@ public class ProtocolProfileSwitchingPipeTests
         }
     }
 
+    /// <summary>
+    /// Private <see cref="IFtdiDevice"/> router that delegates <c>FT_AT_01</c> to
+    /// <see cref="FakeAtFtdiDevice"/> and all other serial numbers to the EnOcean fake bus.
+    /// </summary>
     private sealed class SwitchableRouter : IFtdiDevice
     {
         private readonly IFtdiDevice _busDevice;
         private readonly IFtdiDevice _atDevice;
         private IFtdiDevice? _selected;
 
+        /// <summary>Initializes the router with its EnOcean bus device and AT fake device.</summary>
         public SwitchableRouter(IFtdiDevice busDevice, IFtdiDevice atDevice)
         {
             _busDevice = busDevice;
             _atDevice = atDevice;
         }
 
+        /// <summary>Gets whether the currently selected target device is open.</summary>
         public bool IsOpen => _selected?.IsOpen ?? false;
 
+        /// <summary>Routes open-by-serial to either the AT fake or the EnOcean bus.</summary>
         public FTDI.FT_STATUS OpenBySerialNumber(string serialNumber)
         {
             if (string.Equals(serialNumber, "FT_AT_01", StringComparison.OrdinalIgnoreCase))

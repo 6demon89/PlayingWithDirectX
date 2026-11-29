@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  AppShell.xaml: Defines the navigation structure (the "Shell") of the DataGathering app.
+  MAUI Shell provides a standard container for pages, routes, titles, and optional flyout menus or tabs.
+-->
+<!-- Shell is the root navigation container. x:Class links this layout to AppShell.xaml.cs, and xmlns:local lets us reference C# classes in the DataGathering namespace. -->
 <Shell
     x:Class="DataGathering.AppShell"
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
@@ -6,6 +11,11 @@
     xmlns:local="clr-namespace:DataGathering"
     Title="DataGathering">
 
+    <!--
+      ShellContent registers a page inside the Shell.
+      Title sets the page header text, DataTemplate creates MainPage lazily when navigated to,
+      and Route="MainPage" gives this screen a named URI address for navigation.
+    -->
     <ShellContent
         Title="Temperature and Humidity"
         ContentTemplate="{DataTemplate local:MainPage}"

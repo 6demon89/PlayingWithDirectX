@@ -1,3 +1,14 @@
+// ============================================================================
+// File: MultiDongleAndAndroidResilienceTests.cs
+// Purpose: Stress and fault-recovery integration tests for CoreService:
+//          1) 9 simultaneous EnOcean FTDI dongles + 3 concurrent Android BLE
+//             devices + concurrent SQLite reader polling with zero data loss
+//          2) Abrupt USB unplug (FT_IO_ERROR) on 3 of 9 dongles followed by
+//             delayed Windows FTDI driver readiness and hot-plug retry recovery
+//          3) Unexpected PipeGatewayService restart and seamless reconnect of
+//             an existing CoreServicePipeClient across all 9 dongles
+// ============================================================================
+
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
@@ -14,12 +25,21 @@ using UARTLib.Tests;
 
 namespace DataGathering.CoreService.Tests;
 
+/// <summary>
+/// MSTest resilience and concurrency suite scaling up to 9 simulated FTDI dongles,
+/// 3 parallel Android sync streams, abrupt USB disconnects, and Named Pipe restarts.
+/// </summary>
 [TestClass]
 public sealed class MultiDongleAndAndroidResilienceTests
 {
+    /// <summary>Generates a unique temporary SQLite database file path for a stress test.</summary>
     private static string CreateTempDbPath() =>
         Path.Combine(Path.GetTempPath(), $"dg_stress_{Guid.NewGuid():N}.db");
 
+    /// <summary>
+    /// Builds an array of 9 distinct EnOcean hardware profiles (USB 300/300U/300C/300DB/310,
+    /// USB 400J/500U/515, and EOP 350) using C# collection expression syntax (<c>[ ... ]</c>).
+    /// </summary>
     private static FakeEnOceanProfile[] CreateNineDongleProfiles() =>
     [
         FakeEnOceanProfile.Usb300("FTDONGLE01"),
@@ -33,6 +53,14 @@ public sealed class MultiDongleAndAndroidResilienceTests
         FakeEnOceanProfile.Eop350("FTDONGLE09")
     ];
 
+    /// <summary>
+    /// Generates a JSON array string simulating one batch of BLE advertisements uploaded by
+    /// an Android companion phone.
+    /// </summary>
+    /// <param name="androidDeviceIdx">1-based index identifying the simulated Android device.</param>
+    /// <param name="batchIdx">Batch sequence number.</param>
+    /// <param name="itemsPerBatch">Number of BLE records in the JSON array.</param>
+    /// <param name="idBase">Starting Android-side primary key ID for this batch.</param>
     private static string BuildAndroidSyncPayload(int androidDeviceIdx, int batchIdx, int itemsPerBatch, int idBase)
     {
         var items = new List<object>(itemsPerBatch);
@@ -40,6 +68,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         for (int i = 0; i < itemsPerBatch; i++)
         {
             int id = idBase + i;
+            // Anonymous object `new { id, ... }` serializes cleanly to JSON with matching property names.
             items.Add(new
             {
                 id,
@@ -52,15 +81,22 @@ public sealed class MultiDongleAndAndroidResilienceTests
         return JsonSerializer.Serialize(items);
     }
 
+    /// <summary>
+    /// Stress-tests 9 dongles sending 360 ESP3 telegrams concurrently with 3 Android clients
+    /// pushing 1,500 BLE records (plus duplicate batch retries) while a reader polls SQLite,
+    /// verifying zero dropped pipe packets and zero <c>SQLITE_BUSY</c> failures.
+    /// </summary>
     [TestMethod]
     public async Task NineDonglesAndThreeAndroidDevices_ConcurrentStreaming_ZeroDataLoss()
     {
+        // Arrange: Register all 9 EnOcean dongle families on the fake FTDI bus.
         string dbPath = CreateTempDbPath();
         string pipeName = $"DG_Stress9x3_{Guid.NewGuid():N}";
         var bus = new FakeFtdiBus();
         var profiles = CreateNineDongleProfiles();
         var dongles = profiles.Select(bus.Register).ToArray();
 
+        // Arrange: Large channel capacity (20_000, `_` is a readable digit separator) for burst ingestion.
         var options = Options.Create(new CoreServiceOptions
         {
             PipeName = pipeName,
@@ -92,6 +128,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
 
         Assert.AreEqual(9, coordinator.ConnectedDongleCount, "All 9 EnOcean FTDI dongles must connect.");
 
+        // Arrange: Connect pipe client, subscribe to all dongles, and track per-serial packet counts thread-safely.
         using var client = new CoreServicePipeClient(pipeName, TimeSpan.FromSeconds(10));
         var receivedByDongle = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int totalPipePackets = 0;
@@ -114,6 +151,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
 
         var sw = Stopwatch.StartNew();
 
+        // Act 1: Spawn 9 parallel background tasks (`Task.Run`) injecting 40 ERP1 packets each (360 total).
         // 1. Blast 9 dongles concurrently (360 ESP3 radio telegrams)
         var dongleTasks = Enumerable.Range(0, 9).Select(d => Task.Run(() =>
         {
@@ -129,6 +167,8 @@ public sealed class MultiDongleAndAndroidResilienceTests
             }
         })).ToArray();
 
+        // Act 2: Spawn 3 parallel tasks simulating 3 Android phones syncing 10 batches x 50 items,
+        // re-sending batch 0 to verify deduplication under heavy concurrent write load.
         // 2. Blast 3 Android devices concurrently (3 x 10 batches x 50 BLE ads = 1,500 records + 1 duplicate batch each!)
         const int batchesPerAndroid = 10;
         const int itemsPerBatch = 50;
@@ -154,6 +194,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
             }
         })).ToArray();
 
+        // Act 3: Poll SQLite BLEDataSet every 15 ms in parallel to verify WAL mode avoids reader/writer lock errors.
         // 3. Simulate concurrent WPF SQLite reader polling BLEDataSet while writes hammer SQLite
         using var pollCts = new CancellationTokenSource();
         int readChecks = 0;
@@ -168,10 +209,12 @@ public sealed class MultiDongleAndAndroidResilienceTests
             }
         });
 
+        // Assert: Wait for all producers and confirm all 360 UART packets arrived over the Named Pipe within 10s.
         await Task.WhenAll(dongleTasks.Concat(androidTasks));
         var completed = await Task.WhenAny(allPacketsDone.Task, Task.Delay(TimeSpan.FromSeconds(10)));
         Assert.AreSame(allPacketsDone.Task, completed, $"Expected {expectedTotalUartPackets} pipe packets across 9 dongles, got {totalPipePackets}.");
 
+        // Act: Stop the polling reader, stop coordinator, and flush all queued UART writes to SQLite.
         // Flush UART persistence cleanly and stop concurrent reader
         pollCts.Cancel();
         try { await readerTask; } catch (OperationCanceledException) { }
@@ -179,6 +222,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         await persistence.FlushAndStopAsync(CancellationToken.None);
         sw.Stop();
 
+        // Assert: Every single dongle delivered exactly 40 packets and all 1,500 BLE rows + 9 FTDI rows persisted.
         Assert.AreEqual(9, receivedByDongle.Count, "Every one of the 9 dongles must deliver packets over NamedPipe.");
         foreach (var profile in profiles)
             Assert.AreEqual(packetsPerDongle, receivedByDongle[profile.SerialNumber], $"Dongle {profile.SerialNumber} missed pipe packets.");
@@ -198,9 +242,15 @@ public sealed class MultiDongleAndAndroidResilienceTests
         TryDeleteDb(dbPath);
     }
 
+    /// <summary>
+    /// Verifies resilience when 3 out of 9 dongles abruptly unplug via <c>FT_IO_ERROR</c>
+    /// (without WMI removal events), then re-arrive via hot-plug while the FTDI driver is
+    /// temporarily not ready for 120 ms, forcing retry/backoff recovery back to 9 dongles.
+    /// </summary>
     [TestMethod]
     public async Task NineDongles_AbruptUsbUnplug_AndDelayedHotPlugReconnect_RecoversToNine()
     {
+        // Arrange: Start all 9 dongles with retry backoff enabled (6 retries, 60 ms base delay).
         string dbPath = CreateTempDbPath();
         string pipeName = $"DG_Unplug9_{Guid.NewGuid():N}";
         var bus = new FakeFtdiBus();
@@ -233,6 +283,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         gateway.Start();
         await coordinator.StartAsync();
 
+        // Arrange: Subscribe a pipe client to watch DeviceDisconnected and DeviceConnected events.
         using var client = new CoreServicePipeClient(pipeName, TimeSpan.FromSeconds(5));
         var disconnectedSerials = new ConcurrentBag<string>();
         var reconnectedSerials = new ConcurrentBag<string>();
@@ -255,6 +306,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         await client.ConnectAsync(TimeSpan.FromSeconds(5));
         await client.SubscribeAsync(new[] { PipeActions.AllDonglesWildcard });
 
+        // Act 1: Trigger FT_IO_ERROR on dongles at array indices 1, 4, and 7; the remaining 6 must stay healthy.
         // Abruptly unplug dongles 2, 5, and 8 mid-stream via FT_IO_ERROR (NO WMI event!)
         int[] unpluggedIndices = [1, 4, 7];
         foreach (int idx in unpluggedIndices)
@@ -264,6 +316,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         Assert.AreSame(threeDisconnected.Task, discDone, $"Expected 3 DeviceDisconnected pipe events after abrupt USB I/O failure, got {disconnectedSerials.Count}.");
         Assert.AreEqual(6, coordinator.ConnectedDongleCount, "Remaining 6 dongles must stay connected.");
 
+        // Act 2: Simulate Windows PnP arrival before the FTDI driver is ready (`FT_DEVICE_NOT_OPENED` for 120 ms).
         // Simulate hot-plug arrival where FTDI driver is NOT ready yet for 150ms (Windows enumeration race!)
         foreach (int idx in unpluggedIndices)
         {
@@ -272,10 +325,12 @@ public sealed class MultiDongleAndAndroidResilienceTests
             deviceMonitor.HandleDeviceArrival($@"USB\VID_0403&PID_6001\{profiles[idx].SerialNumber}");
         }
 
+        // Act 3: After 120 ms, make the fake FTDI driver ready so coordinator's retry loop succeeds.
         await Task.Delay(120);
         foreach (int idx in unpluggedIndices)
             dongles[idx].OpenStatus = FTDI.FT_STATUS.FT_OK;
 
+        // Assert: All 3 dongles reconnect and total connected count returns to 9.
         var recDone = await Task.WhenAny(threeReconnected.Task, Task.Delay(TimeSpan.FromSeconds(6)));
         Assert.AreSame(threeReconnected.Task, recDone, $"Expected all 3 hot-plugged dongles to retry & reconnect, got {reconnectedSerials.Count}.");
         Assert.AreEqual(9, coordinator.ConnectedDongleCount, "All 9 dongles must be connected again after delayed hot-plug recovery.");
@@ -285,9 +340,16 @@ public sealed class MultiDongleAndAndroidResilienceTests
         TryDeleteDb(dbPath);
     }
 
+    /// <summary>
+    /// Verifies that if <see cref="PipeGatewayService"/> is disposed (simulating a service
+    /// crash/restart) and replaced by a new instance on the same pipe name, the same
+    /// <see cref="CoreServicePipeClient"/> detects <c>Disconnected</c>, reconnects cleanly,
+    /// re-subscribes, sees all 9 dongles, and immediately receives live packets again.
+    /// </summary>
     [TestMethod]
     public async Task PipeClient_UnexpectedCoreServiceRestart_ReconnectsAndResumes9Dongles()
     {
+        // Arrange: Boot coordinator with 9 dongles and PipeGatewayService instance #1.
         string dbPath = CreateTempDbPath();
         string pipeName = $"DG_PipeReconnect_{Guid.NewGuid():N}";
         var bus = new FakeFtdiBus();
@@ -327,6 +389,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         await client.SubscribeAsync(new[] { PipeActions.AllDonglesWildcard });
         Assert.AreEqual(9, (await client.GetDevicesAsync()).Count);
 
+        // Act 1: Dispose gateway #1 abruptly and verify client fires Disconnected.
         // Abruptly stop/dispose gateway #1 (simulates CoreService restart/crash)
         await gateway1.DisposeAsync();
 
@@ -334,6 +397,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         Assert.AreSame(disconnectedTcs.Task, discWait, "PipeClient must fire Disconnected when server stops.");
         Assert.IsFalse(client.IsConnected);
 
+        // Act 2: Start gateway #2 on the same pipe name and reconnect using the exact same client instance.
         // Start instance #2 of PipeGatewayService on the same pipe name
         await using var gateway2 = new PipeGatewayService(
             options, coordinator, persistence, androidSync,
@@ -348,6 +412,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         var devicesAfterReconnect = await client.GetDevicesAsync();
         Assert.AreEqual(9, devicesAfterReconnect.Count, "All 9 dongles must be visible after pipe reconnect.");
 
+        // Act & Assert 3: Inject a packet on dongle 9 (index 8) and verify live streaming resumes.
         // Verify live packet streaming resumes across the reconnected pipe
         var resumedPacketTcs = new TaskCompletionSource<Esp3PacketDto>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.Esp3PacketReceived += pkt => resumedPacketTcs.TrySetResult(pkt);
@@ -363,6 +428,7 @@ public sealed class MultiDongleAndAndroidResilienceTests
         TryDeleteDb(dbPath);
     }
 
+    /// <summary>Best-effort helper to clear SQLite pools and delete temporary `.db`, `-wal`, and `-shm` files.</summary>
     private static void TryDeleteDb(string path)
     {
         try

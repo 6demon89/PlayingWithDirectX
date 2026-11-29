@@ -1,3 +1,12 @@
+// ============================================================================
+// File: Esp3Commands.cs
+// Role in UART / EnOcean Hardware Layer:
+//   Provides a complete command builder, command catalog (for UI command
+//   palettes), and human-readable packet formatter for EnOcean ESP3 Common
+//   Commands (0x05), Smart Ack Commands (0x06), Remote Management Commands
+//   (0x07), Events (0x04), and Responses (0x02).
+// ============================================================================
+
 using System.Globalization;
 using System.Text;
 
@@ -8,14 +17,23 @@ namespace UARTLib;
 /// </summary>
 public enum Esp3EventCode : byte
 {
+    /// <summary>Smart Ack sensor failed to reclaim a mailbox slot.</summary>
     SaReclaimNotSuccessful = 0x01,
+    /// <summary>Smart Ack postmaster asks the host to confirm a sensor learn request.</summary>
     SaConfirmLearn = 0x02,
+    /// <summary>Smart Ack learn acknowledgment sent to the sensor.</summary>
     SaLearnAck = 0x03,
+    /// <summary>Transceiver finished booting/resetting and is ready for commands.</summary>
     CoReady = 0x04,
+    /// <summary>Secure device event notification.</summary>
     CoEventSecureDevices = 0x05,
+    /// <summary>Radio duty-cycle transmission limit reached or updated.</summary>
     CoDutyCycleLimit = 0x06,
+    /// <summary>Queued radio transmission failed.</summary>
     CoTransmitFailed = 0x07,
+    /// <summary>Radio transmission completed.</summary>
     CoTxDone = 0x08,
+    /// <summary>Secure learn mode timed out or was disabled.</summary>
     CoLearnModeDisabled = 0x09
 }
 
@@ -24,13 +42,21 @@ public enum Esp3EventCode : byte
 /// </summary>
 public enum SmartAckCommandCode : byte
 {
+    /// <summary>Enable or disable Smart Ack learn mode.</summary>
     SaWrLearnMode = 0x01,
+    /// <summary>Read current Smart Ack learn mode state.</summary>
     SaRdLearnMode = 0x02,
+    /// <summary>Send confirmation for a Smart Ack learn request.</summary>
     SaWrLearnConfirm = 0x03,
+    /// <summary>Issue a Smart Ack client learn request.</summary>
     SaWrClientLearnReq = 0x04,
+    /// <summary>Reset Smart Ack mailbox state for a client.</summary>
     SaWrReset = 0x05,
+    /// <summary>Read the list of learned Smart Ack clients.</summary>
     SaRdLearnedClients = 0x06,
+    /// <summary>Configure Smart Ack reclaim count.</summary>
     SaWrReclaims = 0x07,
+    /// <summary>Enable or disable Smart Ack postmaster mailbox role on the dongle.</summary>
     SaWrPostmaster = 0x08
 }
 
@@ -39,9 +65,13 @@ public enum SmartAckCommandCode : byte
 /// </summary>
 public enum Esp3FilterType : byte
 {
+    /// <summary>Filter matching the 4-byte sender radio ID.</summary>
     DeviceId = 0x00,
+    /// <summary>Filter matching the RORG telegram type byte.</summary>
     Rorg = 0x01,
+    /// <summary>Filter matching signal strength (RSSI dBm threshold).</summary>
     Dbm = 0x02,
+    /// <summary>Filter matching the 4-byte destination radio ID.</summary>
     DestinationId = 0x03
 }
 
@@ -50,15 +80,23 @@ public enum Esp3FilterType : byte
 /// </summary>
 public enum Esp3FilterKind : byte
 {
+    /// <summary>Block matching radio telegrams from reaching the host.</summary>
     BlockRadio = 0x00,
+    /// <summary>Allow (whitelist) matching radio telegrams to reach the host.</summary>
     ApplyRadio = 0x80,
+    /// <summary>Block matching telegrams from being repeated.</summary>
     BlockRepeating = 0x40,
+    /// <summary>Allow matching telegrams to be repeated.</summary>
     ApplyRepeating = 0xC0
 }
 
 /// <summary>
 /// Descriptor for an ESP3 Common Command (used for command palettes and validation).
 /// </summary>
+/// <param name="Command">The ESP3 Common Command enum code.</param>
+/// <param name="Name">Official EnOcean specification name (for example, <c>CO_RD_VERSION</c>).</param>
+/// <param name="Description">Plain-English summary of what the command does and expects.</param>
+/// <param name="DefaultParametersHex">Optional example parameter bytes formatted as space-separated hex.</param>
 public sealed record Esp3CommandDescriptor(
     EnOceanCommonCommand Command,
     string Name,
@@ -66,11 +104,14 @@ public sealed record Esp3CommandDescriptor(
     string DefaultParametersHex = "");
 
 /// <summary>
-/// Complete builder & catalog for EnOcean ESP3 Common Commands (0x05), Smart Ack (0x06),
+/// Complete builder &amp; catalog for EnOcean ESP3 Common Commands (0x05), Smart Ack (0x06),
 /// Remote Management (0x07), and human-readable ESP3 response / event decoding.
 /// </summary>
 public static class Esp3CommandFactory
 {
+    /// <summary>
+    /// Gets a catalog of commonly used ESP3 Common Commands with names, descriptions, and sample hex parameters.
+    /// </summary>
     public static IReadOnlyList<Esp3CommandDescriptor> AllCommonCommands { get; } = new Esp3CommandDescriptor[]
     {
         new(EnOceanCommonCommand.CoRdVersion, "CO_RD_VERSION", "Read device SW/API/Chip version, EURID & app description"),
@@ -106,8 +147,14 @@ public static class Esp3CommandFactory
         new(EnOceanCommonCommand.CoWrReManRepeating, "CO_WR_REMAN_REPEATING", "Set Remote Management repeating (00/01)", "01"),
     };
 
+    /// <summary>
+    /// Creates a <c>CO_WR_SLEEP</c> packet putting the transceiver into deep sleep for <paramref name="periodIn10Ms"/> x 10 ms.
+    /// </summary>
+    /// <param name="periodIn10Ms">Sleep duration in 10-millisecond ticks (big-endian 32-bit unsigned integer).</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet Sleep(uint periodIn10Ms)
     {
+        // Split the 32-bit unsigned integer into 4 bytes in big-endian order (most-significant byte first).
         var p = new byte[]
         {
             (byte)(periodIn10Ms >> 24),
@@ -118,30 +165,70 @@ public static class Esp3CommandFactory
         return Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrSleep, p);
     }
 
+    /// <summary>Creates a <c>CO_WR_RESET</c> packet to reboot the EnOcean transceiver.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet Reset() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrReset);
+
+    /// <summary>Creates a <c>CO_RD_VERSION</c> packet to query firmware version, EURID, and app description.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ReadVersion() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoRdVersion);
+
+    /// <summary>Creates a <c>CO_RD_SYS_LOG</c> packet to read diagnostic counters.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ReadSysLog() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoRdSysLog);
+
+    /// <summary>Creates a <c>CO_WR_SYS_LOG</c> packet to clear diagnostic counters.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ResetSysLog() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrSysLog);
+
+    /// <summary>Creates a <c>CO_WR_BIST</c> packet to run the Built-In Self Test.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet BuiltInSelfTest() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrBist);
+
+    /// <summary>Creates a <c>CO_RD_IDBASE</c> packet to query the dongle's Base ID.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ReadIdBase() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoRdIdBase);
 
+    /// <summary>
+    /// Creates a <c>CO_WR_IDBASE</c> packet to write a new 4-byte Base ID into transceiver flash.
+    /// </summary>
+    /// <param name="baseId">Exactly 4 bytes representing the new Base ID.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet WriteIdBase(ReadOnlySpan<byte> baseId)
     {
+        // Guard clause: EnOcean Base IDs are always 32 bits (4 bytes).
         if (baseId.Length != 4)
             throw new ArgumentException("Base ID must be 4 bytes.", nameof(baseId));
         return Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrIdBase, baseId.ToArray());
     }
 
+    /// <summary>
+    /// Creates a <c>CO_WR_REPEATER</c> packet to turn radio repeating on/off and set hop level.
+    /// </summary>
+    /// <param name="enable"><c>true</c> to enable repeating; <c>false</c> to disable.</param>
+    /// <param name="level">Repeater level (<c>0</c> = off, <c>1</c> = 1-level, <c>2</c> = 2-level).</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet WriteRepeater(bool enable, byte level) =>
         Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrRepeater, new byte[] { enable ? (byte)1 : (byte)0, level });
 
+    /// <summary>Creates a <c>CO_RD_REPEATER</c> packet to query current repeater settings.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ReadRepeater() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoRdRepeater);
 
+    /// <summary>
+    /// Creates a <c>CO_WR_FILTER_ADD</c> packet to add a hardware radio filter entry.
+    /// </summary>
+    /// <param name="filterType">What field to filter on (DeviceId, Rorg, Dbm, or DestinationId).</param>
+    /// <param name="value4Bytes">The 4-byte filter comparison value.</param>
+    /// <param name="kind">Whether matching packets are blocked or allowed.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet AddFilter(Esp3FilterType filterType, ReadOnlySpan<byte> value4Bytes, Esp3FilterKind kind)
     {
+        // Filter values in ESP3 are always 4 bytes wide (smaller values are right-aligned/padded).
         if (value4Bytes.Length != 4)
             throw new ArgumentException("Filter value must be 4 bytes.", nameof(value4Bytes));
 
+        // Layout: [FilterType(1)][Value(4)][FilterKind(1)]
         var p = new byte[6];
         p[0] = (byte)filterType;
         value4Bytes.CopyTo(p.AsSpan(1, 4));
@@ -149,47 +236,99 @@ public static class Esp3CommandFactory
         return Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrFilterAdd, p);
     }
 
+    /// <summary>
+    /// Creates a <c>CO_WR_FILTER_DEL</c> packet to remove a specific hardware filter entry.
+    /// </summary>
+    /// <param name="filterType">The filter type of the entry to remove.</param>
+    /// <param name="value4Bytes">The 4-byte filter value of the entry to remove.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet DeleteFilter(Esp3FilterType filterType, ReadOnlySpan<byte> value4Bytes)
     {
         if (value4Bytes.Length != 4)
             throw new ArgumentException("Filter value must be 4 bytes.", nameof(value4Bytes));
 
+        // Layout: [FilterType(1)][Value(4)]
         var p = new byte[5];
         p[0] = (byte)filterType;
         value4Bytes.CopyTo(p.AsSpan(1, 4));
         return Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrFilterDel, p);
     }
 
+    /// <summary>Creates a <c>CO_WR_FILTER_DEL_ALL</c> packet to clear all hardware filters.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet DeleteAllFilters() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrFilterDelAll);
 
+    /// <summary>
+    /// Creates a <c>CO_WR_FILTER_ENABLE</c> packet to enable/disable filtering and choose OR/AND combination logic.
+    /// </summary>
+    /// <param name="enable"><c>true</c> to turn filters on; <c>false</c> to turn them off.</param>
+    /// <param name="useAndOperator"><c>true</c> for AND logic across filters; <c>false</c> for OR logic.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet EnableFilters(bool enable, bool useAndOperator = false) =>
         Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrFilterEnable, new byte[] { enable ? (byte)1 : (byte)0, useAndOperator ? (byte)1 : (byte)0 });
 
+    /// <summary>Creates a <c>CO_RD_FILTER</c> packet to read all active hardware filters.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ReadFilters() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoRdFilter);
 
+    /// <summary>Creates a <c>CO_WR_WAIT_MATURITY</c> packet controlling whether telegrams wait for maturity time.</summary>
+    /// <param name="enable"><c>true</c> to wait for maturity time; <c>false</c> to forward immediately.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet SetWaitMaturity(bool enable) =>
         Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrWaitMaturity, new byte[] { enable ? (byte)1 : (byte)0 });
 
+    /// <summary>Creates a <c>CO_WR_SUBTEL</c> packet enabling or disabling raw sub-telegram forwarding.</summary>
+    /// <param name="enable"><c>true</c> to forward sub-telegrams; <c>false</c> to suppress them.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet SetSubTelForwarding(bool enable) =>
         Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrSubtel, new byte[] { enable ? (byte)1 : (byte)0 });
 
+    /// <summary>Creates a <c>CO_WR_MODE</c> packet switching between ERP1 (<c>0x00</c>) and ERP2 (<c>0x01</c>).</summary>
+    /// <param name="erp2"><c>true</c> for ERP2 mode; <c>false</c> for ERP1 mode.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet SetTransceiverMode(bool erp2) =>
         Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoWrMode, new byte[] { erp2 ? (byte)0x01 : (byte)0x00 });
 
+    /// <summary>Creates a <c>CO_RD_DUTYCYCLE_LIMIT</c> packet to query duty-cycle transmit allowance.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ReadDutyCycleLimit() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoRdDutyCycleLimit);
+
+    /// <summary>Creates a <c>CO_RD_FREQUENCY_INFO</c> packet to query RF frequency and protocol mode.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ReadFrequencyInfo() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoRdFrequencyInfo);
+
+    /// <summary>Creates a <c>CO_RD_STEP_CODE</c> packet to query hardware revision step code.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet ReadStepCode() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoRdStepCode);
+
+    /// <summary>Creates a <c>CO_SET_BAUDRATE</c> packet (<c>00</c>=57600, <c>01</c>=115200, <c>02</c>=230400, <c>03</c>=460800).</summary>
+    /// <param name="baudCode">ESP3 baud rate selector byte.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet SetBaudrate(byte baudCode) => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoSetBaudrate, new[] { baudCode });
+
+    /// <summary>Creates a <c>CO_GET_NOISETHRESHOLD</c> packet to read the RSSI noise threshold.</summary>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet GetNoiseThreshold() => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoGetNoiseThreshold);
+
+    /// <summary>Creates a <c>CO_SET_NOISETHRESHOLD</c> packet to set the RSSI noise threshold.</summary>
+    /// <param name="level">Threshold byte level.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet SetNoiseThreshold(byte level) => Esp3Codec.CreateCommonCommandPacket(EnOceanCommonCommand.CoSetNoiseThreshold, new[] { level });
 
     /// <summary>
     /// Builds an ESP3 Smart Ack Command packet (PacketType = 0x06).
     /// </summary>
+    /// <param name="code">The Smart Ack command identifier.</param>
+    /// <param name="parameters">Optional parameter bytes appended after the command byte.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet CreateSmartAckCommand(SmartAckCommandCode code, byte[]? parameters = null)
     {
+        // Allocate Data for 1 command code byte plus any optional parameter bytes.
+        // C# note: "parameters?.Length ?? 0" yields 0 if parameters is null.
         var data = new byte[1 + (parameters?.Length ?? 0)];
         data[0] = (byte)code;
+
+        // C# note: "is { Length: > 0 }" is property pattern matching that safely checks non-null and non-empty.
         if (parameters is { Length: > 0 })
             Buffer.BlockCopy(parameters, 0, data, 1, parameters.Length);
 
@@ -203,6 +342,14 @@ public static class Esp3CommandFactory
     /// <summary>
     /// Builds an ESP3 Remote Management Command packet (PacketType = 0x07).
     /// </summary>
+    /// <param name="functionNumber">16-bit Remote Management function number.</param>
+    /// <param name="manufacturerId">16-bit EnOcean manufacturer ID.</param>
+    /// <param name="messageData">Variable-length Remote Management message payload.</param>
+    /// <param name="destinationId">4-byte target device radio ID.</param>
+    /// <param name="sourceId">4-byte sender radio ID (usually the dongle's Base ID or EURID).</param>
+    /// <param name="dBm">Transmit signal attenuation byte (<c>0xFF</c> = default).</param>
+    /// <param name="sendWithDelay"><c>true</c> to transmit after a random delay; <c>false</c> to send immediately.</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/>.</returns>
     public static Esp3Packet CreateRemoteManagementCommand(
         ushort functionNumber,
         ushort manufacturerId,
@@ -212,11 +359,13 @@ public static class Esp3CommandFactory
         byte dBm = 0xFF,
         bool sendWithDelay = false)
     {
+        // Both addresses must be exactly 4 bytes (32-bit EnOcean IDs).
         if (destinationId.Length != 4)
             throw new ArgumentException("Destination ID must be 4 bytes.", nameof(destinationId));
         if (sourceId.Length != 4)
             throw new ArgumentException("Source ID must be 4 bytes.", nameof(sourceId));
 
+        // Pack Data: [FunctionNumber(2, big-endian)][ManufacturerId(2, big-endian)][MessageData...]
         var data = new byte[4 + messageData.Length];
         data[0] = (byte)(functionNumber >> 8);
         data[1] = (byte)(functionNumber & 0xFF);
@@ -224,6 +373,7 @@ public static class Esp3CommandFactory
         data[3] = (byte)(manufacturerId & 0xFF);
         messageData.CopyTo(data.AsSpan(4));
 
+        // Pack 10-byte OptionalData: [DestinationId(4)][SourceId(4)][dBm(1)][SendWithDelay(1)]
         var optional = new byte[10];
         destinationId.CopyTo(optional.AsSpan(0, 4));
         sourceId.CopyTo(optional.AsSpan(4, 4));
@@ -241,31 +391,42 @@ public static class Esp3CommandFactory
     /// <summary>
     /// Formats a human-readable summary of an ESP3 Event (0x04) or Response (0x02) packet.
     /// </summary>
+    /// <param name="packet">The ESP3 packet to describe.</param>
+    /// <returns>A concise single-line summary suitable for logs and UI status views.</returns>
     public static string DescribePacket(Esp3Packet packet)
     {
         ArgumentNullException.ThrowIfNull(packet);
 
+        // Branch on the strongly-typed KnownPacketType enum.
         switch (packet.KnownPacketType)
         {
             case Esp3PacketType.Response:
             {
                 if (packet.Data.Length == 0) return "RESPONSE (empty)";
                 var rc = (Esp3ReturnCode)packet.Data[0];
+
+                // CO_RD_VERSION response is 33 bytes: [RC(1)][AppVer(4)][ApiVer(4)][EURID(4)][ChipVer(4)][AppDesc(16)]
                 if (rc == Esp3ReturnCode.Ok && packet.Data.Length >= 33)
                 {
                     var appVer = $"{packet.Data[1]}.{packet.Data[2]}.{packet.Data[3]}.{packet.Data[4]}";
                     var eurId = Convert.ToHexString(packet.Data.AsSpan(9, 4));
+
+                    // Scan up to 16 ASCII bytes, stopping at null (0x00) or unprogrammed flash (0xFF) padding.
                     int descLen = 0;
                     while (descLen < 16 && 17 + descLen < packet.Data.Length && packet.Data[17 + descLen] != 0x00 && packet.Data[17 + descLen] != 0xFF)
                         descLen++;
                     var desc = Encoding.ASCII.GetString(packet.Data, 17, descLen).Trim();
                     return $"RET_OK · Version {appVer} · EURID {eurId} · {desc}";
                 }
+
+                // CO_RD_IDBASE response has 5 Data bytes ([RC(1)][BaseId(4)]) and 1 OptionalData byte (writes left).
                 if (rc == Esp3ReturnCode.Ok && packet.Data.Length == 5 && packet.OptionalData.Length == 1)
                 {
                     var baseId = Convert.ToHexString(packet.Data.AsSpan(1, 4));
                     return $"RET_OK · BaseID {baseId} ({packet.OptionalData[0]} writes left)";
                 }
+
+                // CO_RD_FREQUENCY_INFO response has 3 Data bytes: [RC(1)][FrequencyCode(1)][ProtocolCode(1)]
                 if (rc == Esp3ReturnCode.Ok && packet.Data.Length == 3)
                 {
                     string freq = EnOceanConstants.LookUpFrequency(packet.Data[1]);
@@ -273,10 +434,14 @@ public static class Esp3CommandFactory
                     if (!string.IsNullOrEmpty(freq) || !string.IsNullOrEmpty(proto))
                         return $"RET_OK · {freq} · {proto}".Trim(' ', '·');
                 }
+
+                // CO_RD_DUTYCYCLE_LIMIT response has 7 Data bytes including available %, slots, and 16-bit period.
                 if (rc == Esp3ReturnCode.Ok && packet.Data.Length == 7)
                 {
                     return $"RET_OK · DutyCycle Available={packet.Data[1]}%, Slots={packet.Data[2]}, Period={((packet.Data[3] << 8) | packet.Data[4])}s";
                 }
+
+                // Generic fallback for any other Response code/length.
                 return packet.Data.Length > 1
                     ? $"RET_{rc.ToString().ToUpperInvariant()} · Data={Convert.ToHexString(packet.Data.AsSpan(1))}"
                     : $"RET_{rc.ToString().ToUpperInvariant()}";
@@ -286,6 +451,8 @@ public static class Esp3CommandFactory
             {
                 if (packet.Data.Length == 0) return "EVENT (empty)";
                 var ev = (Esp3EventCode)packet.Data[0];
+
+                // Use Enum.IsDefined so unknown future event codes print as hex instead of raw numbers.
                 string evName = Enum.IsDefined(typeof(Esp3EventCode), ev) ? ev.ToString() : $"0x{packet.Data[0]:X2}";
                 return packet.Data.Length > 1
                     ? $"EVENT {evName} · {Convert.ToHexString(packet.Data.AsSpan(1))}"
@@ -312,6 +479,7 @@ public static class Esp3CommandFactory
 
             case Esp3PacketType.RemoteManCommand:
             {
+                // Combine the first two 16-bit big-endian fields (Function Number and Manufacturer ID).
                 if (packet.Data.Length >= 4)
                 {
                     ushort fn = (ushort)((packet.Data[0] << 8) | packet.Data[1]);
@@ -322,6 +490,7 @@ public static class Esp3CommandFactory
             }
 
             default:
+                // For radio or unrecognized packet types, fall back to Esp3Packet.ToString().
                 return packet.ToString();
         }
     }

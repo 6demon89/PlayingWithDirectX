@@ -1,12 +1,22 @@
 ﻿<?xml version = "1.0" encoding = "UTF-8" ?>
+<!--
+  App.xaml: The global application definition for the .NET MAUI DataGathering app.
+  It declares app-wide visual resources (colors and control styles) that are shared across all pages.
+-->
+<!-- Application is the root XAML element representing the entire MAUI application. xmlns attributes import XML namespaces, and x:Class links this XAML to the C# App class in App.xaml.cs. -->
 <Application xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:local="clr-namespace:DataGathering"
              x:Class="DataGathering.App">
+    <!-- Application.Resources holds reusable styles, colors, and templates available to every page in the app. -->
     <Application.Resources>
+        <!-- ResourceDictionary stores key-value pairs of reusable UI assets. -->
         <ResourceDictionary>
+            <!-- MergedDictionaries imports external XAML resource files so colors and styles stay organized. -->
             <ResourceDictionary.MergedDictionaries>
+                <!-- Load the app's color palette and brush definitions. -->
                 <ResourceDictionary Source="Resources/Styles/Colors.xaml" />
+                <!-- Load the default visual styles for MAUI controls (buttons, labels, pages, etc.). -->
                 <ResourceDictionary Source="Resources/Styles/Styles.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>

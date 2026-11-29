@@ -1,10 +1,22 @@
 ﻿<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  MainPage.xaml: The visual layout (UI) for the app's main screen.
+  It displays average temperature and humidity, the last update timestamp,
+  a scrollable list of decoded EnOcean STM550B sensor fields, and a live BLE log.
+-->
+<!--
+  ContentPage is a standard single-screen page in .NET MAUI.
+  Loaded="ContentPage_Loaded" hooks up the C# method that starts BLE scanning once the page appears.
+  x:Class links this XAML layout to the partial MainPage class in MainPage.xaml.cs.
+-->
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:local="clr-namespace:DataGathering"
              Loaded="ContentPage_Loaded"
              x:Class="DataGathering.MainPage">
+    <!-- Grid arranges child UI elements in rows and columns, similar to an HTML table or spreadsheet. -->
     <Grid>
+        <!-- Defines 5 horizontal rows: 3 fixed-height header rows (35px), 1 flexible row (*) taking remaining space, and 1 fixed-height log row (100px). -->
         <Grid.RowDefinitions>
             <RowDefinition Height="35"/>
             <RowDefinition Height="35"/>
@@ -12,33 +24,52 @@
             <RowDefinition />
             <RowDefinition Height="100"/>
         </Grid.RowDefinitions>
+        <!-- Defines 2 equal-width vertical columns (each defaults to "*", sharing available width 50/50). -->
         <Grid.ColumnDefinitions>
             <ColumnDefinition/>
             <ColumnDefinition/>
         </Grid.ColumnDefinitions>
+        <!-- Row 0: Static label on the left (Column 0 by default) and data-bound Temperature value on the right (Column 1). -->
         <Label Text="Avg Temperature:" Grid.Row="0"/>
+        <!-- {Binding Temperature} automatically reads and updates from MainPage.Temperature in C#. -->
         <Label Text="{Binding Temperature}" Grid.Row="0" Grid.Column="1"/>
+        <!-- Row 1: Average humidity label and bound Humidity property. -->
         <Label Text="Avg Humidity:" Grid.Row="1"/>
         <Label Text="{Binding Humidity}" Grid.Row="1" Grid.Column="1"/>
+        <!-- Row 2: Last update label and bound LastUpdateTime property. -->
         <Label Text="Last Update" Grid.Row="2"/>
         <Label Text="{Binding LastUpdateTime}" Grid.Row="2" Grid.Column="1"/>
 
+        <!--
+          Row 3: Scrollable ListView spanning both columns (Grid.ColumnSpan="2").
+          ItemsSource binds to the DecodedSelectedTelegram collection of TelegramDescriptor objects.
+        -->
         <ListView Grid.Row="3" Grid.ColumnSpan="2" ItemsSource="{Binding DecodedSelectedTelegram }">
+            <!-- ItemTemplate defines how each individual item in the list is drawn. -->
             <ListView.ItemTemplate>
+                <!-- DataTemplate acts as a blueprint repeated for every TelegramDescriptor in the collection. -->
                 <DataTemplate>
+                    <!-- ViewCell wraps custom XAML content inside a ListView row. -->
                     <ViewCell>
+                        <!-- Horizontal StackLayout places the Property name and Value side by side with 10px padding. -->
                         <StackLayout Orientation="Horizontal" Padding="10">
+                            <!-- Binds to TelegramDescriptor.Property in bold text. -->
                             <Label Text="{Binding Property}" FontAttributes="Bold" />
+                            <!-- Binds to TelegramDescriptor.Value with a 10px left margin for spacing. -->
                             <Label Text="{Binding Value}" Margin="10,0,0,0"/>
                         </StackLayout>
                     </ViewCell>
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+        <!--
+          Row 4: Bottom log ListView bound to MainPage.Log (a collection of plain strings).
+        -->
         <ListView Grid.Row="4" ItemsSource="{Binding Log}">
             <ListView.ItemTemplate>
                 <DataTemplate>
                     <ViewCell>
+                        <!-- {Binding} with no property path binds directly to the string item itself. -->
                         <Label Text="{Binding}" FontAttributes="Bold" />
                     </ViewCell>
                 </DataTemplate>
