@@ -42,10 +42,11 @@ public class BLEObservingService
             var Payload = buffer.ToArray();
             var data = new BleAdvertisement
             {
+                RecievedAt = DateTime.Now,
                 DeviceAddress = args.BluetoothAddress.ToString("X"),
                 Rssi = args.RawSignalStrengthInDBm,
                 AdvertisementData = Payload,
-                ManufacturerDataHex = Payload.ToString(),
+                ManufacturerDataHex = Convert.ToHexString(Payload),
             };
             try
             {

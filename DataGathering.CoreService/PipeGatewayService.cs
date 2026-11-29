@@ -34,6 +34,7 @@ public sealed class PipeGatewayService : IAsyncDisposable
     private readonly MultiDongleCoordinator _coordinator;
     private readonly UartDataPersistenceService _persistence;
     private readonly AndroidSyncHostedService _androidSync;
+    private readonly LocalBleObserverHostedService? _localBleObserver;
     private readonly ILogger<PipeGatewayService> _logger;
     private readonly DateTime _startedAtUtc = DateTime.UtcNow;
 
@@ -52,7 +53,8 @@ public sealed class PipeGatewayService : IAsyncDisposable
         UartDataPersistenceService persistence,
         AndroidSyncHostedService androidSync,
         ILogger<PipeGatewayService> logger,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        LocalBleObserverHostedService? localBleObserver = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(loggerFactory);
@@ -60,6 +62,7 @@ public sealed class PipeGatewayService : IAsyncDisposable
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _persistence = persistence ?? throw new ArgumentNullException(nameof(persistence));
         _androidSync = androidSync ?? throw new ArgumentNullException(nameof(androidSync));
+        _localBleObserver = localBleObserver;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         string pipeName = string.IsNullOrWhiteSpace(options.Value.PipeName)
@@ -93,6 +96,9 @@ public sealed class PipeGatewayService : IAsyncDisposable
         _coordinator.ProtocolChanged += OnProtocolChanged;
 
         _androidSync.SyncUpdated += OnAndroidSyncUpdated;
+        _androidSync.AdvertisementsReceived += OnBleAdvertisementsReceived;
+        if (_localBleObserver is not null)
+            _localBleObserver.AdvertisementsReceived += OnBleAdvertisementsReceived;
     }
 
     public void Start()
@@ -330,6 +336,13 @@ public sealed class PipeGatewayService : IAsyncDisposable
                     return CorePipeJson.CreateSuccessResponse(request.Action, request.CorrelationId, records, query.SerialNumber);
                 }
 
+                case PipeActions.GetStoredBleData:
+                {
+                    var query = CorePipeJson.ReadPayload<StoredBleQueryDto>(request) ?? new StoredBleQueryDto();
+                    var records = await _persistence.QueryBleDataAsync(query, cancellationToken).ConfigureAwait(false);
+                    return CorePipeJson.CreateSuccessResponse(request.Action, request.CorrelationId, records);
+                }
+
                 case PipeActions.GetSyncStatus:
                     return CorePipeJson.CreateSuccessResponse(request.Action, request.CorrelationId, _androidSync.GetStatus());
 
@@ -428,6 +441,15 @@ public sealed class PipeGatewayService : IAsyncDisposable
         EnqueueToAllClients(json);
     }
 
+    private void OnBleAdvertisementsReceived(IReadOnlyList<BleAdvertisementDto> advertisements)
+    {
+        if (advertisements.Count == 0)
+            return;
+
+        string json = CorePipeJson.CreateEvent(PipeActions.BleAdvertisementsReceived, advertisements);
+        EnqueueToAllClients(json);
+    }
+
     private void EnqueueToSubscribers(string serial, string json, bool requireRawOptIn)
     {
         if (!_started || _subscriptions.IsEmpty) return;
@@ -485,6 +507,9 @@ public sealed class PipeGatewayService : IAsyncDisposable
         _coordinator.ProtocolChanged -= OnProtocolChanged;
 
         _androidSync.SyncUpdated -= OnAndroidSyncUpdated;
+        _androidSync.AdvertisementsReceived -= OnBleAdvertisementsReceived;
+        if (_localBleObserver is not null)
+            _localBleObserver.AdvertisementsReceived -= OnBleAdvertisementsReceived;
 
         await StopAsync().ConfigureAwait(false);
         _pipeServer.Dispose();

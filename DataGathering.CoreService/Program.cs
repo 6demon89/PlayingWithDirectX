@@ -47,6 +47,8 @@ public static class Program
         builder.Services.AddSingleton<MultiDongleCoordinator>();
         builder.Services.AddSingleton<AndroidSyncHostedService>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<AndroidSyncHostedService>());
+        builder.Services.AddSingleton<LocalBleObserverHostedService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<LocalBleObserverHostedService>());
         builder.Services.AddSingleton<PipeGatewayService>();
         builder.Services.AddHostedService<CoreServiceWorker>();
 

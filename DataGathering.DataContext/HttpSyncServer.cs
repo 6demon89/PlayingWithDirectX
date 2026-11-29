@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -42,6 +44,7 @@ public sealed class HttpSyncServer : IDisposable
     public string? LastError { get; private set; }
 
     public event Action<int, DateTime>? TelegramsSynced;
+    public event Action<IReadOnlyList<BleAdvertisement>>? AdvertisementsPersisted;
 
     public HttpSyncServer(
         DataStorage storage,
@@ -151,6 +154,7 @@ public sealed class HttpSyncServer : IDisposable
     {
         var verifiedIds = new List<long>();
         int insertedCount = 0;
+        List<BleAdvertisement>? persistedEntities = null;
 
         using JsonDocument document = JsonDocument.Parse(jsonBody);
         if (document.RootElement.ValueKind != JsonValueKind.Array)
@@ -159,25 +163,35 @@ public sealed class HttpSyncServer : IDisposable
         await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var parsedItems = new List<(int? RemoteId, BleAdvertisement Entity)>();
-            var remoteIds = new HashSet<int>();
+            var parsedItems = new List<(long? RemoteId, BleAdvertisement Entity, string DedupKey)>();
             foreach (JsonElement item in document.RootElement.EnumerateArray())
             {
                 BleAdvertisement telegram = MapTelegram(item);
-                if (TryGetInt32(item, new[] { "id", "Id", "ID" }, out int remoteId))
+                string dedupKey = BuildDedupKey(telegram);
+                if (TryGetInt64(item, new[] { "id", "Id", "ID" }, out long remoteId))
                 {
-                    telegram.Id = remoteId;
-                    parsedItems.Add((remoteId, telegram));
-                    remoteIds.Add(remoteId);
+                    parsedItems.Add((remoteId, telegram, dedupKey));
                 }
                 else
                 {
-                    parsedItems.Add((null, telegram));
+                    parsedItems.Add((null, telegram, dedupKey));
                 }
             }
 
             if (parsedItems.Count > 0)
             {
+                DateTime minTs = parsedItems[0].Entity.RecievedAt;
+                DateTime maxTs = parsedItems[0].Entity.RecievedAt;
+                for (int i = 1; i < parsedItems.Count; i++)
+                {
+                    DateTime ts = parsedItems[i].Entity.RecievedAt;
+                    if (ts < minTs) minTs = ts;
+                    if (ts > maxTs) maxTs = ts;
+                }
+
+                DateTime windowStart = minTs > DateTime.MinValue.AddSeconds(1) ? minTs.AddSeconds(-1) : DateTime.MinValue;
+                DateTime windowEnd = maxTs < DateTime.MaxValue.AddSeconds(-1) ? maxTs.AddSeconds(1) : DateTime.MaxValue;
+
                 const int maxRetries = 4;
                 for (int attempt = 1; attempt <= maxRetries; attempt++)
                 {
@@ -187,39 +201,50 @@ public sealed class HttpSyncServer : IDisposable
                         bool disposeStorage = !ReferenceEquals(storage, _ownedStorage);
                         try
                         {
-                            var existingIds = remoteIds.Count > 0
-                                ? new HashSet<int>(await storage.BLEDataSet
-                                    .Where(b => remoteIds.Contains(b.Id))
-                                    .Select(b => b.Id)
-                                    .ToListAsync(cancellationToken)
-                                    .ConfigureAwait(false))
-                                : new HashSet<int>();
+                            var existingRows = await storage.BLEDataSet
+                                .Where(b => b.RecievedAt >= windowStart && b.RecievedAt <= windowEnd)
+                                .Select(b => new { b.DeviceAddress, b.RecievedAt, b.ManufacturerDataHex })
+                                .ToListAsync(cancellationToken)
+                                .ConfigureAwait(false);
 
-                            var toInsert = new List<BleAdvertisement>(parsedItems.Count);
-                            var seenInBatch = new HashSet<int>();
+                            var existingKeys = new HashSet<string>(existingRows.Count, StringComparer.Ordinal);
+                            foreach (var row in existingRows)
+                            {
+                                existingKeys.Add(BuildDedupKey(row.DeviceAddress, row.RecievedAt, row.ManufacturerDataHex));
+                            }
+
+                            var toInsert = new List<(long? RemoteId, BleAdvertisement Entity)>(parsedItems.Count);
+                            var seenKeysInBatch = new HashSet<string>(StringComparer.Ordinal);
+                            var seenRemoteIdsInBatch = new HashSet<long>();
                             verifiedIds.Clear();
 
-                            foreach (var (remoteId, entity) in parsedItems)
+                            foreach (var (remoteId, entity, dedupKey) in parsedItems)
                             {
-                                if (remoteId.HasValue)
+                                if (remoteId.HasValue && !seenRemoteIdsInBatch.Add(remoteId.Value))
                                 {
-                                    if (existingIds.Contains(remoteId.Value) || !seenInBatch.Add(remoteId.Value))
-                                    {
-                                        verifiedIds.Add(remoteId.Value);
-                                        continue;
-                                    }
+                                    verifiedIds.Add(remoteId.Value);
+                                    continue;
                                 }
-                                toInsert.Add(entity);
+
+                                if (existingKeys.Contains(dedupKey) || !seenKeysInBatch.Add(dedupKey))
+                                {
+                                    if (remoteId.HasValue)
+                                        verifiedIds.Add(remoteId.Value);
+                                    continue;
+                                }
+
+                                toInsert.Add((remoteId, entity));
                             }
 
                             if (toInsert.Count > 0)
                             {
-                                await storage.BLEDataSet.AddRangeAsync(toInsert, cancellationToken).ConfigureAwait(false);
+                                await storage.BLEDataSet.AddRangeAsync(toInsert.Select(x => x.Entity), cancellationToken).ConfigureAwait(false);
                                 await storage.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-                                storage.ChangeTracker.Clear();
-                                foreach (var inserted in toInsert)
-                                    verifiedIds.Add(inserted.Id);
+                                foreach (var (remoteId, entity) in toInsert)
+                                    verifiedIds.Add(remoteId ?? entity.Id);
                                 insertedCount = toInsert.Count;
+                                persistedEntities = toInsert.Select(x => x.Entity).ToList();
+                                storage.ChangeTracker.Clear();
                             }
                             break;
                         }
@@ -252,6 +277,8 @@ public sealed class HttpSyncServer : IDisposable
             LastSyncUtc = now;
             LastError = null;
             TelegramsSynced?.Invoke(insertedCount, now);
+            if (persistedEntities is { Count: > 0 })
+                AdvertisementsPersisted?.Invoke(persistedEntities);
         }
 
         return new AndroidSyncResult(true, verifiedIds, insertedCount);
@@ -696,16 +723,27 @@ public sealed class HttpSyncServer : IDisposable
         if (!string.IsNullOrWhiteSpace(dateText)
             && DateTime.TryParse(dateText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTime receivedAt))
         {
-            telegram.RecievedAt = receivedAt;
+            telegram.RecievedAt = receivedAt.Kind == DateTimeKind.Utc
+                ? receivedAt.ToLocalTime()
+                : receivedAt;
+        }
+        else if (TryGetInt64(item, new[] { "timestamp", "Timestamp", "receivedAt", "received_at" }, out long epochMs))
+        {
+            telegram.RecievedAt = DateTimeOffset.FromUnixTimeMilliseconds(epochMs).LocalDateTime;
         }
 
-        telegram.DeviceAddress = GetString(item, new[] { "deviceAddress", "device_address", "DeviceAddress" });
+        telegram.DeviceAddress = GetString(item, new[] { "deviceAddress", "device_address", "DeviceAddress" })?.Trim();
 
         if (TryGetInt32(item, new[] { "rssi", "Rssi", "RSSI" }, out int rssi))
             telegram.Rssi = rssi;
 
         telegram.ManufacturerDataHex = GetString(item,
-            new[] { "manufacturerDataHex", "manufacturer_data_hex", "ManufacturerDataHex", "manufacturerData", "manufacturer_data" });
+            new[]
+            {
+                "manufacturerDataHex", "manufacturer_data_hex", "ManufacturerDataHex",
+                "rawPayloadHex", "raw_payload_hex", "RawPayloadHex",
+                "manufacturerData", "manufacturer_data"
+            });
 
         if (TryGetProperty(item, new[] { "advertisementData", "advertisement_data", "AdvertisementData", "data" }, out JsonElement dataElement))
         {
@@ -730,12 +768,25 @@ public sealed class HttpSyncServer : IDisposable
             }
         }
 
-        telegram.ManufacturerDataHex ??= telegram.AdvertisementData is null
-            ? null
-            : Convert.ToHexString(telegram.AdvertisementData);
+        if ((telegram.AdvertisementData is null || telegram.AdvertisementData.Length == 0)
+            && !string.IsNullOrWhiteSpace(telegram.ManufacturerDataHex))
+        {
+            telegram.AdvertisementData = ParseBytes(telegram.ManufacturerDataHex);
+        }
+
+        if (telegram.AdvertisementData is { Length: > 0 })
+        {
+            telegram.ManufacturerDataHex = Convert.ToHexString(telegram.AdvertisementData);
+        }
 
         return telegram;
     }
+
+    private static string BuildDedupKey(BleAdvertisement entity)
+        => BuildDedupKey(entity.DeviceAddress, entity.RecievedAt, entity.ManufacturerDataHex);
+
+    private static string BuildDedupKey(string? deviceAddress, DateTime receivedAt, string? manufacturerDataHex)
+        => $"{(deviceAddress ?? string.Empty).Trim().ToUpperInvariant()}|{receivedAt.Ticks}|{(manufacturerDataHex ?? string.Empty).Trim().ToUpperInvariant()}";
 
     private static byte[]? ParseBytes(string? value)
     {
@@ -792,6 +843,20 @@ public sealed class HttpSyncServer : IDisposable
         return false;
     }
 
+    private static bool TryGetInt64(JsonElement item, string[] names, out long value)
+    {
+        if (TryGetProperty(item, names, out JsonElement element))
+        {
+            if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out value))
+                return true;
+            if (element.ValueKind == JsonValueKind.String && long.TryParse(element.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                return true;
+        }
+
+        value = 0;
+        return false;
+    }
+
     private static string? GetString(JsonElement item, string[] names)
         => TryGetProperty(item, names, out JsonElement element) && element.ValueKind == JsonValueKind.String
             ? element.GetString()
@@ -801,16 +866,18 @@ public sealed class HttpSyncServer : IDisposable
     {
         using UdpClient udpClient = new();
         udpClient.EnableBroadcast = true;
-        var endPoint = new IPEndPoint(IPAddress.Broadcast, discoveryPort);
+        var globalBroadcastEndPoint = new IPEndPoint(IPAddress.Broadcast, discoveryPort);
         byte[] beaconData = Encoding.UTF8.GetBytes($"ENOCEAN_PC_SERVER:{httpPort}");
 
         Console.WriteLine($"[UDP Beacon] Broadcasting on port {discoveryPort}");
 
         while (!cancellationToken.IsCancellationRequested)
         {
+            BroadcastOnActiveInterfaces(beaconData, discoveryPort, cancellationToken);
+
             try
             {
-                udpClient.Send(beaconData, beaconData.Length, endPoint);
+                udpClient.Send(beaconData, beaconData.Length, globalBroadcastEndPoint);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -819,6 +886,71 @@ public sealed class HttpSyncServer : IDisposable
 
             if (cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(3)))
                 break;
+        }
+    }
+
+    private static void BroadcastOnActiveInterfaces(byte[] beaconData, int discoveryPort, CancellationToken cancellationToken)
+    {
+        NetworkInterface[] interfaces;
+        try
+        {
+            interfaces = NetworkInterface.GetAllNetworkInterfaces();
+        }
+        catch
+        {
+            return;
+        }
+
+        foreach (NetworkInterface ni in interfaces)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                break;
+
+            if (ni.OperationalStatus != OperationalStatus.Up ||
+                ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                !ni.Supports(NetworkInterfaceComponent.IPv4))
+            {
+                continue;
+            }
+
+            IPInterfaceProperties ipProps;
+            try
+            {
+                ipProps = ni.GetIPProperties();
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (UnicastIPAddressInformation ua in ipProps.UnicastAddresses)
+            {
+                if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask is null)
+                    continue;
+
+                byte[] ipBytes = ua.Address.GetAddressBytes();
+                byte[] maskBytes = ua.IPv4Mask.GetAddressBytes();
+                if (ipBytes.Length != 4 || maskBytes.Length != 4)
+                    continue;
+
+                uint ipInt = BinaryPrimitives.ReadUInt32BigEndian(ipBytes);
+                uint maskInt = BinaryPrimitives.ReadUInt32BigEndian(maskBytes);
+                uint broadcastInt = ipInt | ~maskInt;
+                byte[] broadcastBytes = new byte[4];
+                BinaryPrimitives.WriteUInt32BigEndian(broadcastBytes, broadcastInt);
+                var broadcastIp = new IPAddress(broadcastBytes);
+
+                try
+                {
+                    using var client = new UdpClient(new IPEndPoint(ua.Address, 0));
+                    client.EnableBroadcast = true;
+                    client.Send(beaconData, beaconData.Length, new IPEndPoint(broadcastIp, discoveryPort));
+                }
+                catch
+                {
+                    // Skip interfaces where directed broadcast is unavailable.
+                }
+            }
         }
     }
 

@@ -136,6 +136,40 @@ public sealed class UartDataPersistenceService : IAsyncDisposable
         }
     }
 
+    public async Task<IReadOnlyList<BleAdvertisementDto>> QueryBleDataAsync(
+        StoredBleQueryDto query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var storage = _storageFactory();
+            var rows = await storage.QueryBleDataAsync(
+                query.FromLocal,
+                query.ToLocal,
+                query.AfterIdExclusive,
+                query.Limit <= 0 ? 1000 : query.Limit,
+                cancellationToken).ConfigureAwait(false);
+
+            return rows.Select(b => new BleAdvertisementDto
+            {
+                Id = b.Id,
+                ReceivedAt = b.RecievedAt,
+                DeviceAddress = b.DeviceAddress ?? string.Empty,
+                Rssi = b.Rssi,
+                AdvertisementDataHex = b.AdvertisementData is null ? string.Empty : Convert.ToHexString(b.AdvertisementData),
+                ManufacturerDataHex = b.ManufacturerDataHex ?? (b.AdvertisementData is null ? string.Empty : Convert.ToHexString(b.AdvertisementData)),
+                Source = "Storage"
+            }).ToList();
+        }
+        finally
+        {
+            _dbLock.Release();
+        }
+    }
+
     public async Task FlushAndStopAsync(CancellationToken cancellationToken = default)
     {
         _channel.Writer.TryComplete();

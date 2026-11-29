@@ -129,6 +129,34 @@ public class DataStorage : DbContext
             .ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Queries stored BLE advertisements with optional local timestamp range and incremental ID filters.
+    /// </summary>
+    public async Task<List<BleAdvertisement>> QueryBleDataAsync(
+        DateTime? fromLocal = null,
+        DateTime? toLocal = null,
+        int? afterIdExclusive = null,
+        int limit = 1000,
+        CancellationToken cancellationToken = default)
+    {
+        IQueryable<BleAdvertisement> query = BLEDataSet;
+
+        if (fromLocal.HasValue)
+            query = query.Where(b => b.RecievedAt >= fromLocal.Value);
+        if (toLocal.HasValue)
+            query = query.Where(b => b.RecievedAt < toLocal.Value);
+        if (afterIdExclusive.HasValue)
+            query = query.Where(b => b.Id > afterIdExclusive.Value);
+
+        int boundedLimit = Math.Clamp(limit, 1, 10_000);
+        return await query
+            .OrderBy(b => b.RecievedAt)
+            .ThenBy(b => b.Id)
+            .Take(boundedLimit)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public DataStorage(string? databasePath = null)
     {
         if (!string.IsNullOrWhiteSpace(databasePath))

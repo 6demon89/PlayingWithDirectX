@@ -12,13 +12,14 @@ namespace DataGathering.WPF.ViewModels;
 
 public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
-    private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(15);
 
     private readonly IBleDataRepository _repository;
     private readonly IBleTelegramDecoder _decoder;
     private readonly IDispatcherService _dispatcher;
     private readonly IPeriodicTimerService _timerService;
     private readonly IShellService _shellService;
+    private readonly ICoreServiceClient? _coreServiceClient;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _pollInterval;
 
@@ -27,6 +28,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly object _loadCtsSync = new();
     private readonly Dictionary<string, SensorSeriesViewModel> _sensorLookup = new(StringComparer.Ordinal);
     private readonly HashSet<string> _persistedHiddenSensors = new(StringComparer.Ordinal);
+    private readonly HashSet<int> _seenBleIds = new();
     private CancellationTokenSource? _activeLoadCts;
 
     private DateTime? _loadedRangeStart;
@@ -150,6 +152,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _dispatcher = dispatcher;
         _timerService = timerService;
         _shellService = shellService ?? new WpfShellService();
+        _coreServiceClient = coreServiceClient;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _pollInterval = pollInterval ?? DefaultPollInterval;
 
@@ -161,6 +164,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             dispatcher,
             csvExportService: csvExportService,
             openSetupGuide: () => OpenHelpTopic("2"));
+        EnOcean.ServiceConnected += OnCoreServiceConnected;
+
+        if (_coreServiceClient is not null)
+            _coreServiceClient.BleAdvertisementsReceived += OnLiveBleAdvertisementsReceived;
 
         TelegramInspector = new TelegramInspectorViewModel(dispatcher, csvExportService);
 
@@ -557,7 +564,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 .GetAdvertisementsAsync(startInclusive, isRollingWindow ? null : endExclusive, _lastSeenId, watermark, token)
                 .ConfigureAwait(false);
 
-            if (newAdvertisements.Count == 0)
+            var unseen = FilterUnseenAdvertisements(newAdvertisements);
+            if (unseen.Count == 0)
             {
                 _lastSeenId = watermark;
                 await _dispatcher.InvokeAsync(() =>
@@ -569,44 +577,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            DecodedSensorBatch decoded = await Task
-                .Run(() => _decoder.Decode(newAdvertisements), token)
-                .ConfigureAwait(false);
-
-            token.ThrowIfCancellationRequested();
-
-            await _dispatcher.InvokeAsync(() =>
-            {
-                TelegramInspector.AppendRange(decoded.Telegrams);
-                Chart.ChartItemsTemperature.AddRange(decoded.Temperatures);
-                Chart.ChartItemsHumidity.AddRange(decoded.Humidities);
-                Chart.ChartItemsIllumination.AddRange(decoded.Illuminations);
-                Chart.ChartItemsVoltage.AddRange(decoded.Voltages);
-                Chart.ChartItemsRssi.AddRange(decoded.Rssis);
-
-                Chart.NotifyDataCountsChanged();
-
-                RegisterOrUpdateSensors(decoded.Sensors, now);
-
-                _temperatureStats = _temperatureStats.Merge(decoded.TemperatureStats);
-                _humidityStats = _humidityStats.Merge(decoded.HumidityStats);
-                _illuminationStats = _illuminationStats.Merge(decoded.IlluminationStats);
-                _voltageStats = _voltageStats.Merge(decoded.VoltageStats);
-                _rssiStats = _rssiStats.Merge(decoded.RssiStats);
-
-                Summary.Update(
-                    _temperatureStats,
-                    _humidityStats,
-                    _illuminationStats,
-                    _voltageStats,
-                    TotalDatasetPoints(),
-                    Sensors.Count,
-                    now);
-
-                _lastSyncAt = now;
-                StatusText = $"Synced +{newAdvertisements.Count:N0} packets";
-                UpdateSyncIndicator(now);
-            }, token).ConfigureAwait(false);
+            await AppendBleAdvertisementsAsync(unseen, now, $"Synced +{unseen.Count:N0} packets", token).ConfigureAwait(false);
 
             _lastSeenId = watermark;
         }
@@ -686,6 +657,232 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _loadedRangeStart = startInclusive;
         _loadedRangeEnd = endExclusive;
         _lastSeenId = watermark;
+        _seenBleIds.Clear();
+        for (int i = 0; i < advertisements.Count; i++)
+        {
+            if (advertisements[i].Id > 0)
+                _seenBleIds.Add(advertisements[i].Id);
+        }
+    }
+
+    private void OnCoreServiceConnected()
+    {
+        if (Volatile.Read(ref _disposed) != 0 || IsDemoMode)
+            return;
+
+        _ = CatchUpFromStorageAsync();
+    }
+
+    private async Task CatchUpFromStorageAsync()
+    {
+        if (Volatile.Read(ref _disposed) != 0 || IsDemoMode)
+            return;
+
+        using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        CancellationToken token = linkedCts.Token;
+
+        bool lockAcquired = false;
+        try
+        {
+            await _dataLock.WaitAsync(token).ConfigureAwait(false);
+            lockAcquired = true;
+
+            if (IsDemoMode || Volatile.Read(ref _disposed) != 0)
+                return;
+
+            DataRange currentRange = SelectedRange;
+            (DateTime? startInclusive, DateTime? endExclusive) = GetRangeBounds(currentRange);
+            bool isRollingWindow = currentRange is DataRange.Last12Hours or DataRange.Last24Hours;
+
+            if (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd))
+            {
+                await LoadDataCoreAsync(currentRange, token).ConfigureAwait(false);
+                return;
+            }
+
+            int watermark = await _repository.GetMaxAdvertisementIdAsync(token).ConfigureAwait(false);
+            if (watermark <= 0)
+                return;
+
+            IReadOnlyList<BleAdvertisementProjection> rows = await _repository
+                .GetAdvertisementsAsync(startInclusive, isRollingWindow ? null : endExclusive, null, watermark, token)
+                .ConfigureAwait(false);
+
+            var unseen = FilterUnseenAdvertisements(rows);
+            if (unseen.Count > 0)
+            {
+                DateTime now = _timeProvider.GetLocalNow().DateTime;
+                await AppendBleAdvertisementsAsync(unseen, now, $"Synced +{unseen.Count:N0} BLE", token).ConfigureAwait(false);
+            }
+
+            if (watermark > _lastSeenId)
+                _lastSeenId = watermark;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("Failed to catch up BLE data on CoreService connect: {0}", ex);
+        }
+        finally
+        {
+            if (lockAcquired)
+                _dataLock.Release();
+        }
+    }
+
+    private void OnLiveBleAdvertisementsReceived(IReadOnlyList<BleAdvertisementDto> incoming)
+    {
+        if (incoming is null || incoming.Count == 0 || Volatile.Read(ref _disposed) != 0 || IsDemoMode)
+            return;
+
+        _ = ProcessLiveBleBatchAsync(incoming);
+    }
+
+    private async Task ProcessLiveBleBatchAsync(IReadOnlyList<BleAdvertisementDto> incoming)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || IsDemoMode)
+            return;
+
+        using CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        CancellationToken token = linkedCts.Token;
+
+        bool lockAcquired = false;
+        try
+        {
+            await _dataLock.WaitAsync(token).ConfigureAwait(false);
+            lockAcquired = true;
+
+            if (IsDemoMode || Volatile.Read(ref _disposed) != 0)
+                return;
+
+            DataRange currentRange = SelectedRange;
+            (DateTime? startInclusive, DateTime? endExclusive) = GetRangeBounds(currentRange);
+            bool isRollingWindow = currentRange is DataRange.Last12Hours or DataRange.Last24Hours;
+
+            if (!isRollingWindow && (startInclusive != _loadedRangeStart || endExclusive != _loadedRangeEnd))
+            {
+                await LoadDataCoreAsync(currentRange, token).ConfigureAwait(false);
+                return;
+            }
+
+            var applicable = new List<BleAdvertisementProjection>(incoming.Count);
+            int maxIncomingId = _lastSeenId;
+
+            for (int i = 0; i < incoming.Count; i++)
+            {
+                BleAdvertisementDto dto = incoming[i];
+                DateTime ts = dto.ReceivedAt.Kind == DateTimeKind.Utc
+                    ? dto.ReceivedAt.ToLocalTime()
+                    : dto.ReceivedAt;
+
+                if (startInclusive.HasValue && ts < startInclusive.Value)
+                    continue;
+                if (!isRollingWindow && endExclusive.HasValue && ts >= endExclusive.Value)
+                    continue;
+                if (dto.Id > 0 && !_seenBleIds.Add(dto.Id))
+                    continue;
+
+                if (dto.Id > maxIncomingId)
+                    maxIncomingId = dto.Id;
+
+                byte[] payload = Array.Empty<byte>();
+                string hex = !string.IsNullOrWhiteSpace(dto.AdvertisementDataHex)
+                    ? dto.AdvertisementDataHex
+                    : dto.ManufacturerDataHex;
+                if (!string.IsNullOrWhiteSpace(hex))
+                {
+                    try { payload = Convert.FromHexString(hex); }
+                    catch { }
+                }
+
+                applicable.Add(new BleAdvertisementProjection(dto.Id, ts, dto.DeviceAddress, dto.Rssi, payload));
+            }
+
+            if (applicable.Count == 0)
+                return;
+
+            DateTime now = _timeProvider.GetLocalNow().DateTime;
+            await AppendBleAdvertisementsAsync(applicable, now, $"Live +{applicable.Count:N0} BLE", token).ConfigureAwait(false);
+            _lastSeenId = maxIncomingId;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError("Failed processing live BLE batch: {0}", ex);
+        }
+        finally
+        {
+            if (lockAcquired)
+                _dataLock.Release();
+        }
+    }
+
+    private List<BleAdvertisementProjection> FilterUnseenAdvertisements(IReadOnlyList<BleAdvertisementProjection> rows)
+    {
+        var unseen = new List<BleAdvertisementProjection>(rows.Count);
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.Id <= 0 || _seenBleIds.Add(row.Id))
+                unseen.Add(row);
+        }
+        return unseen;
+    }
+
+    private async Task AppendBleAdvertisementsAsync(
+        IReadOnlyList<BleAdvertisementProjection> advertisements,
+        DateTime now,
+        string statusMessage,
+        CancellationToken token)
+    {
+        DecodedSensorBatch decoded = await Task
+            .Run(() => _decoder.Decode(advertisements), token)
+            .ConfigureAwait(false);
+
+        token.ThrowIfCancellationRequested();
+
+        await _dispatcher.InvokeAsync(() =>
+        {
+            TelegramInspector.AppendRange(decoded.Telegrams);
+            Chart.ChartItemsTemperature.AddRange(decoded.Temperatures);
+            Chart.ChartItemsHumidity.AddRange(decoded.Humidities);
+            Chart.ChartItemsIllumination.AddRange(decoded.Illuminations);
+            Chart.ChartItemsVoltage.AddRange(decoded.Voltages);
+            Chart.ChartItemsRssi.AddRange(decoded.Rssis);
+
+            Chart.NotifyDataCountsChanged();
+
+            RegisterOrUpdateSensors(decoded.Sensors, now);
+
+            _temperatureStats = _temperatureStats.Merge(decoded.TemperatureStats);
+            _humidityStats = _humidityStats.Merge(decoded.HumidityStats);
+            _illuminationStats = _illuminationStats.Merge(decoded.IlluminationStats);
+            _voltageStats = _voltageStats.Merge(decoded.VoltageStats);
+            _rssiStats = _rssiStats.Merge(decoded.RssiStats);
+
+            Summary.Update(
+                _temperatureStats,
+                _humidityStats,
+                _illuminationStats,
+                _voltageStats,
+                TotalDatasetPoints(),
+                Sensors.Count,
+                now);
+
+            _lastSyncAt = now;
+            StatusText = statusMessage;
+            UpdateSyncIndicator(now);
+        }, token).ConfigureAwait(false);
     }
 
     private int TotalDatasetPoints() => Math.Max(
@@ -872,6 +1069,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
 
         ThemePaletteManager.ThemeApplied -= OnThemeApplied;
+        EnOcean.ServiceConnected -= OnCoreServiceConnected;
+        if (_coreServiceClient is not null)
+            _coreServiceClient.BleAdvertisementsReceived -= OnLiveBleAdvertisementsReceived;
         _timerService.Dispose();
         EnOcean.Dispose();
         TelegramInspector.Dispose();

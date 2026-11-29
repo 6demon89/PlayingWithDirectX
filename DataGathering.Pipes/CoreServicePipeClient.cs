@@ -19,6 +19,7 @@ public interface ICoreServiceClient : IDisposable
     event Action<string, string>? DeviceError;
     event Action<AndroidSyncStatusDto>? AndroidSyncUpdated;
     event Action<ProtocolProfileInfoDto>? ProtocolChanged;
+    event Action<IReadOnlyList<BleAdvertisementDto>>? BleAdvertisementsReceived;
     event Action? Disconnected;
 
     Task ConnectAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default);
@@ -41,6 +42,7 @@ public interface ICoreServiceClient : IDisposable
     Task<IReadOnlyList<ProtocolProfileInfoDto>> ListProtocolsAsync(CancellationToken cancellationToken = default);
     Task<ProtocolProfileInfoDto> LoadProtocolAsync(LoadProtocolRequestDto request, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<StoredUartRecordDto>> GetStoredUartDataAsync(StoredUartQueryDto? query = null, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<BleAdvertisementDto>> GetStoredBleDataAsync(StoredBleQueryDto? query = null, CancellationToken cancellationToken = default);
     Task<AndroidSyncStatusDto> GetSyncStatusAsync(CancellationToken cancellationToken = default);
 }
 
@@ -62,6 +64,7 @@ public sealed class CoreServicePipeClient : ICoreServiceClient
     public event Action<string, string>? DeviceError;
     public event Action<AndroidSyncStatusDto>? AndroidSyncUpdated;
     public event Action<ProtocolProfileInfoDto>? ProtocolChanged;
+    public event Action<IReadOnlyList<BleAdvertisementDto>>? BleAdvertisementsReceived;
     public event Action? Disconnected;
 
     public CoreServicePipeClient(string? pipeName = null, TimeSpan? defaultRequestTimeout = null)
@@ -205,6 +208,12 @@ public sealed class CoreServicePipeClient : ICoreServiceClient
         return CorePipeJson.ReadPayload<List<StoredUartRecordDto>>(resp) ?? new List<StoredUartRecordDto>();
     }
 
+    public async Task<IReadOnlyList<BleAdvertisementDto>> GetStoredBleDataAsync(StoredBleQueryDto? query = null, CancellationToken cancellationToken = default)
+    {
+        var resp = await SendRequestAsync(PipeActions.GetStoredBleData, query ?? new StoredBleQueryDto(), null, cancellationToken).ConfigureAwait(false);
+        return CorePipeJson.ReadPayload<List<BleAdvertisementDto>>(resp) ?? new List<BleAdvertisementDto>();
+    }
+
     public async Task<AndroidSyncStatusDto> GetSyncStatusAsync(CancellationToken cancellationToken = default)
     {
         var resp = await SendRequestAsync<object>(PipeActions.GetSyncStatus, null, null, cancellationToken).ConfigureAwait(false);
@@ -326,6 +335,11 @@ public sealed class CoreServicePipeClient : ICoreServiceClient
             case PipeActions.ProtocolChanged:
                 if (CorePipeJson.ReadPayload<ProtocolProfileInfoDto>(env) is { } proto)
                     ProtocolChanged?.Invoke(proto);
+                break;
+
+            case PipeActions.BleAdvertisementsReceived:
+                if (CorePipeJson.ReadPayload<List<BleAdvertisementDto>>(env) is { Count: > 0 } bleBatch)
+                    BleAdvertisementsReceived?.Invoke(bleBatch);
                 break;
         }
     }

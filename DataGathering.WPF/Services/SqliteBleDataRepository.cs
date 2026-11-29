@@ -123,24 +123,36 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
                 if (afterIdExclusive.HasValue)
                     query = query.Where(item => item.Id > afterIdExclusive.Value);
 
-                return await query
+                var rows = await query
                     .Where(item => item.Id <= maxIdInclusive)
                     .OrderBy(item => item.RecievedAt)
+                    .Select(item => new
+                    {
+                        item.Id,
+                        item.RecievedAt,
+                        item.DeviceAddress,
+                        item.Rssi,
+                        item.AdvertisementData,
+                        item.ManufacturerDataHex
+                    })
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                return rows
                     .Select(item => new BleAdvertisementProjection(
                         item.Id,
                         item.RecievedAt,
                         item.DeviceAddress,
                         item.Rssi,
-                        item.AdvertisementData))
-                    .ToListAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                        ResolvePayloadBytes(item.AdvertisementData, item.ManufacturerDataHex)))
+                    .ToList();
             }
 
             await using var connection = await OpenDirectConnectionAsync(cancellationToken).ConfigureAwait(false);
             await using var cmd = connection.CreateCommand();
 
             var sql = new System.Text.StringBuilder(
-                "SELECT Id, RecievedAt, DeviceAddress, Rssi, AdvertisementData FROM BLEDataSet WHERE Id <= @maxId");
+                "SELECT Id, RecievedAt, DeviceAddress, Rssi, AdvertisementData, ManufacturerDataHex FROM BLEDataSet WHERE Id <= @maxId");
             cmd.Parameters.AddWithValue("@maxId", maxIdInclusive);
 
             if (startInclusive.HasValue)
@@ -192,9 +204,9 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
                 }
 
                 int rssi = reader.IsDBNull(3) ? 0 : reader.GetInt32(3);
-                byte[] advertisementData = reader.IsDBNull(4)
-                    ? Array.Empty<byte>()
-                    : (byte[])reader.GetValue(4);
+                byte[]? rawBytes = reader.IsDBNull(4) ? null : (byte[])reader.GetValue(4);
+                string? manufacturerHex = reader.IsDBNull(5) ? null : reader.GetString(5);
+                byte[] advertisementData = ResolvePayloadBytes(rawBytes, manufacturerHex);
 
                 results.Add(new BleAdvertisementProjection(id, receivedAt, deviceAddress, rssi, advertisementData));
             }
@@ -219,6 +231,28 @@ public sealed class SqliteBleDataRepository : IBleDataRepository
         }
 
         return reader.GetDateTime(ordinal);
+    }
+
+    private static byte[] ResolvePayloadBytes(byte[]? rawBytes, string? manufacturerDataHex)
+    {
+        if (rawBytes is { Length: > 0 })
+            return rawBytes;
+
+        if (string.IsNullOrWhiteSpace(manufacturerDataHex))
+            return Array.Empty<byte>();
+
+        string cleaned = manufacturerDataHex.Replace("-", string.Empty).Replace(" ", string.Empty).Trim();
+        if (cleaned.Length == 0 || cleaned.Length % 2 != 0)
+            return Array.Empty<byte>();
+
+        try
+        {
+            return Convert.FromHexString(cleaned);
+        }
+        catch (FormatException)
+        {
+            return Array.Empty<byte>();
+        }
     }
 
     public void Dispose()

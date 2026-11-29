@@ -30,12 +30,14 @@ public static class PipeActions
     public const string ListProtocols = "list_protocols";
     public const string LoadProtocol = "load_protocol";
     public const string GetStoredUartData = "get_stored_uart_data";
+    public const string GetStoredBleData = "get_stored_ble_data";
     public const string GetSyncStatus = "get_sync_status";
 
     // Unsolicited Push Events (CoreService -> Subscribed WPF clients)
     public const string Esp3PacketReceived = "event.esp3_received";
     public const string Esp3PacketSent = "event.esp3_sent";
     public const string RawDataReceived = "event.raw_received";
+    public const string BleAdvertisementsReceived = "event.ble_received";
     public const string DeviceConnected = "event.device_connected";
     public const string DeviceDisconnected = "event.device_disconnected";
     public const string DeviceStatusChanged = "event.device_status_changed";
@@ -232,6 +234,25 @@ public sealed class StoredUartRecordDto
     public string SerialNumber { get; set; } = string.Empty;
     public string RawDataHex { get; set; } = string.Empty;
     public DateTime ReceivedAtUtc { get; set; }
+}
+
+public sealed class BleAdvertisementDto
+{
+    public int Id { get; set; }
+    public DateTime ReceivedAt { get; set; }
+    public string DeviceAddress { get; set; } = string.Empty;
+    public int Rssi { get; set; }
+    public string AdvertisementDataHex { get; set; } = string.Empty;
+    public string ManufacturerDataHex { get; set; } = string.Empty;
+    public string Source { get; set; } = string.Empty;
+}
+
+public sealed class StoredBleQueryDto
+{
+    public DateTime? FromLocal { get; set; }
+    public DateTime? ToLocal { get; set; }
+    public int? AfterIdExclusive { get; set; }
+    public int Limit { get; set; } = 1000;
 }
 
 public sealed class AndroidSyncStatusDto

@@ -243,5 +243,114 @@ public class CoreServiceEndToEndPipeTests
             await worker.StopAsync(CancellationToken.None);
         }
     }
+
+    [TestMethod]
+    public async Task BleLivePush_AndroidSyncAndLocalBle_PersistToStorage_PushOverPipe_AndQueryByTimestamp()
+    {
+        string pipeName = $"DataGathering.BleLivePipe.{Guid.NewGuid():N}";
+        var bus = new FakeFtdiBus();
+
+        var options = Options.Create(new CoreServiceOptions
+        {
+            PipeName = pipeName,
+            DatabasePath = _dbPath,
+            EnableAndroidSync = false,
+            EnableLocalBleObserver = false,
+            EnableHotPlugMonitoring = false,
+            AutoStartDevices = false,
+            ReconciliationIntervalSeconds = 0
+        });
+
+        using var ftdiManager = new FtdiUartManager(bus.CreateRouter, bus.Enumerator, FastSnifferOptions);
+        using var deviceMonitor = new DeviceMonitorService(bus.Enumerator);
+        await using var persistence = new UartDataPersistenceService(options, NullLogger<UartDataPersistenceService>.Instance);
+        using var coordinator = new MultiDongleCoordinator(ftdiManager, deviceMonitor, persistence, options, NullLogger<MultiDongleCoordinator>.Instance);
+        using var androidSync = new AndroidSyncHostedService(options, NullLogger<AndroidSyncHostedService>.Instance);
+        using var localBle = new LocalBleObserverHostedService(options, NullLogger<LocalBleObserverHostedService>.Instance);
+        await using var pipeGateway = new PipeGatewayService(
+            options,
+            coordinator,
+            persistence,
+            androidSync,
+            NullLogger<PipeGatewayService>.Instance,
+            NullLoggerFactory.Instance,
+            localBle);
+
+        var worker = new CoreServiceWorker(persistence, coordinator, pipeGateway, NullLogger<CoreServiceWorker>.Instance);
+        await worker.StartAsync(CancellationToken.None);
+
+        try
+        {
+            using var wpfClient = new CoreServicePipeClient(pipeName, TimeSpan.FromSeconds(5));
+            await wpfClient.ConnectAsync(TimeSpan.FromSeconds(5));
+            await wpfClient.SubscribeAsync(new[] { PipeActions.AllDonglesWildcard });
+
+            var pushed = new List<BleAdvertisementDto>();
+            var twoBatchesSignal = new ManualResetEventSlim(false);
+            wpfClient.BleAdvertisementsReceived += batch =>
+            {
+                lock (pushed)
+                {
+                    pushed.AddRange(batch);
+                    if (pushed.Count >= 2)
+                        twoBatchesSignal.Set();
+                }
+            };
+
+            DateTime utcSample = new(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);
+            DateTime expectedLocal = utcSample.ToLocalTime();
+
+            // 1. Android sync payload -> persists in SQLite + immediately pushes over NamedPipe with local-normalized timestamp
+            var androidResult = await androidSync.ProcessPayloadAsync($$"""
+            [{"id": 9001, "deviceAddress": "E2:15:00:AA:00:01", "rssi": -57, "receivedAt": "{{utcSample:O}}", "advertisementData": "01020304AABBCCDD"}]
+            """);
+            Assert.IsTrue(androidResult.IsValid);
+            Assert.AreEqual(1, androidResult.InsertedCount);
+            CollectionAssert.AreEqual(new long[] { 9001L }, androidResult.VerifiedIds.ToArray());
+
+            // 2. Local Windows BLE advertisement -> persists in SQLite with valid hex + immediately pushes over NamedPipe
+            DateTime localNow = DateTime.Now;
+            var localDto = await localBle.IngestLocalAdvertisementAsync(
+                "E2:15:00:BB:00:02",
+                -64,
+                new byte[] { 0x10, 0x20, 0x30, 0x40, 0xDE, 0xAD, 0xBE, 0xEF },
+                localNow);
+            Assert.IsNotNull(localDto);
+            Assert.AreEqual("10203040DEADBEEF", localDto.ManufacturerDataHex);
+
+            Assert.IsTrue(twoBatchesSignal.Wait(TimeSpan.FromSeconds(3)), "Expected both AndroidSync and LocalBle packets to push live over NamedPipe.");
+
+            lock (pushed)
+            {
+                var androidPush = pushed.Single(p => p.Source == "AndroidSync");
+                Assert.IsTrue(androidPush.Id > 0);
+                Assert.AreEqual("E2:15:00:AA:00:01", androidPush.DeviceAddress);
+                Assert.AreEqual("01020304AABBCCDD", androidPush.AdvertisementDataHex);
+                Assert.AreEqual(expectedLocal, androidPush.ReceivedAt);
+
+                var localPush = pushed.Single(p => p.Source == "LocalBle");
+                Assert.AreEqual("E2:15:00:BB:00:02", localPush.DeviceAddress);
+                Assert.AreEqual(-64, localPush.Rssi);
+                Assert.AreEqual("10203040DEADBEEF", localPush.ManufacturerDataHex);
+            }
+
+            // 3. WPF can also query stored BLE data from storage filtered by timestamp range
+            DateTime minTs = expectedLocal < localNow ? expectedLocal.AddSeconds(-1) : localNow.AddSeconds(-1);
+            DateTime maxTs = (expectedLocal > localNow ? expectedLocal : localNow).AddSeconds(2);
+            var stored = await wpfClient.GetStoredBleDataAsync(new StoredBleQueryDto
+            {
+                FromLocal = minTs,
+                ToLocal = maxTs,
+                Limit = 100
+            });
+            Assert.AreEqual(2, stored.Count);
+            Assert.IsTrue(stored.Any(s => s.DeviceAddress == "E2:15:00:AA:00:01" && s.AdvertisementDataHex == "01020304AABBCCDD"));
+            Assert.IsTrue(stored.Any(s => s.DeviceAddress == "E2:15:00:BB:00:02" && s.ManufacturerDataHex == "10203040DEADBEEF"));
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
 }
 

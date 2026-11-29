@@ -334,5 +334,195 @@ public class UartDataPersistenceAndAndroidSyncTests
             await hosted.StopAsync(CancellationToken.None);
         }
     }
+
+    [TestMethod]
+    public async Task AndroidAppWireFormat_ExactGeminiTestBlePayload_NoPkCollision_DecodesAndPushesLive()
+    {
+        // 1. Pre-insert a local BLE record so SQLite Id = 1 is already occupied
+        byte[] localBytes = { 0xAA, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44 };
+        using (var seedDb = new DataStorage(_dbPath))
+        {
+            seedDb.BLEDataSet.Add(new BleAdvertisement
+            {
+                RecievedAt = DateTime.Now.AddMinutes(-10),
+                DeviceAddress = "E2:15:00:00:00:01",
+                Rssi = -75,
+                AdvertisementData = localBytes,
+                ManufacturerDataHex = Convert.ToHexString(localBytes)
+            });
+            await seedDb.SaveChangesAsync();
+        }
+
+        // Exact EnOcean STM 550B 0x03DA payload:
+        // Seq=01000000, Temp=0x40 2909 (23.45C), Hum=0x06 61 (48.5%), Lux=0x45 5E01 (350lx),
+        // Volt=0x41 0C17 (2950mV), Magnet=0x23 02 (Closed), MIC=AABBCCDD
+        const string stm550bHex = "010000004029090661455E01410C172302AABBCCDD";
+        byte[] expectedBytes = Convert.FromHexString(stm550bHex);
+        long epochMs1 = new DateTimeOffset(2026, 11, 28, 14, 15, 30, 250, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        DateTime expectedLocal1 = DateTimeOffset.FromUnixTimeMilliseconds(epochMs1).LocalDateTime;
+
+        // Exact legacy JSON schema produced by geminiTestBLE/NetworkSyncManager.kt WITHOUT "advertisementData"
+        string androidJson1 = $$"""
+        [
+          {
+            "id": 1,
+            "deviceAddress": "E2:15:00:12:34:56",
+            "deviceName": "EnOcean Sensor",
+            "rssi": -59,
+            "timestamp": {{epochMs1}},
+            "receivedAt": "{{DateTimeOffset.FromUnixTimeMilliseconds(epochMs1):O}}",
+            "sequenceCounter": 1,
+            "rawPayloadHex": "{{stm550bHex}}",
+            "manufacturerDataHex": "{{stm550bHex}}",
+            "temperature": 23.45,
+            "humidity": 48.5,
+            "illuminance": 350.0,
+            "magnetState": "Closed",
+            "voltage": 2.95,
+            "securityMacHex": "AABBCCDD"
+          }
+        ]
+        """;
+
+        // 2. Test HttpSyncServer HTTP POST end-to-end without PK collision
+        using (var server = new HttpSyncServer(
+            () => new DataStorage(_dbPath),
+            _dbPath,
+            httpPort: 0,
+            discoveryPort: 0,
+            listenHost: "+"))
+        {
+            using var cts = new CancellationTokenSource();
+            Task serverTask = server.StartAsync(cts.Token);
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!server.IsListening && DateTime.UtcNow < deadline)
+                await Task.Delay(15);
+
+            Assert.IsTrue(server.IsListening);
+
+            try
+            {
+                using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.BoundHttpPort}") };
+
+                using var resp = await http.PostAsync("/api/sync/", new StringContent(androidJson1, Encoding.UTF8, "application/json"));
+                Assert.AreEqual(HttpStatusCode.OK, resp.StatusCode);
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                Assert.AreEqual("verified", doc.RootElement.GetProperty("status").GetString());
+                Assert.AreEqual(1L, doc.RootElement.GetProperty("verified_ids")[0].GetInt64());
+
+                // Verify both records coexist in SQLite (Id=1 local untouched, Id=2 Android row with non-null bytes)
+                using (var db = new DataStorage(_dbPath))
+                {
+                    var all = db.BLEDataSet.OrderBy(b => b.Id).ToList();
+                    Assert.AreEqual(2, all.Count);
+                    Assert.AreEqual(1, all[0].Id);
+                    Assert.AreEqual("E2:15:00:00:00:01", all[0].DeviceAddress);
+
+                    Assert.AreEqual(2, all[1].Id);
+                    Assert.AreEqual("E2:15:00:12:34:56", all[1].DeviceAddress);
+                    Assert.AreEqual(expectedLocal1, all[1].RecievedAt);
+                    Assert.AreEqual(stm550bHex, all[1].ManufacturerDataHex);
+                    CollectionAssert.AreEqual(expectedBytes, all[1].AdvertisementData);
+                }
+
+                // Re-POST exact same JSON batch -> verified_ids returns [1], still only 2 rows in SQLite
+                using var dupResp = await http.PostAsync("/api/sync/", new StringContent(androidJson1, Encoding.UTF8, "application/json"));
+                Assert.AreEqual(HttpStatusCode.OK, dupResp.StatusCode);
+                using var dupDoc = JsonDocument.Parse(await dupResp.Content.ReadAsStringAsync());
+                Assert.AreEqual("verified", dupDoc.RootElement.GetProperty("status").GetString());
+                Assert.AreEqual(1L, dupDoc.RootElement.GetProperty("verified_ids")[0].GetInt64());
+
+                using (var db = new DataStorage(_dbPath))
+                {
+                    Assert.AreEqual(2, db.BLEDataSet.Count());
+                }
+            }
+            finally
+            {
+                cts.Cancel();
+                try { await serverTask.WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
+            }
+        }
+
+        // 3. Verify AndroidSyncHostedService -> PipeGatewayService -> CoreServicePipeClient live push
+        string pipeName = $"DataGathering.AndroidWirePipe.{Guid.NewGuid():N}";
+        var bus = new UARTLib.Tests.FakeFtdiBus();
+        var options = Options.Create(new CoreServiceOptions
+        {
+            PipeName = pipeName,
+            DatabasePath = _dbPath,
+            EnableAndroidSync = false,
+            EnableLocalBleObserver = false,
+            EnableHotPlugMonitoring = false,
+            AutoStartDevices = false,
+            ReconciliationIntervalSeconds = 0
+        });
+
+        using var ftdiManager = new FtdiUartManager(bus.CreateRouter, bus.Enumerator, new FtdiSnifferOptions { PollIntervalMs = 1 });
+        using var deviceMonitor = new DeviceMonitorService(bus.Enumerator);
+        await using var persistence = new UartDataPersistenceService(options, NullLogger<UartDataPersistenceService>.Instance);
+        using var coordinator = new MultiDongleCoordinator(ftdiManager, deviceMonitor, persistence, options, NullLogger<MultiDongleCoordinator>.Instance);
+        using var androidSync = new AndroidSyncHostedService(options, NullLogger<AndroidSyncHostedService>.Instance);
+        await using var pipeGateway = new PipeGatewayService(
+            options,
+            coordinator,
+            persistence,
+            androidSync,
+            NullLogger<PipeGatewayService>.Instance,
+            NullLoggerFactory.Instance);
+
+        var worker = new CoreServiceWorker(persistence, coordinator, pipeGateway, NullLogger<CoreServiceWorker>.Instance);
+        await worker.StartAsync(CancellationToken.None);
+
+        try
+        {
+            using var wpfClient = new CoreServicePipeClient(pipeName, TimeSpan.FromSeconds(5));
+            await wpfClient.ConnectAsync(TimeSpan.FromSeconds(5));
+            await wpfClient.SubscribeAsync(new[] { PipeActions.AllDonglesWildcard });
+
+            BleAdvertisementDto? liveDto = null;
+            var liveSignal = new ManualResetEventSlim(false);
+            wpfClient.BleAdvertisementsReceived += batch =>
+            {
+                if (batch.Count > 0)
+                {
+                    liveDto = batch[0];
+                    liveSignal.Set();
+                }
+            };
+
+            long epochMs2 = epochMs1 + 5000;
+            string androidJson2 = $$"""
+            [
+              {
+                "id": 2,
+                "deviceAddress": "E2:15:00:12:34:56",
+                "rssi": -56,
+                "timestamp": {{epochMs2}},
+                "receivedAt": "{{DateTimeOffset.FromUnixTimeMilliseconds(epochMs2):O}}",
+                "rawPayloadHex": "{{stm550bHex}}",
+                "manufacturerDataHex": "{{stm550bHex}}"
+              }
+            ]
+            """;
+
+            var pipeSyncResult = await androidSync.ProcessPayloadAsync(androidJson2);
+            Assert.IsTrue(pipeSyncResult.IsValid);
+            Assert.AreEqual(1, pipeSyncResult.InsertedCount);
+            CollectionAssert.AreEqual(new long[] { 2L }, pipeSyncResult.VerifiedIds.ToArray());
+
+            Assert.IsTrue(liveSignal.Wait(TimeSpan.FromSeconds(3)), "Expected live BleAdvertisementDto over NamedPipe.");
+            Assert.IsNotNull(liveDto);
+            Assert.AreEqual(stm550bHex, liveDto.AdvertisementDataHex);
+            Assert.AreEqual(stm550bHex, liveDto.ManufacturerDataHex);
+            Assert.AreEqual("E2:15:00:12:34:56", liveDto.DeviceAddress);
+            Assert.AreEqual(-56, liveDto.Rssi);
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
+    }
 }
 

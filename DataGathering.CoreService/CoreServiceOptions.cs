@@ -10,6 +10,8 @@ public sealed class CoreServiceOptions
     public string PipeName { get; set; } = PipeServerNames.PipeName;
     public string? DatabasePath { get; set; }
     public bool EnableAndroidSync { get; set; } = true;
+    public bool EnableLocalBleObserver { get; set; } = true;
+    public ushort LocalBleCompanyId { get; set; } = 0x03DA;
     public int AndroidSyncHttpPort { get; set; } = HttpSyncServer.DefaultHttpPort;
     public int AndroidSyncDiscoveryPort { get; set; } = HttpSyncServer.DefaultDiscoveryPort;
     public string AndroidSyncListenHost { get; set; } = "+";

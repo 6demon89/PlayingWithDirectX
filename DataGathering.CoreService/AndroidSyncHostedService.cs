@@ -20,6 +20,7 @@ public sealed class AndroidSyncHostedService : BackgroundService
     private string? _startupError;
 
     public event Action<AndroidSyncStatusDto>? SyncUpdated;
+    public event Action<IReadOnlyList<BleAdvertisementDto>>? AdvertisementsReceived;
 
     public AndroidSyncHostedService(
         IOptions<CoreServiceOptions> options,
@@ -125,6 +126,32 @@ public sealed class AndroidSyncHostedService : BackgroundService
         {
             _logger.LogInformation("Synced {Count} Android BLE advertisements at {Timestamp:O}.", count, utc);
             SyncUpdated?.Invoke(GetStatus());
+        };
+
+        _server.AdvertisementsPersisted += entities =>
+        {
+            if (entities.Count == 0)
+                return;
+
+            var dtos = entities.Select(e =>
+            {
+                string adHex = e.AdvertisementData is { Length: > 0 }
+                    ? Convert.ToHexString(e.AdvertisementData)
+                    : (e.ManufacturerDataHex ?? string.Empty);
+
+                return new BleAdvertisementDto
+                {
+                    Id = e.Id,
+                    ReceivedAt = e.RecievedAt,
+                    DeviceAddress = e.DeviceAddress ?? string.Empty,
+                    Rssi = e.Rssi,
+                    AdvertisementDataHex = adHex,
+                    ManufacturerDataHex = e.ManufacturerDataHex ?? adHex,
+                    Source = "AndroidSync"
+                };
+            }).ToList();
+
+            AdvertisementsReceived?.Invoke(dtos);
         };
     }
 

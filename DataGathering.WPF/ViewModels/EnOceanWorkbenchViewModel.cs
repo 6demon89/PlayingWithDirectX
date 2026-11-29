@@ -170,6 +170,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private long _totalRxCount;
     private long _totalTxCount;
 
+    public event Action? ServiceConnected;
+
     public ObservableCollection<DongleCardViewModel> Dongles { get; } = new();
     public BoundedLogCollection<EnOceanTelegramRow> DisplayedTelegrams { get; } = new(MaxStoredRows);
     public ObservableCollection<EepFieldDto> SelectedPacketFields { get; } = new();
@@ -581,6 +583,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
                 UpdateAndroidSyncLabel(sync);
                 SyncDongleList(devices);
             }).ConfigureAwait(false);
+
+            ServiceConnected?.Invoke();
         }
         catch (Exception ex)
         {
