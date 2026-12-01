@@ -1,3 +1,14 @@
+<!--
+  File: EnOceanDonglesView.xaml
+  Purpose: Renders the "Dongles" tab of the EnOcean Workbench, bound to EnOceanWorkbenchViewModel.
+  Layout Overview:
+    Scrollable single-column page (MaxWidth 1120) containing:
+      1. Receiver Protocol Profile Configuration Card (select/apply/import/export protocol JSON).
+      2. Receiving USB Dongles Header (global Scan USB, Reconnect Service, Start All, Stop All buttons).
+      3. Attached Dongle Cards grid (WrapPanel of DongleCardViewModel cards with RX/TX counters and controls).
+      4. Empty-state callout card shown automatically when Dongles.Count == 0.
+-->
+<!-- UserControl bound to EnOceanWorkbenchViewModel; d:DataContext supplies design-time type info only -->
 <UserControl x:Class="DataGathering.WPF.Views.EnOceanDonglesView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -7,13 +18,17 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:EnOceanWorkbenchViewModel, IsDesignTimeCreatable=False}">
 
+    <!-- ScrollViewer enables vertical scrolling when many dongle cards are attached, while disabling horizontal scroll -->
     <ScrollViewer VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Disabled"
                   Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <!-- StackPanel stacks page sections vertically with a comfortable 1120 px maximum reading width -->
         <StackPanel Margin="16,14" MaxWidth="1120">
             <!-- Protocol Profile Configuration Card -->
+            <!-- FluentCardStyle is a StaticResource card style providing rounded corners, padding, and themed border/fill -->
             <Border Style="{StaticResource FluentCardStyle}" Margin="0,0,0,14">
                 <StackPanel>
+                    <!-- DockPanel puts the active protocol badge on the right and the section header on the left -->
                     <DockPanel Margin="0,0,0,8">
                         <TextBlock DockPanel.Dock="Right"
                                    Text="{Binding ActiveProtocolBadge, Mode=OneWay}"
@@ -24,7 +39,9 @@
                         <TextBlock Text="RECEIVER PROTOCOL PROFILE" Style="{StaticResource SectionHeaderTextStyle}" />
                     </DockPanel>
 
+                    <!-- WrapPanel flows the protocol dropdown and JSON import/export buttons onto multiple lines on narrow screens -->
                     <WrapPanel VerticalAlignment="Center" Margin="0,0,0,8">
+                        <!-- DisplayMemberPath="Name" displays each protocol object's Name property in the dropdown -->
                         <ComboBox Width="280" Height="28" FontSize="11.5" Margin="0,2,8,2"
                                   ItemsSource="{Binding AvailableProtocols}"
                                   SelectedItem="{Binding SelectedProtocolProfile}"
@@ -44,6 +61,7 @@
                                 Command="{Binding ExportProtocolJsonCommand}" />
                     </WrapPanel>
 
+                    <!-- Plain-English description of the currently active receiver protocol profile -->
                     <TextBlock Text="{Binding ActiveProtocolDescription, Mode=OneWay}"
                                Style="{StaticResource MutedLabelTextStyle}"
                                FontSize="11" TextWrapping="Wrap" />
@@ -52,6 +70,7 @@
 
             <!-- Receiving USB Dongles Header -->
             <DockPanel Margin="0,0,0,10">
+                <!-- Right-docked global dongle and CoreService action buttons -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button Content="Scan USB"
                             Style="{StaticResource AccentActionButtonStyle}"
@@ -72,6 +91,7 @@
                             Command="{Binding StopAllDonglesCommand}" />
                 </StackPanel>
 
+                <!-- Left header title and Android/service sync summary -->
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="RECEIVING USB DONGLES" Style="{StaticResource SectionHeaderTextStyle}" />
                     <TextBlock Text="{Binding AndroidSyncSummary, Mode=OneWay}"
@@ -82,14 +102,18 @@
             </DockPanel>
 
             <!-- Attached Dongle Cards -->
+            <!-- ItemsControl generates one card per DongleCardViewModel in the Dongles collection -->
             <ItemsControl ItemsSource="{Binding Dongles}">
+                <!-- WrapPanel arranges fixed-width (336 px) cards in responsive rows -->
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <WrapPanel />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
+                <!-- DataTemplate defines the visual layout of each individual DongleCardViewModel -->
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type vm:DongleCardViewModel}">
+                        <!-- Card Border highlights with an accent background and border when IsSelected is True -->
                         <Border Width="336" Margin="0,0,12,12" CornerRadius="8" Padding="14,12" BorderThickness="1">
                             <Border.Style>
                                 <Style TargetType="Border">
@@ -104,10 +128,12 @@
                                 </Style>
                             </Border.Style>
                             <StackPanel>
+                                <!-- Card top row: serial number on left, streaming status pill on right -->
                                 <DockPanel Margin="0,0,0,6">
                                     <Border DockPanel.Dock="Right" CornerRadius="10" Padding="8,2"
                                             Background="{DynamicResource ControlFillColorDefaultBrush}">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <!-- Dot changes from amber (Idle) to green (Streaming) when IsStreaming is True -->
                                             <Ellipse Width="7" Height="7" Margin="0,0,5,0">
                                                 <Ellipse.Style>
                                                     <Style TargetType="Ellipse">
@@ -120,6 +146,7 @@
                                                     </Style>
                                                 </Ellipse.Style>
                                             </Ellipse>
+                                            <!-- Status label swaps between "Idle" and "Streaming" via DataTrigger -->
                                             <TextBlock FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource LiveValueBrush}">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
@@ -142,6 +169,7 @@
                                     </StackPanel>
                                 </DockPanel>
 
+                                <!-- Hardware family, radio band/protocol, and COM port/USB metadata -->
                                 <TextBlock Text="{Binding DeviceFamily, Mode=OneWay}"
                                            FontSize="12" FontWeight="SemiBold"
                                            Foreground="{DynamicResource TemperatureAccentBrush}"
@@ -154,6 +182,7 @@
                                            Typography.NumeralAlignment="Tabular"
                                            FontSize="10.5" Margin="0,0,0,8" />
 
+                                <!-- 3-column metrics strip showing RX packet count, TX packet count, and chip/firmware version -->
                                 <Border CornerRadius="5" Padding="8,5" Margin="0,0,0,10"
                                         Background="{DynamicResource ControlFillColorDefaultBrush}">
                                     <Grid>
@@ -174,12 +203,15 @@
                                         </StackPanel>
                                         <StackPanel Grid.Column="2">
                                             <TextBlock Text="CHIP / FW" FontSize="9.5" Foreground="{DynamicResource MutedLabelBrush}" />
+                                            <!-- FallbackValue displays an em-dash if AppVersion is null or unavailable -->
                                             <TextBlock Text="{Binding AppVersion, Mode=OneWay, FallbackValue=—}"
                                                        Style="{StaticResource TabularValueTextStyle}" FontSize="11" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Grid>
                                 </Border>
 
+                                <!-- Per-dongle action buttons: each uses RelativeSource AncestorType=UserControl to reach commands
+                                     on EnOceanWorkbenchViewModel and passes {Binding} (this DongleCardViewModel) as CommandParameter. -->
                                 <StackPanel Orientation="Horizontal">
                                     <Button Content="Set Target"
                                             Style="{StaticResource SubtleActionButtonStyle}"
@@ -190,6 +222,7 @@
                                             Style="{StaticResource AccentActionButtonStyle}"
                                             Command="{Binding DataContext.ToggleDongleStreamingCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding}">
+                                        <!-- Button text dynamically displays "Start" or "Stop" depending on IsStreaming -->
                                         <TextBlock>
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
@@ -216,6 +249,7 @@
             </ItemsControl>
 
             <!-- Empty State When No Dongles Attached -->
+            <!-- DataTrigger flips Visibility from Collapsed to Visible whenever Dongles.Count equals 0 -->
             <Border MaxWidth="520" HorizontalAlignment="Left" Margin="0,4,0,0">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource TipCalloutBorderStyle}">

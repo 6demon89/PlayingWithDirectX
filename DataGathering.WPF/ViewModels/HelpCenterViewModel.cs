@@ -1,46 +1,77 @@
+// ============================================================================
+// File: HelpCenterViewModel.cs
+// Role in WPF MVVM Architecture:
+//   Defines HelpCenterViewModel, the ViewModel for the "Guide & Help" workspace
+//   (and the quick-help drawer). It provides read-only quick-start steps,
+//   keyboard shortcut lists, troubleshooting entries, and a searchable glossary
+//   of BLE and EnOcean terms.
+// C# keywords used:
+//   - "public sealed partial class": visible to XAML bindings, non-inheritable,
+//     and split across this file plus CommunityToolkit.Mvvm generated code.
+//   - "ObservableObject": base class raising INotifyPropertyChanged events.
+//   - "[ObservableProperty]": generates public notifying properties and
+//     "On<Name>Changed" partial hooks from private "_field" backing fields.
+//   - "[RelayCommand]": generates ICommand properties for XAML button clicks.
+// ============================================================================
+
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace DataGathering.WPF.ViewModels;
 
-public sealed record GlossaryTerm(
-    string Term,
-    string Category,
-    string Summary,
-    string Details,
-    string Example);
-
-public sealed record ShortcutGuideItem(
-    string Keys,
-    string Action,
-    string Description);
-
-public sealed record QuickStartStep(
-    string StepNumber,
-    string Title,
-    string Description);
-
-public sealed record TroubleshootingEntry(
-    string Problem,
-    string Cause,
-    string Solution);
-
 /// <summary>
 /// Built-in onboarding, interactive glossary, keyboard shortcut guide, and troubleshooting reference
 /// designed to help newer users understand BLE 0x03DA sensors and EnOcean ESP3/ERP hardware quickly.
 /// </summary>
+/// <remarks>
+/// Inherits <see cref="ObservableObject"/> for WPF data binding; <c>partial</c> enables CommunityToolkit
+/// source-generated properties and commands.
+/// </remarks>
 public sealed partial class HelpCenterViewModel : ObservableObject
 {
+    /// <summary>
+    /// Full, unfiltered master list of glossary terms populated once in the constructor.
+    /// <c>readonly</c> means the field reference cannot be reassigned after construction.
+    /// </summary>
     private readonly IReadOnlyList<GlossaryTerm> _allGlossaryTerms;
 
+    /// <summary>
+    /// Read-only list of onboarding steps for the BLE Telemetry workspace.
+    /// </summary>
     public IReadOnlyList<QuickStartStep> BleQuickStartSteps { get; }
+
+    /// <summary>
+    /// Read-only list of onboarding steps for the EnOcean Live workspace.
+    /// </summary>
     public IReadOnlyList<QuickStartStep> EnOceanQuickStartSteps { get; }
+
+    /// <summary>
+    /// Read-only list of mouse and keyboard shortcuts for interactive charts.
+    /// </summary>
     public IReadOnlyList<ShortcutGuideItem> ChartShortcuts { get; }
+
+    /// <summary>
+    /// Read-only list of global application keyboard shortcuts.
+    /// </summary>
     public IReadOnlyList<ShortcutGuideItem> AppShortcuts { get; }
+
+    /// <summary>
+    /// Read-only list of common troubleshooting Q&amp;A entries.
+    /// </summary>
     public IReadOnlyList<TroubleshootingEntry> TroubleshootingItems { get; }
+
+    /// <summary>
+    /// Dynamic collection of glossary items matching <see cref="GlossarySearchText"/>.
+    /// <see cref="ObservableCollection{T}"/> notifies the WPF ItemsControl/ListBox automatically
+    /// whenever items are added or cleared.
+    /// </summary>
     public ObservableCollection<GlossaryTerm> FilteredGlossary { get; } = new();
 
+    /// <summary>
+    /// Backing field for the zero-based active section tab (0=Quick Start, 1=Charts/Shortcuts, 2=EnOcean, 3=Glossary, 4=Troubleshooting).
+    /// <c>[NotifyPropertyChangedFor(...)]</c> tells WPF to also re-read the five computed <c>Is...Selected</c> booleans when this changes.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsQuickStartSelected))]
     [NotifyPropertyChangedFor(nameof(IsChartsShortcutsSelected))]
@@ -49,23 +80,57 @@ public sealed partial class HelpCenterViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsTroubleshootingSelected))]
     private int _selectedSectionIndex;
 
+    /// <summary>
+    /// True when section 0 (Quick Start) is selected. Uses expression-bodied syntax (<c>=&gt;</c>).
+    /// </summary>
     public bool IsQuickStartSelected => SelectedSectionIndex == 0;
+
+    /// <summary>
+    /// True when section 1 (Charts &amp; Shortcuts) is selected.
+    /// </summary>
     public bool IsChartsShortcutsSelected => SelectedSectionIndex == 1;
+
+    /// <summary>
+    /// True when section 2 (EnOcean Guide) is selected.
+    /// </summary>
     public bool IsEnOceanGuideSelected => SelectedSectionIndex == 2;
+
+    /// <summary>
+    /// True when section 3 (Glossary) is selected.
+    /// </summary>
     public bool IsGlossarySelected => SelectedSectionIndex == 3;
+
+    /// <summary>
+    /// True when section 4 (Troubleshooting) is selected.
+    /// </summary>
     public bool IsTroubleshootingSelected => SelectedSectionIndex == 4;
 
+    /// <summary>
+    /// Search box text bound to the Glossary filter input.
+    /// Changing it automatically triggers <see cref="OnGlossarySearchTextChanged"/> and notifies dependent UI properties.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasGlossarySearchText))]
     [NotifyPropertyChangedFor(nameof(GlossaryCountSummary))]
     private string _glossarySearchText = string.Empty;
 
+    /// <summary>
+    /// True when the glossary search box contains non-whitespace text (used to show/hide the Clear button).
+    /// </summary>
     public bool HasGlossarySearchText => !string.IsNullOrWhiteSpace(GlossarySearchText);
 
+    /// <summary>
+    /// Formatted count summary such as "5 of 14 terms" displayed next to the glossary search box.
+    /// </summary>
     public string GlossaryCountSummary => $"{FilteredGlossary.Count} of {_allGlossaryTerms.Count} terms";
 
+    /// <summary>
+    /// Initializes all static reference lists (quick-start steps, shortcuts, glossary, troubleshooting)
+    /// and populates <see cref="FilteredGlossary"/> with the initial unfiltered terms.
+    /// </summary>
     public HelpCenterViewModel()
     {
+        // C# 12 collection expressions ([ ... ]) create concise read-only arrays/lists of records.
         BleQuickStartSteps =
         [
             new("1", "Pick a Time Window", "Start with Today or 24h in the Chart Deck. If your sensor logged data earlier, choose Week, All, or Custom."),
@@ -170,30 +235,52 @@ public sealed partial class HelpCenterViewModel : ObservableObject
                 "This is informational—unencrypted sensor descriptors such as temperature and humidity still decode and plot normally.")
         ];
 
+        // Populate FilteredGlossary initially with all terms (since search text starts empty).
         ApplyGlossaryFilter();
     }
 
+    /// <summary>
+    /// Source-generated partial hook called automatically whenever <see cref="GlossarySearchText"/> changes.
+    /// Refreshes the filtered glossary list and updates the displayed term count.
+    /// </summary>
+    /// <param name="value">The new search query string.</param>
     partial void OnGlossarySearchTextChanged(string value)
     {
+        // Re-run filtering against the master glossary list.
         ApplyGlossaryFilter();
+        // Notify XAML bindings that GlossaryCountSummary has changed because FilteredGlossary.Count may differ.
         OnPropertyChanged(nameof(GlossaryCountSummary));
     }
 
+    /// <summary>
+    /// Command bound to Help Center section navigation buttons; switches to the requested section (0..4).
+    /// </summary>
+    /// <param name="indexText">String representation of the target tab index passed via CommandParameter in XAML.</param>
     [RelayCommand]
     private void SelectSection(string? indexText)
     {
+        // Safely parse the string parameter and verify it falls within the 5 valid sections (0 through 4).
         if (int.TryParse(indexText, out int idx) && idx >= 0 && idx <= 4)
             SelectedSectionIndex = idx;
     }
 
+    /// <summary>
+    /// Command bound to the "Clear" button inside the glossary search box; resets search text to empty.
+    /// </summary>
     [RelayCommand]
     private void ClearGlossarySearch() => GlossarySearchText = string.Empty;
 
+    /// <summary>
+    /// Rebuilds <see cref="FilteredGlossary"/> by checking every term against the current <see cref="GlossarySearchText"/>.
+    /// </summary>
     private void ApplyGlossaryFilter()
     {
+        // Clear existing visible items before adding matching ones.
         FilteredGlossary.Clear();
+        // Trim leading/trailing spaces; fall back to empty string if GlossarySearchText is null.
         string query = GlossarySearchText?.Trim() ?? string.Empty;
 
+        // Loop over every term in the master list and include it if the query is empty or matches any field (case-insensitive).
         for (int i = 0; i < _allGlossaryTerms.Count; i++)
         {
             GlossaryTerm term = _allGlossaryTerms[i];

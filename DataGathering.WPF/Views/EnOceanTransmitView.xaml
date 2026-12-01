@@ -1,3 +1,16 @@
+<!--
+  File: EnOceanTransmitView.xaml
+  Purpose: Renders the "Transmit" tab (Transmit Studio) of the EnOcean Workbench, bound to EnOceanWorkbenchViewModel.
+  Layout Overview:
+    Row 0 (42 px): Header bar with mode selector buttons (ERP1, ERP2, Protocol Commands),
+                   last transmit status text, target USB dongle selector, and "Await RESP" checkbox.
+    Row 1 (*):     Scrollable form area containing a contextual help banner and a headerless TabControl
+                   whose active tab switches between:
+                     Tab 0: ERP1 radio telegram builder (EEP presets, RORG, Payload, Sender ID, Status, Optional)
+                     Tab 1: ERP2 radio telegram builder (Type, Originator ID, Destination ID, Payload)
+                     Tab 2: JSON-driven Protocol Commands & Raw Frames (with dynamic enum/text parameters)
+-->
+<!-- UserControl bound to EnOceanWorkbenchViewModel; d:DataContext enables IDE design-time IntelliSense -->
 <UserControl x:Class="DataGathering.WPF.Views.EnOceanTransmitView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -7,6 +20,7 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:EnOceanWorkbenchViewModel, IsDesignTimeCreatable=False}">
 
+    <!-- Root Grid splits Transmit Studio into a 42 px top bar and a scrollable packet-builder body -->
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="42" />
@@ -19,6 +33,7 @@
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="12,0">
+            <!-- 3-column header: Auto (mode tabs), * (last command result), Auto (target dongle & Await RESP) -->
             <Grid VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -26,9 +41,11 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
+                <!-- Left: Title and mutually exclusive RadioButtons driving SelectedTransmitTabIndex -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="TRANSMIT STUDIO" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,10,0" />
 
+                    <!-- ERP1 and ERP2 tabs are hidden automatically when the active protocol profile does not support ERP -->
                     <RadioButton Content="ERP1" GroupName="TxStudioTabs"
                                  Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                  IsChecked="{Binding IsErp1TabSelected, Mode=OneWay}"
@@ -48,6 +65,7 @@
                                  CommandParameter="2" />
                 </StackPanel>
 
+                <!-- Center: Feedback text from the last TX command; DataTrigger turns text red if LastCommandSucceeded is False -->
                 <TextBlock Grid.Column="1"
                            Text="{Binding LastCommandResultText}"
                            ToolTip="{Binding LastCommandResultText}"
@@ -69,6 +87,7 @@
                     </TextBlock.Style>
                 </TextBlock>
 
+                <!-- Right: Target USB dongle picker and ESP3 response wait toggle -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="Target" Style="{StaticResource MutedLabelTextStyle}" FontSize="11" Margin="0,0,6,0" />
                     <ComboBox Width="165" Height="25" FontSize="11" Margin="0,0,10,0"
@@ -87,6 +106,7 @@
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="16,14" MaxWidth="1040">
+                <!-- Tip callout explaining the currently active transmit tab -->
                 <Border Style="{StaticResource TipCalloutBorderStyle}" Margin="0,0,0,12">
                     <TextBlock Text="{Binding ActiveTransmitTabHelp, Mode=OneWay}"
                                Style="{StaticResource MutedLabelTextStyle}"
@@ -94,6 +114,8 @@
                                TextWrapping="Wrap" />
                 </Border>
 
+                <!-- TabControl switches content via SelectedTransmitTabIndex; HeaderlessTabItemStyle hides the native tab strip
+                     because the RadioButtons in Row 0 serve as the navigation header. -->
                 <TabControl SelectedIndex="{Binding SelectedTransmitTabIndex}"
                             BorderThickness="0"
                             Background="Transparent"
@@ -102,6 +124,7 @@
                     <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
                         <Border Style="{StaticResource FluentCardStyle}">
                             <StackPanel>
+                                <!-- WrapPanel lays out hex input fields cleanly and wraps them on narrower windows -->
                                 <WrapPanel>
                                     <StackPanel Margin="0,0,12,10">
                                         <TextBlock Text="EEP Preset" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,3" />
@@ -135,6 +158,7 @@
                                             Height="28" Margin="0,16,0,10" Padding="16,0"
                                             Command="{Binding SendErp1Command}" />
                                 </WrapPanel>
+                                <!-- Inline ERP1 hex/length validation error shown when HasErp1Error is True -->
                                 <TextBlock Text="{Binding Erp1ValidationError, Mode=OneWay}"
                                            Foreground="{DynamicResource ErrorAccentBrush}"
                                            FontSize="11"
@@ -171,6 +195,7 @@
                                             Height="28" Margin="0,16,0,10" Padding="16,0"
                                             Command="{Binding SendErp2Command}" />
                                 </WrapPanel>
+                                <!-- Inline ERP2 hex/length validation error shown when HasErp2Error is True -->
                                 <TextBlock Text="{Binding Erp2ValidationError, Mode=OneWay}"
                                            Foreground="{DynamicResource ErrorAccentBrush}"
                                            FontSize="11"
@@ -183,6 +208,7 @@
                     <TabItem Style="{StaticResource HeaderlessTabItemStyle}">
                         <Border Style="{StaticResource FluentCardStyle}">
                             <StackPanel>
+                                <!-- Top row of command selectors, optional presets/text input, hex fields, and Send button -->
                                 <WrapPanel>
                                     <StackPanel Margin="0,0,12,10">
                                         <TextBlock Text="Category" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,3" />
@@ -232,6 +258,7 @@
                                             Command="{Binding SendProtocolCommandCommand}" />
                                 </WrapPanel>
 
+                                <!-- Dynamic per-command parameter inputs generated from the active JSON protocol schema -->
                                 <ItemsControl ItemsSource="{Binding ActiveCommandParameters}"
                                               Visibility="{Binding HasCommandParameters, Converter={StaticResource BoolToVis}}"
                                               Margin="0,2,0,6">
@@ -244,6 +271,8 @@
                                         <DataTemplate DataType="{x:Type vm:CommandParameterInputViewModel}">
                                             <StackPanel Margin="0,0,12,6" ToolTip="{Binding Description}">
                                                 <TextBlock Text="{Binding Name}" Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,2" />
+                                                <!-- Grid overlays a ComboBox (for enum options) and a TextBox (for free-form values);
+                                                     DataTrigger collapses the TextBox whenever IsEnum is True. -->
                                                 <Grid>
                                                     <ComboBox Width="155" Height="26" FontSize="11"
                                                               ItemsSource="{Binding Options}"
@@ -270,6 +299,7 @@
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
 
+                                <!-- Validation error and documentation description for the selected protocol command -->
                                 <TextBlock Text="{Binding ProtocolCommandValidationError, Mode=OneWay}"
                                            Foreground="{DynamicResource ErrorAccentBrush}"
                                            FontSize="11"

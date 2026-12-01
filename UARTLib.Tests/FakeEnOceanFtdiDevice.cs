@@ -1,16 +1,25 @@
 // ============================================================================
 // File: FakeEnOceanFtdiDevice.cs
-// Purpose: In-memory hardware test doubles (fakes) that simulate FTDI USB-to-UART
-//          chips and EnOcean/AT dongles without needing physical USB hardware.
-//          Contains:
-//          - FakeEnOceanProfile: Preset hardware identity/capability profiles
-//          - FakeEnOceanFtdiDevice: Simulates an EnOcean ESP3 FTDI device
-//          - FakeFtdiDeviceEnumerator: Simulates FTDI USB device discovery
-//          - FakeFtdiBus: Virtual multi-dongle USB bus routing by serial number
-//          - FakeAtFtdiDevice: Simulates a text-based AT-command serial modem
+// Role in UART / EnOcean Hardware Test Layer:
+//   An in-memory fake IFtdiDevice that simulates one physical EnOcean USB
+//   dongle's FTDI chip and ESP3 firmware without needing real USB hardware.
+//   Think of it as a "flight simulator for an EnOcean USB stick": when the
+//   host driver writes raw ESP3 bytes via Write(...), an internal
+//   Esp3ParserContext parses them and automatically queues realistic ESP3
+//   replies (CO_RD_VERSION, CO_RD_FREQUENCY_INFO, CO_RD_IDBASE, radio ACKs)
+//   into the RX buffer for Read(...) to pick up—plus fault-injection knobs to
+//   test timeouts, partial transfers, and USB disconnects.
+//
+// C# Keywords Used Here:
+//   - "internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice": Implements
+//     the IFtdiDevice contract for test assemblies only ("internal") and
+//     cannot be subclassed ("sealed").
+//   - "lock (_rxLock)": Thread-safety mutual-exclusion guard protecting _rxBuffer
+//     while background RX threads read and test threads inject packets.
+//   - "Func<Esp3Packet, byte[]?>?": Nullable delegate callback allowing tests
+//     to supply custom raw firmware replies for specific packets.
 // ============================================================================
 
-using System.Collections.Concurrent;
 using System.Text;
 using FTD2XX_NET;
 using UARTLib;
@@ -18,188 +27,14 @@ using UARTLib;
 namespace UARTLib.Tests;
 
 /// <summary>
-/// Describes the simulated firmware, FTDI chip identity, radio band, and capabilities
-/// of a virtual EnOcean dongle used in unit and integration tests.
-/// <para>
-/// C# syntax note: <see langword="internal"/> limits visibility to this test assembly
-/// (and assemblies granted <c>InternalsVisibleTo</c>), and <see langword="sealed"/>
-/// prevents other classes from inheriting from it.
-/// </para>
-/// </summary>
-internal sealed class FakeEnOceanProfile
-{
-    // `{ get; init; }` means the property can be set when creating the object (`new() { ... }`),
-    // but becomes read-only afterward so tests cannot accidentally mutate shared profile settings.
-
-    /// <summary>Simulated FTDI USB serial number (e.g. "FTUSB300").</summary>
-    public string SerialNumber { get; init; } = "FT300001";
-    /// <summary>Simulated USB product description reported by the FTDI driver.</summary>
-    public string FtdiDescription { get; init; } = "EnOcean USB 300 DB";
-    /// <summary>Simulated FTDI silicon chip model (e.g. FT232R or X-Series).</summary>
-    public FTDI.FT_DEVICE DeviceType { get; init; } = FTDI.FT_DEVICE.FT_DEVICE_232R;
-    /// <summary>4-byte firmware application version returned by CO_RD_VERSION.</summary>
-    public byte[] AppVersion { get; init; } = { 2, 15, 0, 0 };
-    /// <summary>4-byte ESP3 API version returned by CO_RD_VERSION.</summary>
-    public byte[] ApiVersion { get; init; } = { 2, 6, 3, 0 };
-    /// <summary>4-byte unique EnOcean chip ID (EURID).</summary>
-    public byte[] ChipId { get; init; } = { 0x05, 0x12, 0x34, 0x56 };
-    /// <summary>4-byte hardware chip version bytes.</summary>
-    public byte[] ChipVersion { get; init; } = { 0x45, 0x4F, 0x01, 0x03 };
-    /// <summary>ASCII application name returned in bytes 17..32 of CO_RD_VERSION.</summary>
-    public string AppDescription { get; init; } = "GATEWAYCTRL";
-    /// <summary>Whether this simulated firmware supports CO_RD_FREQUENCY_INFO (0x25).</summary>
-    public bool SupportsFrequencyInfo { get; init; } = true;
-    /// <summary>Frequency code returned in CO_RD_FREQUENCY_INFO (0x01 = 868.3 MHz).</summary>
-    public byte FrequencyCode { get; init; } = 0x01; // 868.3 MHz
-    /// <summary>Air protocol code returned in CO_RD_FREQUENCY_INFO (0x00 = ERP1, 0x01 = ERP2).</summary>
-    public byte ProtocolCode { get; init; } = 0x00;  // ERP1
-    /// <summary>Whether this simulated firmware supports CO_RD_IDBASE.</summary>
-    public bool SupportsIdBase { get; init; } = true;
-    /// <summary>4-byte Base ID returned by CO_RD_IDBASE.</summary>
-    public byte[] BaseId { get; init; } = { 0xFF, 0xAA, 0xBB, 0x00 };
-    /// <summary>Remaining Base ID write cycles returned in CO_RD_IDBASE optional data.</summary>
-    public byte RemainingBaseIdWrites { get; init; } = 10;
-    /// <summary>If <see langword="false"/>, the fake device behaves like a non-EnOcean FTDI serial adapter and ignores ESP3 probes.</summary>
-    public bool IsEnOceanDevice { get; init; } = true;
-
-    // The `static` factory methods below use C# expression-bodied syntax (`=> new() { ... }`),
-    // where `new()` infers the return type `FakeEnOceanProfile`.
-
-    /// <summary>Creates a simulated classic EnOcean USB 300 (868.3 MHz ERP1, no CO_RD_FREQUENCY_INFO support).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Usb300(string serial = "FTUSB300") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "EnOcean USB 300",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_232R,
-        AppDescription = "GATEWAYCTRL",
-        SupportsFrequencyInfo = false, // Classic USB 300 / TCM 310 returns RET_NOT_SUPPORTED to 0x25
-        ChipId = new byte[] { 0x01, 0xA0, 0xB1, 0xC2 },
-        BaseId = new byte[] { 0xFF, 0x80, 0x00, 0x00 }
-    };
-
-    /// <summary>Creates a simulated EnOcean USB 300U (902.875 MHz North America, ERP1).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Usb300U(string serial = "FTUSB300U") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "EnOcean USB 300U",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_232R,
-        AppDescription = "GATEWAYCTRL",
-        SupportsFrequencyInfo = true,
-        FrequencyCode = 0x02, // 902.875 MHz
-        ProtocolCode = 0x00   // ERP1
-    };
-
-    /// <summary>Creates a simulated EnOcean USB 300C (315 MHz, ERP1).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Usb300C(string serial = "FTUSB300C") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "EnOcean USB 300C",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_232R,
-        AppDescription = "GATEWAYCTRL",
-        SupportsFrequencyInfo = true,
-        FrequencyCode = 0x00, // 315 MHz
-        ProtocolCode = 0x00   // ERP1
-    };
-
-    /// <summary>Creates a simulated EnOcean USB 300DB (868.3 MHz ERP1 on FTDI X-Series chip).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Usb300Db(string serial = "FTUSB300DB") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "USB 300DB",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_X_SERIES,
-        AppDescription = "GATEWAYCTRL",
-        SupportsFrequencyInfo = true,
-        FrequencyCode = 0x01,
-        ProtocolCode = 0x00
-    };
-
-    /// <summary>Creates a simulated EnOcean USB 310 / TCM 310 (868.3 MHz ERP1).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Usb310(string serial = "FTUSB310") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "EnOcean USB 310",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_X_SERIES,
-        AppDescription = "TCM310",
-        SupportsFrequencyInfo = false
-    };
-
-    /// <summary>Creates a simulated EnOcean USB 400J (928 MHz Japan, ERP2).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Usb400J(string serial = "FTUSB400J") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "EnOcean USB 400J",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_X_SERIES,
-        AppDescription = "GATEWAYCTRL",
-        SupportsFrequencyInfo = true,
-        FrequencyCode = 0x04, // 928 MHz
-        ProtocolCode = 0x01   // ERP2
-    };
-
-    /// <summary>Creates a simulated EnOcean USB 500U (902.875 MHz North America, ERP2).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Usb500U(string serial = "FTUSB500U") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "EnOcean USB 500U",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_X_SERIES,
-        AppDescription = "TCM515",
-        SupportsFrequencyInfo = true,
-        FrequencyCode = 0x02, // 902.875 MHz
-        ProtocolCode = 0x01   // ERP2
-    };
-
-    /// <summary>Creates a simulated EnOcean USB 515 (868.3 MHz, ERP2).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Usb515(string serial = "FTUSB515") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "EnOcean USB 515",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_X_SERIES,
-        AppDescription = "TCM515",
-        SupportsFrequencyInfo = true,
-        FrequencyCode = 0x01, // 868.3 MHz
-        ProtocolCode = 0x01   // ERP2
-    };
-
-    /// <summary>Creates a simulated EnOcean EOP 350 programmer board (FT2232H, 868.3 MHz ERP1).</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile Eop350(string serial = "FTEOP350A") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "EnOcean EOP 350",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_2232H,
-        AppDescription = "GATEWAYCTRL",
-        SupportsFrequencyInfo = true,
-        FrequencyCode = 0x01,
-        ProtocolCode = 0x00
-    };
-
-    /// <summary>Creates a simulated generic non-EnOcean FTDI serial adapter that does not answer ESP3 probes.</summary>
-    /// <param name="serial">Optional FTDI serial number override.</param>
-    public static FakeEnOceanProfile NonEnOcean(string serial = "FTOTHER01") => new()
-    {
-        SerialNumber = serial,
-        FtdiDescription = "Generic Serial Adapter",
-        DeviceType = FTDI.FT_DEVICE.FT_DEVICE_232R,
-        IsEnOceanDevice = false
-    };
-}
-
-/// <summary>
 /// In-memory fake implementation of <see cref="IFtdiDevice"/> that mimics an EnOcean USB
 /// dongle's FTDI chip and ESP3 firmware without real USB hardware.
-/// <para>
+/// </summary>
+/// <remarks>
 /// Bytes written by the driver via <see cref="Write"/> are parsed by an internal
 /// <see cref="Esp3ParserContext"/>; valid commands automatically enqueue realistic ESP3
 /// responses into the RX buffer for <see cref="Read"/> to consume.
-/// </para>
-/// </summary>
+/// </remarks>
 internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
 {
     // `readonly` fields can only be assigned during declaration or in the constructor.
@@ -267,18 +102,19 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     public int DropFirstNCommands { get; set; }
     /// <summary>When true, suppresses all automatic firmware replies to test timeout handling.</summary>
     public bool SuppressResponses { get; set; }
-    /// <summary>Optional callback (`Func&lt;Esp3Packet, byte[]?&gt;?`) allowing tests to return custom raw response bytes.</summary>
+    /// <summary>Optional callback (<c>Func&lt;Esp3Packet, byte[]?&gt;?</c>) allowing tests to return custom raw response bytes.</summary>
     public Func<Esp3Packet, byte[]?>? CustomResponseFactory { get; set; }
 
     private int _commandCounter;
 
     /// <summary>
     /// Creates a new fake EnOcean FTDI device using the supplied profile, or <see cref="FakeEnOceanProfile.Usb515"/>
-    /// if <paramref name="profile"/> is null (`??` is the null-coalescing operator).
+    /// if <paramref name="profile"/> is null (<c>??</c> is the null-coalescing operator).
     /// </summary>
     /// <param name="profile">Optional simulated dongle profile.</param>
     public FakeEnOceanFtdiDevice(FakeEnOceanProfile? profile = null)
     {
+        // Use the supplied profile or fall back to a default USB 515 profile, then subscribe to parsed TX commands.
         Profile = profile ?? FakeEnOceanProfile.Usb515();
         _txParser.PacketReceived += OnDeviceReceivedEsp3Packet;
     }
@@ -287,6 +123,7 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     /// <param name="bytes">Raw wire bytes to enqueue.</param>
     public void InjectRxBytes(byte[] bytes)
     {
+        // Guard the shared RX queue with _rxLock while pushing simulated incoming bytes.
         lock (_rxLock)
         {
             foreach (var b in bytes)
@@ -299,8 +136,11 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     public void InjectRxPacket(Esp3Packet packet) => InjectRxBytes(packet.ToBytes());
 
     /// <summary>Simulates opening the FTDI device by matching its USB serial number.</summary>
+    /// <param name="serialNumber">The target FTDI serial number.</param>
+    /// <returns><see cref="OpenStatus"/> if non-OK, <see cref="FTDI.FT_STATUS.FT_DEVICE_NOT_FOUND"/> on mismatch, or <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS OpenBySerialNumber(string serialNumber)
     {
+        // Honor injected open errors first, then check serial number match case-insensitively.
         if (OpenStatus != FTDI.FT_STATUS.FT_OK)
             return OpenStatus;
 
@@ -312,8 +152,11 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Simulates opening the FTDI device by OS enumeration index.</summary>
+    /// <param name="index">Zero-based device index.</param>
+    /// <returns><see cref="OpenStatus"/> if non-OK; otherwise <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS OpenByIndex(uint index)
     {
+        // Honor injected open failure before marking the fake handle open.
         if (OpenStatus != FTDI.FT_STATUS.FT_OK)
             return OpenStatus;
 
@@ -322,8 +165,11 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Simulates opening the FTDI device by USB hub location ID.</summary>
+    /// <param name="location">Windows USB port location identifier.</param>
+    /// <returns><see cref="OpenStatus"/> if non-OK; otherwise <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS OpenByLocation(uint location)
     {
+        // Honor injected open failure before marking the fake handle open.
         if (OpenStatus != FTDI.FT_STATUS.FT_OK)
             return OpenStatus;
 
@@ -332,23 +178,30 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Marks the device closed and increments <see cref="CloseCount"/>.</summary>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS Close()
     {
+        // Mark the fake handle closed and increment the close counter for test assertions.
         IsOpen = false;
         CloseCount++;
         return FTDI.FT_STATUS.FT_OK;
     }
 
     /// <summary>Records a device reset call.</summary>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS ResetDevice()
     {
+        // Increment reset count so tests can verify reset sequences.
         ResetCount++;
         return FTDI.FT_STATUS.FT_OK;
     }
 
     /// <summary>Records a buffer purge and clears queued RX bytes if <c>FT_PURGE_RX</c> bit is set.</summary>
+    /// <param name="mask">FTDI purge mask selecting RX and/or TX buffers.</param>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS Purge(uint mask)
     {
+        // Count the purge call and clear pending RX bytes if the RX purge flag is present.
         PurgeCount++;
         if ((mask & FTDI.FT_PURGE.FT_PURGE_RX) != 0)
         {
@@ -359,8 +212,11 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Records the requested baud rate unless <see cref="SetBaudRateStatus"/> injects an error.</summary>
+    /// <param name="baudRate">Target UART baud rate in bits per second.</param>
+    /// <returns><see cref="SetBaudRateStatus"/>.</returns>
     public FTDI.FT_STATUS SetBaudRate(uint baudRate)
     {
+        // Return injected error if configured; otherwise record the baud rate.
         if (SetBaudRateStatus != FTDI.FT_STATUS.FT_OK)
             return SetBaudRateStatus;
         ConfiguredBaudRate = baudRate;
@@ -368,8 +224,13 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Records 8N1/data framing parameters unless <see cref="SetDataCharacteristicsStatus"/> injects an error.</summary>
+    /// <param name="dataBits">Number of data bits per byte.</param>
+    /// <param name="stopBits">Stop bits constant.</param>
+    /// <param name="parity">Parity mode constant.</param>
+    /// <returns><see cref="SetDataCharacteristicsStatus"/>.</returns>
     public FTDI.FT_STATUS SetDataCharacteristics(byte dataBits, byte stopBits, byte parity)
     {
+        // Return injected error if configured; otherwise record framing parameters.
         if (SetDataCharacteristicsStatus != FTDI.FT_STATUS.FT_OK)
             return SetDataCharacteristicsStatus;
         ConfiguredDataBits = dataBits;
@@ -379,8 +240,13 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Records UART flow-control mode unless <see cref="SetFlowControlStatus"/> injects an error.</summary>
+    /// <param name="flowControl">Flow-control mode constant.</param>
+    /// <param name="xon">XON character.</param>
+    /// <param name="xoff">XOFF character.</param>
+    /// <returns><see cref="SetFlowControlStatus"/>.</returns>
     public FTDI.FT_STATUS SetFlowControl(ushort flowControl, byte xon, byte xoff)
     {
+        // Return injected error if configured; otherwise record the flow-control mode.
         if (SetFlowControlStatus != FTDI.FT_STATUS.FT_OK)
             return SetFlowControlStatus;
         ConfiguredFlowControl = flowControl;
@@ -388,44 +254,63 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Records read and write timeouts configured by the driver.</summary>
+    /// <param name="readTimeout">Read timeout in milliseconds.</param>
+    /// <param name="writeTimeout">Write timeout in milliseconds.</param>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS SetTimeouts(uint readTimeout, uint writeTimeout)
     {
+        // Capture both timeouts for test verification.
         ConfiguredReadTimeout = readTimeout;
         ConfiguredWriteTimeout = writeTimeout;
         return FTDI.FT_STATUS.FT_OK;
     }
 
     /// <summary>Records the FTDI USB latency timer in milliseconds.</summary>
+    /// <param name="latency">Latency timer in milliseconds.</param>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS SetLatency(byte latency)
     {
+        // Save the configured USB latency timer.
         ConfiguredLatency = latency;
         return FTDI.FT_STATUS.FT_OK;
     }
 
     /// <summary>Returns the simulated FTDI serial number via an <see langword="out"/> parameter.</summary>
+    /// <param name="serialNumber">Receives <see cref="FakeEnOceanProfile.SerialNumber"/>.</param>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS GetSerialNumber(out string serialNumber)
     {
+        // Populate the out parameter from the simulated profile.
         serialNumber = Profile.SerialNumber;
         return FTDI.FT_STATUS.FT_OK;
     }
 
     /// <summary>Returns the simulated FTDI USB description via an <see langword="out"/> parameter.</summary>
+    /// <param name="description">Receives <see cref="FakeEnOceanProfile.FtdiDescription"/>.</param>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS GetDescription(out string description)
     {
+        // Populate the out parameter from the simulated profile.
         description = Profile.FtdiDescription;
         return FTDI.FT_STATUS.FT_OK;
     }
 
     /// <summary>Returns the simulated FTDI chip type via a <see langword="ref"/> parameter.</summary>
+    /// <param name="deviceType">Updated with <see cref="FakeEnOceanProfile.DeviceType"/>.</param>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS GetDeviceType(ref FTDI.FT_DEVICE deviceType)
     {
+        // Assign the simulated silicon chip family to the caller's ref variable.
         deviceType = Profile.DeviceType;
         return FTDI.FT_STATUS.FT_OK;
     }
 
     /// <summary>Reports how many unread bytes are currently waiting in the simulated RX queue.</summary>
+    /// <param name="rxQueue">Updated with the number of queued RX bytes.</param>
+    /// <returns><see cref="NextGetRxStatus"/>.</returns>
     public FTDI.FT_STATUS GetRxBytesAvailable(ref uint rxQueue)
     {
+        // Return injected status error (such as FT_IO_ERROR) if configured; otherwise count _rxBuffer under lock.
         if (NextGetRxStatus != FTDI.FT_STATUS.FT_OK)
             return NextGetRxStatus;
 
@@ -435,15 +320,23 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Reports zero pending TX bytes (writes complete immediately in the fake).</summary>
+    /// <param name="txQueue">Updated with <c>0</c>.</param>
+    /// <returns>Always returns <see cref="FTDI.FT_STATUS.FT_OK"/>.</returns>
     public FTDI.FT_STATUS GetTxBytesWaiting(ref uint txQueue)
     {
+        // Simulated writes are synchronous, so no TX bytes remain queued.
         txQueue = 0;
         return FTDI.FT_STATUS.FT_OK;
     }
 
     /// <summary>Reads up to <paramref name="numBytesToRead"/> (capped by <see cref="MaxBytesPerRead"/>) from the RX queue.</summary>
+    /// <param name="dataBuffer">Destination buffer to fill.</param>
+    /// <param name="numBytesToRead">Maximum bytes requested by the caller.</param>
+    /// <param name="numBytesRead">Updated with actual bytes dequeued.</param>
+    /// <returns><see cref="NextReadStatus"/>.</returns>
     public FTDI.FT_STATUS Read(byte[] dataBuffer, uint numBytesToRead, ref uint numBytesRead)
     {
+        // Return injected read error if set; otherwise dequeue up to min(requested, available, MaxBytesPerRead).
         if (NextReadStatus != FTDI.FT_STATUS.FT_OK)
             return NextReadStatus;
 
@@ -461,8 +354,13 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     /// Accepts up to <see cref="MaxBytesPerWrite"/> bytes from the host, logs them in
     /// <see cref="TransmittedWrites"/>, and feeds them into the device-side ESP3 parser.
     /// </summary>
+    /// <param name="dataBuffer">Source buffer containing outgoing bytes.</param>
+    /// <param name="numBytesToWrite">Number of bytes from <paramref name="dataBuffer"/> to send.</param>
+    /// <param name="numBytesWritten">Updated with actual bytes accepted.</param>
+    /// <returns><see cref="NextWriteStatus"/>.</returns>
     public FTDI.FT_STATUS Write(byte[] dataBuffer, int numBytesToWrite, ref uint numBytesWritten)
     {
+        // Honor injected write errors or simulated stalled-pipe (0-byte write) behavior.
         if (NextWriteStatus != FTDI.FT_STATUS.FT_OK)
             return NextWriteStatus;
 
@@ -488,8 +386,11 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     /// Handles a complete ESP3 packet sent by the host and enqueues the appropriate simulated
     /// EnOcean firmware response unless suppressed or dropped.
     /// </summary>
+    /// <param name="sender">The <see cref="Esp3ParserContext"/> raising the event.</param>
+    /// <param name="packet">The complete ESP3 packet written by the host.</param>
     private void OnDeviceReceivedEsp3Packet(object? sender, Esp3Packet packet)
     {
+        // Record every command observed by the simulated dongle before applying fault-injection checks.
         ReceivedCommandsOnDevice.Add(packet);
         _commandCounter++;
 
@@ -576,8 +477,10 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     }
 
     /// <summary>Constructs the standard 33-byte ESP3 CO_RD_VERSION response frame from <see cref="Profile"/>.</summary>
+    /// <returns>The framed <c>CO_RD_VERSION</c> response bytes.</returns>
     private byte[] BuildVersionResponse()
     {
+        // Assemble the 33-byte CO_RD_VERSION payload: ReturnCode(1) + AppVer(4) + ApiVer(4) + ChipId(4) + ChipVer(4) + AppDesc(16).
         var data = new byte[33];
         data[0] = (byte)Esp3ReturnCode.Ok;
         Buffer.BlockCopy(Profile.AppVersion, 0, data, 1, 4);
@@ -592,257 +495,9 @@ internal sealed class FakeEnOceanFtdiDevice : IFtdiDevice
     /// <summary>Closes the simulated FTDI handle if still open (<see cref="IDisposable"/> cleanup).</summary>
     public void Dispose()
     {
+        // Close the fake handle if it is currently open.
         if (IsOpen)
             Close();
     }
-}
-
-/// <summary>
-/// In-memory fake implementation of <see cref="IFtdiDeviceEnumerator"/> returning a
-/// test-controlled list of <see cref="FtdiDeviceInfo"/> descriptors and counting rescans.
-/// </summary>
-internal sealed class FakeFtdiDeviceEnumerator : IFtdiDeviceEnumerator
-{
-    /// <summary>Mutable list of simulated FTDI devices currently "plugged in".</summary>
-    public List<FtdiDeviceInfo> Devices { get; } = new();
-    /// <summary>Number of times <see cref="Rescan"/> has been invoked.</summary>
-    public int RescanCount { get; private set; }
-
-    /// <summary>Simulates asking the FTDI driver to rescan the USB bus.</summary>
-    public FTDI.FT_STATUS Rescan()
-    {
-        RescanCount++;
-        return FTDI.FT_STATUS.FT_OK;
-    }
-
-    /// <summary>Returns a snapshot copy (<c>.ToList()</c>) of the simulated connected devices.</summary>
-    public IReadOnlyList<FtdiDeviceInfo> GetDeviceList() => Devices.ToList();
-}
-
-/// <summary>
-/// Virtual multi-dongle USB bus that pairs a <see cref="FakeFtdiDeviceEnumerator"/> with
-/// per-serial <see cref="FakeEnOceanFtdiDevice"/> instances, routing each <see cref="IFtdiDevice"/>
-/// handle to the correct virtual dongle when opened by serial number or index.
-/// </summary>
-internal sealed class FakeFtdiBus
-{
-    // ConcurrentDictionary allows multiple dongles/threads to look up devices simultaneously without locks.
-    private readonly ConcurrentDictionary<string, FakeEnOceanFtdiDevice> _devicesBySerial = new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Enumerator exposed to <see cref="FtdiUartManager"/> and <see cref="DeviceMonitorService"/>.</summary>
-    public FakeFtdiDeviceEnumerator Enumerator { get; } = new();
-
-    /// <summary>
-    /// Creates a <see cref="FakeEnOceanFtdiDevice"/> for <paramref name="profile"/>, adds it to
-    /// the bus lookup table and enumerator device list, and returns it so tests can inject RX packets or errors.
-    /// </summary>
-    public FakeEnOceanFtdiDevice Register(FakeEnOceanProfile profile)
-    {
-        var dev = new FakeEnOceanFtdiDevice(profile);
-        _devicesBySerial[profile.SerialNumber] = dev;
-        Enumerator.Devices.Add(new FtdiDeviceInfo(
-            profile.SerialNumber,
-            profile.FtdiDescription,
-            profile.DeviceType,
-            0x04036001,
-            (uint)Enumerator.Devices.Count,
-            0));
-        return dev;
-    }
-
-    /// <summary>Factory method creating a fresh routing wrapper for <see cref="FtdiUartManager"/>.</summary>
-    public IFtdiDevice CreateRouter() => new RoutingFakeFtdiDevice(_devicesBySerial);
-
-    /// <summary>
-    /// Thin <see cref="IFtdiDevice"/> proxy that binds to a specific <see cref="FakeEnOceanFtdiDevice"/>
-    /// once <see cref="OpenBySerialNumber"/> or <see cref="OpenByIndex"/> is called.
-    /// </summary>
-    private sealed class RoutingFakeFtdiDevice : IFtdiDevice
-    {
-        private readonly ConcurrentDictionary<string, FakeEnOceanFtdiDevice> _devices;
-        private FakeEnOceanFtdiDevice? _target;
-
-        /// <summary>Initializes the router with the bus's serial-to-device dictionary.</summary>
-        public RoutingFakeFtdiDevice(ConcurrentDictionary<string, FakeEnOceanFtdiDevice> devices)
-        {
-            _devices = devices;
-        }
-
-        /// <summary>Gets whether the bound target device is open (`?.` is null-conditional; `??` falls back to false).</summary>
-        public bool IsOpen => _target?.IsOpen ?? false;
-
-        /// <summary>Looks up the target fake dongle by serial number and delegates opening to it.</summary>
-        public FTDI.FT_STATUS OpenBySerialNumber(string serialNumber)
-        {
-            if (!_devices.TryGetValue(serialNumber, out var dev))
-                return FTDI.FT_STATUS.FT_DEVICE_NOT_FOUND;
-            _target = dev;
-            return dev.OpenBySerialNumber(serialNumber);
-        }
-
-        /// <summary>Binds to the Nth device in the bus dictionary and delegates opening to it.</summary>
-        public FTDI.FT_STATUS OpenByIndex(uint index)
-        {
-            var list = _devices.Values.ToList();
-            if (index >= list.Count) return FTDI.FT_STATUS.FT_DEVICE_NOT_FOUND;
-            _target = list[(int)index];
-            return _target.OpenByIndex(index);
-        }
-
-        public FTDI.FT_STATUS OpenByLocation(uint location) => OpenByIndex(location);
-        public FTDI.FT_STATUS Close() => _target?.Close() ?? FTDI.FT_STATUS.FT_OK;
-        public FTDI.FT_STATUS ResetDevice() => _target?.ResetDevice() ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS Purge(uint mask) => _target?.Purge(mask) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS SetBaudRate(uint baudRate) => _target?.SetBaudRate(baudRate) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS SetDataCharacteristics(byte dataBits, byte stopBits, byte parity) => _target?.SetDataCharacteristics(dataBits, stopBits, parity) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS SetFlowControl(ushort flowControl, byte xon, byte xoff) => _target?.SetFlowControl(flowControl, xon, xoff) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS SetTimeouts(uint readTimeout, uint writeTimeout) => _target?.SetTimeouts(readTimeout, writeTimeout) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS SetLatency(byte latency) => _target?.SetLatency(latency) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS GetSerialNumber(out string serialNumber)
-        {
-            if (_target is null) { serialNumber = string.Empty; return FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED; }
-            return _target.GetSerialNumber(out serialNumber);
-        }
-        public FTDI.FT_STATUS GetDescription(out string description)
-        {
-            if (_target is null) { description = string.Empty; return FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED; }
-            return _target.GetDescription(out description);
-        }
-        public FTDI.FT_STATUS GetDeviceType(ref FTDI.FT_DEVICE deviceType)
-        {
-            if (_target is null) return FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-            return _target.GetDeviceType(ref deviceType);
-        }
-        public FTDI.FT_STATUS GetRxBytesAvailable(ref uint rxQueue) => _target?.GetRxBytesAvailable(ref rxQueue) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS GetTxBytesWaiting(ref uint txQueue) => _target?.GetTxBytesWaiting(ref txQueue) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS Read(byte[] dataBuffer, uint numBytesToRead, ref uint numBytesRead) => _target?.Read(dataBuffer, numBytesToRead, ref numBytesRead) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public FTDI.FT_STATUS Write(byte[] dataBuffer, int numBytesToWrite, ref uint numBytesWritten) => _target?.Write(dataBuffer, numBytesToWrite, ref numBytesWritten) ?? FTDI.FT_STATUS.FT_DEVICE_NOT_OPENED;
-        public void Dispose() => _target?.Dispose();
-    }
-}
-
-/// <summary>
-/// In-memory fake <see cref="IFtdiDevice"/> simulating a text-based AT-command serial device
-/// (responding to <c>AT</c>, <c>ATI</c>, <c>AT+VER</c>, and <c>AT+RESET</c> terminated by CRLF).
-/// Used to test the <c>generic-at-uart</c> JSON protocol profile and protocol hot-swapping.
-/// </summary>
-internal sealed class FakeAtFtdiDevice : IFtdiDevice
-{
-    private readonly object _lock = new();
-    private readonly Queue<byte> _rx = new();
-    private readonly StringBuilder _txLine = new();
-    private readonly string _serial;
-    private readonly string _infoText;
-    private readonly string _versionText;
-
-    /// <summary>Whether this fake AT device is open.</summary>
-    public bool IsOpen { get; private set; }
-    /// <summary>Last baud rate configured on this fake AT device.</summary>
-    public uint ConfiguredBaudRate { get; private set; }
-
-    /// <summary>Initializes the fake AT device with its serial number, ATI info text, and AT+VER response.</summary>
-    public FakeAtFtdiDevice(string serial, string infoText, string versionText)
-    {
-        _serial = serial;
-        _infoText = infoText;
-        _versionText = versionText;
-    }
-
-    /// <summary>Simulates opening by matching serial number case-insensitively.</summary>
-    public FTDI.FT_STATUS OpenBySerialNumber(string serialNumber)
-    {
-        if (!string.Equals(serialNumber, _serial, StringComparison.OrdinalIgnoreCase))
-            return FTDI.FT_STATUS.FT_DEVICE_NOT_FOUND;
-        IsOpen = true;
-        return FTDI.FT_STATUS.FT_OK;
-    }
-
-    public FTDI.FT_STATUS OpenByIndex(uint index) { IsOpen = true; return FTDI.FT_STATUS.FT_OK; }
-    public FTDI.FT_STATUS OpenByLocation(uint location) { IsOpen = true; return FTDI.FT_STATUS.FT_OK; }
-    public FTDI.FT_STATUS Close() { IsOpen = false; return FTDI.FT_STATUS.FT_OK; }
-    public FTDI.FT_STATUS ResetDevice() => FTDI.FT_STATUS.FT_OK;
-    public FTDI.FT_STATUS Purge(uint mask)
-    {
-        if ((mask & FTDI.FT_PURGE.FT_PURGE_RX) != 0)
-        {
-            lock (_lock) _rx.Clear();
-        }
-        return FTDI.FT_STATUS.FT_OK;
-    }
-    public FTDI.FT_STATUS SetBaudRate(uint baudRate) { ConfiguredBaudRate = baudRate; return FTDI.FT_STATUS.FT_OK; }
-    public FTDI.FT_STATUS SetDataCharacteristics(byte dataBits, byte stopBits, byte parity) => FTDI.FT_STATUS.FT_OK;
-    public FTDI.FT_STATUS SetFlowControl(ushort flowControl, byte xon, byte xoff) => FTDI.FT_STATUS.FT_OK;
-    public FTDI.FT_STATUS SetTimeouts(uint readTimeout, uint writeTimeout) => FTDI.FT_STATUS.FT_OK;
-    public FTDI.FT_STATUS SetLatency(byte latency) => FTDI.FT_STATUS.FT_OK;
-    public FTDI.FT_STATUS GetSerialNumber(out string serialNumber) { serialNumber = _serial; return FTDI.FT_STATUS.FT_OK; }
-    public FTDI.FT_STATUS GetDescription(out string description) { description = "FTDI AT Serial Adapter"; return FTDI.FT_STATUS.FT_OK; }
-    public FTDI.FT_STATUS GetDeviceType(ref FTDI.FT_DEVICE deviceType) { deviceType = FTDI.FT_DEVICE.FT_DEVICE_232R; return FTDI.FT_STATUS.FT_OK; }
-
-    /// <summary>Reports how many UTF-8 response bytes are waiting in the RX queue.</summary>
-    public FTDI.FT_STATUS GetRxBytesAvailable(ref uint rxQueue)
-    {
-        lock (_lock) rxQueue = (uint)_rx.Count;
-        return FTDI.FT_STATUS.FT_OK;
-    }
-
-    public FTDI.FT_STATUS GetTxBytesWaiting(ref uint txQueue) { txQueue = 0; return FTDI.FT_STATUS.FT_OK; }
-
-    /// <summary>Reads buffered UTF-8 AT response bytes into <paramref name="dataBuffer"/>.</summary>
-    public FTDI.FT_STATUS Read(byte[] dataBuffer, uint numBytesToRead, ref uint numBytesRead)
-    {
-        lock (_lock)
-        {
-            int count = (int)Math.Min(numBytesToRead, (uint)_rx.Count);
-            for (int i = 0; i < count; i++)
-                dataBuffer[i] = _rx.Dequeue();
-            numBytesRead = (uint)count;
-        }
-        return FTDI.FT_STATUS.FT_OK;
-    }
-
-    /// <summary>
-    /// Buffers incoming UTF-8 bytes, splits on <c>\r\n</c> line delimiters (`current[..idx]` is C#
-    /// range slice syntax), and dispatches each complete AT command line.
-    /// </summary>
-    public FTDI.FT_STATUS Write(byte[] dataBuffer, int numBytesToWrite, ref uint numBytesWritten)
-    {
-        string chunk = Encoding.UTF8.GetString(dataBuffer, 0, numBytesToWrite);
-        numBytesWritten = (uint)numBytesToWrite;
-        _txLine.Append(chunk);
-
-        string current = _txLine.ToString();
-        int idx;
-        while ((idx = current.IndexOf("\r\n", StringComparison.Ordinal)) >= 0)
-        {
-            string cmd = current[..idx].Trim();
-            current = current[(idx + 2)..];
-            HandleAtCommand(cmd);
-        }
-        _txLine.Clear();
-        _txLine.Append(current);
-        return FTDI.FT_STATUS.FT_OK;
-    }
-
-    /// <summary>Generates the simulated AT reply line using a C# <see langword="switch"/> expression.</summary>
-    private void HandleAtCommand(string cmd)
-    {
-        string response = cmd.ToUpperInvariant() switch
-        {
-            "AT" => "OK\r\n",
-            "ATI" => $"{_infoText}\r\n",
-            "AT+VER" => $"{_versionText}\r\n",
-            "AT+RESET" => "OK\r\n",
-            _ => "ERROR\r\n"
-        };
-        byte[] bytes = Encoding.UTF8.GetBytes(response);
-        lock (_lock)
-        {
-            foreach (byte b in bytes)
-                _rx.Enqueue(b);
-        }
-    }
-
-    /// <summary>Closes the simulated AT device handle.</summary>
-    public void Dispose() => Close();
 }
 

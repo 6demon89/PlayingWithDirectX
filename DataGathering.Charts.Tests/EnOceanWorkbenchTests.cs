@@ -1,3 +1,6 @@
+// EnOceanWorkbenchTests.cs: End-to-end integration and unit tests for the EnOcean Workbench,
+// SQLite repositories (including read-only DB and named-pipe fallbacks), BLE/STM550B decoding,
+// and MainViewModel recovery flows, using lightweight fake services in place of real hardware/IPC.
 using System.IO;
 using DataGathering.DataContext;
 using DataGathering.Pipes;
@@ -10,20 +13,34 @@ using UARTLib;
 
 namespace DataGathering.Charts.Tests;
 
+/// <summary>
+/// Integration and unit test suite covering SQLite EnOcean/BLE persistence, ERP1/ERP2 history decoding,
+/// <see cref="EnOceanWorkbenchViewModel"/> filtering/aliasing/pulse throttling, and <see cref="MainViewModel"/>
+/// live-vs-historical recovery.
+/// </summary>
 [TestClass]
 public class EnOceanWorkbenchTests
 {
+    /// <summary>Temporary SQLite file path created fresh before each test and deleted afterward.</summary>
     private string _dbPath = string.Empty;
 
+    /// <summary>
+    /// Runs before every <c>[TestMethod]</c> to assign a unique temporary SQLite database path.
+    /// </summary>
     [TestInitialize]
     public void Setup()
     {
+        // Guid.NewGuid():N generates a unique 32-character hex ID so test runs never collide
         _dbPath = Path.Combine(Path.GetTempPath(), $"dg_wpf_enocean_test_{Guid.NewGuid():N}.db");
     }
 
+    /// <summary>
+    /// Runs after every <c>[TestMethod]</c> to release SQLite file locks and delete temporary test files.
+    /// </summary>
     [TestCleanup]
     public void Cleanup()
     {
+        // ClearAllPools closes pooled SQLite connections so Windows lets us delete the .db files
         SqliteConnection.ClearAllPools();
         foreach (string suffix in new[] { "", "-wal", "-shm" })
         {
@@ -35,9 +52,14 @@ public class EnOceanWorkbenchTests
         }
     }
 
+    /// <summary>
+    /// Verifies that <see cref="SqliteEnOceanDataRepository"/> enforces unique (1-to-1) sender aliases,
+    /// frees an alias when cleared, persists selections across instances, and reads stored UART chunks.
+    /// </summary>
     [TestMethod]
     public async Task SqliteEnOceanRepository_EnforcesOneToOneAliasesAndPersistsSelectionsAndHistory()
     {
+        // Arrange & Act: open repository, insert sender 1 with alias "Living Room", and test alias conflicts
         using (var repo = new SqliteEnOceanDataRepository(_dbPath))
         {
             var r1 = await repo.UpsertSenderConfigAsync(new EnOceanSenderConfigRecord(
@@ -61,6 +83,7 @@ public class EnOceanWorkbenchTests
         }
 
         // Verify persistence across repository instances + stored UART chunk reading
+        // Write a dummy FTDI device and one ERP1 packet into the SQLite database via EF Core DataStorage
         using (var storage = new DataStorage(_dbPath))
         {
             int d1 = await storage.AddFTDIDevice("FT_D1", "USB 300", "2.15", "868.3", "01020304");
@@ -69,6 +92,7 @@ public class EnOceanWorkbenchTests
             Assert.IsTrue(d1 > 0);
         }
 
+        // Assert: re-opening the repository reads back the saved sender configs and stored UART chunk
         using (var repo2 = new SqliteEnOceanDataRepository(_dbPath))
         {
             var configs = await repo2.GetAllSenderConfigsAsync();
@@ -89,9 +113,14 @@ public class EnOceanWorkbenchTests
         }
     }
 
+    /// <summary>
+    /// Verifies that <see cref="EnOceanHistoryDecoder"/> reassembles fragmented UART chunks per dongle
+    /// without mixing dongles, extracts temperature/humidity/RSSI/contact/rocker metrics, and supports re-decoding.
+    /// </summary>
     [TestMethod]
     public void EnOceanHistoryDecoder_AndMetricExtractor_HandleMultiDongleStreamsAndReDecode()
     {
+        // Arrange: bind three EEP profiles to three sender IDs and build raw ESP3 packets
         var registry = new EepRegistry();
         registry.BindSenderProfile("0512AA01", "A5-04-01");
         registry.BindSenderProfile("0512DD04", "D5-00-01");
@@ -101,7 +130,7 @@ public class EnOceanWorkbenchTests
         byte[] p2 = BuildErp1Packet(0xD5, [0x09], "0512DD04", rssiDbm: -72).ToBytes();
         byte[] p3 = BuildErp1Packet(0xF6, [0x10], "0512FF06", status: 0x30, rssiDbm: -64).ToBytes();
 
-        // Split p1 across two chunks on FT_D1 while interleaving FT_D2 in between
+        // Split p1 across two chunks on FT_D1 while interleaving FT_D2 in between ("p1[..split]" is C# range slice)
         int split = p1.Length / 2;
         var t0 = DateTime.UtcNow.AddMinutes(-10);
         var chunks = new List<StoredUartChunk>
@@ -112,7 +141,10 @@ public class EnOceanWorkbenchTests
             new(4, "FT_D2", p3, t0.AddSeconds(3))
         };
 
+        // Act: decode all chunks across both dongles
         var samples = EnOceanHistoryDecoder.DecodeChunks(chunks, registry);
+
+        // Assert: all 3 packets decoded with expected numeric and discrete metrics
         Assert.AreEqual(3, samples.Count);
 
         var tempHum = samples.Single(s => s.SenderId == "0512AA01");
@@ -133,6 +165,11 @@ public class EnOceanWorkbenchTests
         Assert.AreEqual("A5-04-02", redecoded.ProfileId);
     }
 
+    /// <summary>
+    /// End-to-end test of <see cref="EnOceanWorkbenchViewModel"/>: historical sender discovery,
+    /// D3D airspace visibility guard, 1-to-1 alias validation, live packet pulse &amp; chart append,
+    /// and noise filtering when a sender is deselected.
+    /// </summary>
     [TestMethod]
     public async Task EnOceanWorkbenchViewModel_SupportsSubNavNoiseFilterAliasesPulseAndDynamicCharts()
     {
@@ -150,6 +187,7 @@ public class EnOceanWorkbenchTests
         await repo.UpsertSenderConfigAsync(new EnOceanSenderConfigRecord(
             "0512AA01", "Office Temp", "A5-04-01", true, null, DateTime.UtcNow));
 
+        // Inject fake client, immediate dispatcher, and manual timer so the test runs deterministically
         var fakeClient = new FakeCoreServiceClient();
         var dispatcher = new ImmediateDispatcherService();
         var manualTimer = new ManualTimerService();
@@ -234,6 +272,7 @@ public class EnOceanWorkbenchTests
             TimestampUtc = DateTime.UtcNow.AddSeconds(1)
         });
 
+        // Manually trigger one UI flush tick to process the queued live packets
         await manualTimer.TriggerAsync();
 
         Assert.IsTrue(s1.ActivityPulseVersion > beforePulse);
@@ -248,9 +287,14 @@ public class EnOceanWorkbenchTests
         Assert.AreEqual("Office Temp", vm.Charts.ActiveSeries[0].Key);
     }
 
+    /// <summary>
+    /// Ensures <see cref="EnOceanHistoryDecoder"/> skips ESP3 Responses, Events, non-ERP1/ERP2 radio types,
+    /// and broadcast/placeholder sender IDs (<c>FFFFFFFF</c>), keeping only real ERP1 and ERP2 telegrams.
+    /// </summary>
     [TestMethod]
     public void EnOceanHistoryDecoder_IgnoresNonRadioPacketsAndPlaceholderSenderIds()
     {
+        // Arrange: mix Responses, Events, SubTel, 802.15.4, placeholder FFFFFFFF, real ERP1, and real ERP2
         var reg = new EepRegistry();
         DateTime t0 = new(2026, 6, 1, 10, 0, 0, DateTimeKind.Utc);
 
@@ -271,15 +315,23 @@ public class EnOceanWorkbenchTests
             new(8, "FT_D1", Erp2Telegram.BuildEsp3Packet(Erp2TelegramType.Rps, [0x05, 0x12, 0xCC, 0x03], [0x30]).ToBytes(), t0.AddMilliseconds(140))
         };
 
+        // Act
         IReadOnlyList<EnOceanTelemetrySample> samples = EnOceanHistoryDecoder.DecodeChunks(chunks, reg);
+
+        // Assert: only chunks 7 (ERP1) and 8 (ERP2) survive filtering
         Assert.AreEqual(2, samples.Count);
         Assert.AreEqual("0512AA01", samples[0].SenderId);
         Assert.AreEqual("0512CC03", samples[1].SenderId);
     }
 
+    /// <summary>
+    /// Verifies that Response packets, outgoing TX packets, and <c>FFFFFFFF</c> placeholders still appear in the
+    /// live telegram log without registering phantom senders, and that sender activity pulses throttle within 950 ms.
+    /// </summary>
     [TestMethod]
     public async Task EnOceanWorkbench_IgnoresTxAndResponsePacketsForSenderDiscovery_AndThrottlesRapidPulses()
     {
+        // Arrange
         var dispatcher = new ImmediateDispatcherService();
         var manualTimer = new ManualTimerService();
         var fakeClient = new FakeCoreServiceClient();
@@ -342,8 +394,10 @@ public class EnOceanWorkbenchTests
             TimestampUtc = t0.AddMilliseconds(150)
         });
 
+        // Act: flush pending packets to ViewModel
         await manualTimer.TriggerAsync();
 
+        // Assert: only 1 physical sender registered, while all 4 rows show in DisplayedTelegrams
         Assert.AreEqual(1, vm.Senders.Count);
         Assert.AreEqual("0512AA01", vm.Senders[0].SenderId);
         Assert.AreEqual(4, vm.DisplayedTelegrams.Count);
@@ -363,9 +417,15 @@ public class EnOceanWorkbenchTests
         Assert.AreEqual(afterFirst + 1, sender.ActivityPulseVersion);
     }
 
+    /// <summary>
+    /// Simulates a 120-packet burst from one sensor across 4 timer flushes, plus a real WPF
+    /// virtualized <see cref="System.Windows.Controls.DataGrid"/> on an STA thread with deferred
+    /// auto-scroll, verifying no <c>Generator_Inconsistent</c> layout exceptions occur.
+    /// </summary>
     [TestMethod]
     public async Task EnOceanWorkbench_HighFrequencySingleSenderBurst_UpdatesFeedAndChartsCleanly()
     {
+        // Arrange
         var dispatcher = new ImmediateDispatcherService();
         var manualTimer = new ManualTimerService();
         var fakeClient = new FakeCoreServiceClient();
@@ -409,6 +469,7 @@ public class EnOceanWorkbenchTests
             await manualTimer.TriggerAsync();
         }
 
+        // Assert: all 120 telegrams and 120 chart points recorded under 1 sender
         Assert.AreEqual(120, vm.DisplayedTelegrams.Count);
         Assert.AreEqual(1, vm.Senders.Count);
         Assert.AreEqual(1, vm.Charts.ActiveSeries.Count);
@@ -418,6 +479,7 @@ public class EnOceanWorkbenchTests
 
         // Verify on an STA thread with a virtualized DataGrid + deferred Background auto-scroll
         // that rapid BoundedLogCollection.AppendBatch Reset notifications never throw Generator_Inconsistent.
+        // WPF UI controls require a Single-Threaded Apartment (STA) thread
         Exception? staException = null;
         var thread = new Thread(() =>
         {
@@ -441,6 +503,7 @@ public class EnOceanWorkbenchTests
                     Binding = new System.Windows.Data.Binding(nameof(EnOceanTelegramRow.SenderHex))
                 });
 
+                // Coalesce CollectionChanged auto-scroll calls onto Background priority
                 bool scrollPending = false;
                 vm.DisplayedTelegrams.CollectionChanged += (_, _) =>
                 {
@@ -456,6 +519,7 @@ public class EnOceanWorkbenchTests
                     }));
                 };
 
+                // Bind and measure/arrange the DataGrid so WPF creates its virtualized ItemContainerGenerator
                 grid.ItemsSource = vm.DisplayedTelegrams;
                 grid.Measure(new System.Windows.Size(600, 300));
                 grid.Arrange(new System.Windows.Rect(0, 0, 600, 300));
@@ -476,6 +540,7 @@ public class EnOceanWorkbenchTests
                         });
                     }
                     vm.DisplayedTelegrams.AppendBatch(rows);
+                    // Pump Background dispatcher queue so deferred ScrollIntoView executes
                     disp.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
                 }
 
@@ -493,6 +558,11 @@ public class EnOceanWorkbenchTests
         Assert.IsNull(staException, staException?.ToString());
     }
 
+    /// <summary>
+    /// Verifies that <see cref="DataStorage"/>, <see cref="SqliteBleDataRepository"/>, and
+    /// <see cref="SqliteEnOceanDataRepository"/> work cleanly when the main telemetry SQLite file is ReadOnly
+    /// (by reading with <c>Mode=ReadOnly</c> / immutable and writing user configs to a separate writable DB).
+    /// </summary>
     [TestMethod]
     public async Task SqliteRepositories_WorkCleanlyWhenTelemetryDbIsReadOnly()
     {
@@ -502,6 +572,7 @@ public class EnOceanWorkbenchTests
 
         try
         {
+            // Arrange: seed telemetry + legacy EnOcean config via EF Core DataStorage
             using (var storage = new DataStorage(telemetryDbPath))
             {
                 await storage.AddFTDIDevice("FT_D1", "EnOcean USB 300", "1.0", "868", "01020304");
@@ -541,6 +612,7 @@ public class EnOceanWorkbenchTests
                 await cmd.ExecuteNonQueryAsync();
             }
 
+            // Mark both telemetry databases read-only at the Windows filesystem level
             SqliteConnection.ClearAllPools();
             File.SetAttributes(telemetryDbPath, FileAttributes.ReadOnly);
             File.SetAttributes(freshRoDbPath, FileAttributes.ReadOnly);
@@ -584,6 +656,7 @@ public class EnOceanWorkbenchTests
         }
         finally
         {
+            // Restore Normal file attributes so cleanup can delete the read-only temp files
             SqliteConnection.ClearAllPools();
             foreach (string path in new[] { telemetryDbPath, configDbPath, freshRoDbPath })
             {
@@ -606,6 +679,11 @@ public class EnOceanWorkbenchTests
         }
     }
 
+    /// <summary>
+    /// Verifies that when SQLite cannot open the database file (Error 14 CANTOPEN),
+    /// <see cref="SqliteBleDataRepository"/> transparently paginates stored BLE rows over the
+    /// CoreService named pipe, preserving out-of-order IDs and ManufacturerDataHex fallback payloads.
+    /// </summary>
     [TestMethod]
     public async Task SqliteBleRepository_FallsBackToCoreServicePipe_WhenSqliteCannotOpen()
     {
@@ -654,6 +732,7 @@ public class EnOceanWorkbenchTests
             }
         };
 
+        // Track how many paged pipe calls the repository issues using StoredBleHandler lambda
         int pipeCallCount = 0;
         var fakeClient = new FakeCoreServiceClient
         {
@@ -679,6 +758,7 @@ public class EnOceanWorkbenchTests
 
         using var repo = new SqliteBleDataRepository(invalidDbPath, fakeClient, pipePageSize: 2);
 
+        // Act & Assert: watermark check avoids full pipe transfer, then GetAdvertisementsAsync pages through all 4 rows
         int maxId = await repo.GetMaxAdvertisementIdAsync();
         Assert.AreEqual(SqliteBleDataRepository.UnboundedPipeWatermark, maxId);
         Assert.AreEqual(0, pipeCallCount, "GetMaxAdvertisementIdAsync should not download the full dataset over pipe");
@@ -695,6 +775,10 @@ public class EnOceanWorkbenchTests
         CollectionAssert.AreEqual(new byte[] { 0x11, 0x22, 0x33, 0x44 }, rows[3].AdvertisementData);
     }
 
+    /// <summary>
+    /// Verifies that <see cref="SqliteBleDataRepository"/> can read directly from a read-only SQLite file
+    /// even when no CoreService pipe client is available (<c>coreServiceClient: null</c>).
+    /// </summary>
     [TestMethod]
     public async Task SqliteBleRepository_ReadsDirectFromReadOnlyDatabaseFile()
     {
@@ -702,6 +786,7 @@ public class EnOceanWorkbenchTests
         DateTime now = DateTime.Now;
         try
         {
+            // Arrange: seed 1 BLE row then mark the file ReadOnly
             using (var storage = new DataStorage(tempDb))
             {
                 await storage.BLEDataSet.AddAsync(new BleAdvertisement
@@ -717,6 +802,7 @@ public class EnOceanWorkbenchTests
 
             File.SetAttributes(tempDb, File.GetAttributes(tempDb) | FileAttributes.ReadOnly);
 
+            // Act & Assert
             using var repo = new SqliteBleDataRepository(tempDb, coreServiceClient: null);
             int maxId = await repo.GetMaxAdvertisementIdAsync();
             Assert.AreEqual(1, maxId);
@@ -742,6 +828,10 @@ public class EnOceanWorkbenchTests
         }
     }
 
+    /// <summary>
+    /// Verifies that when a read-only WAL database fails over the CoreService pipe with SQLite Error 8,
+    /// <see cref="SqliteBleDataRepository"/> falls back to SQLite's <c>Immutable=1</c> read mode.
+    /// </summary>
     [TestMethod]
     public async Task SqliteBleRepository_FallsBackToImmutableRead_WhenPipeFailsOnReadOnlyWalDb()
     {
@@ -749,6 +839,7 @@ public class EnOceanWorkbenchTests
         DateTime now = DateTime.Now;
         try
         {
+            // Arrange: seed a BLE advertisement row then lock the database file as ReadOnly
             using (var storage = new DataStorage(tempDb))
             {
                 await storage.BLEDataSet.AddAsync(new BleAdvertisement
@@ -765,6 +856,7 @@ public class EnOceanWorkbenchTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             File.SetAttributes(tempDb, File.GetAttributes(tempDb) | FileAttributes.ReadOnly);
 
+            // Simulate a CoreService pipe returning SQLite Error 8
             var fakeClient = new FakeCoreServiceClient
             {
                 IsConnectedState = true,
@@ -772,6 +864,7 @@ public class EnOceanWorkbenchTests
                     new InvalidOperationException("SQLite Error 8: 'attempt to write a readonly database'."))
             };
 
+            // Act & Assert: repository recovers via immutable read and returns the stored row
             using var repo = new SqliteBleDataRepository(tempDb, fakeClient);
             int maxId = await repo.GetMaxAdvertisementIdAsync();
             IReadOnlyList<BleAdvertisementProjection> rows = await repo.GetAdvertisementsAsync(null, null, null, maxId);
@@ -799,6 +892,10 @@ public class EnOceanWorkbenchTests
         }
     }
 
+    /// <summary>
+    /// Verifies that <see cref="MainViewModel"/> connects the CoreService pipe immediately on initialization
+    /// without blocking on failed SQLite history, and catches up historical BLE rows once connected.
+    /// </summary>
     [TestMethod]
     public async Task MainViewModel_RecoversBleViaCoreServicePipeOnConnect_AndConnectsPipeWithoutWaitingForHistory()
     {
@@ -806,6 +903,7 @@ public class EnOceanWorkbenchTests
         DateTime now = DateTime.Now;
 
         // Fake client starts disconnected, then connects when ConnectAsync is called (without waiting for SQLite history!)
+        // TaskCompletionSource acts as a one-shot async signal awaited by the test
         var connectTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var fakeClient = new FakeCoreServiceClient
         {
@@ -851,15 +949,21 @@ public class EnOceanWorkbenchTests
         while (mainVm.TelegramInspector.TotalCount == 0 && DateTime.UtcNow < deadline)
             await Task.Delay(25);
 
+        // Assert: pipe connected, all 3 decoded fields from STM550B populated, and sync error cleared
         Assert.IsTrue(fakeClient.IsConnected);
         Assert.AreEqual(3, mainVm.TelegramInspector.TotalCount);
         Assert.AreEqual(1, mainVm.Sensors.Count);
         Assert.IsFalse(mainVm.SyncIndicatorText.StartsWith("Sync error", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// Ensures that if initial historical storage loading fails, incoming live BLE advertisements
+    /// still decode and render on screen with a <c>"Live only"</c> status indicator.
+    /// </summary>
     [TestMethod]
     public async Task MainViewModel_LiveBlePacketsStillRenderWhenStorageLoadFails()
     {
+        // Arrange: invalid DB path + disconnected pipe causes initial load to fail
         string invalidDbPath = Path.GetTempPath();
         var fakeClient = new FakeCoreServiceClient { IsConnectedState = false };
 
@@ -898,15 +1002,21 @@ public class EnOceanWorkbenchTests
         while (mainVm.Chart.ChartItemsTemperature.Count == 0 && DateTime.UtcNow < deadline)
             await Task.Delay(25);
 
+        // Assert: live sensor, temperature chart point, and 3 telegram rows all appear under "Live only" mode
         Assert.AreEqual(1, mainVm.Sensors.Count);
         Assert.AreEqual(1, mainVm.Chart.ChartItemsTemperature.Count);
         Assert.AreEqual(3, mainVm.TelegramInspector.TotalCount);
         Assert.IsTrue(mainVm.SyncIndicatorText.StartsWith("Live only", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Verifies that receiving a live BLE packet before storage connects does not prevent historical
+    /// rows from loading afterward—even on <see cref="DataRange.All"/>—and deduplicates overlapping IDs.
+    /// </summary>
     [TestMethod]
     public async Task MainViewModel_LoadsHistoricalBleAfterLivePacketArrivedFirst_EvenOnAllRange()
     {
+        // Arrange: two stored rows (Id=50 from 2 days ago, Id=200 from now)
         string invalidDbPath = Path.GetTempPath();
         DateTime now = DateTime.Now;
         var storedRows = new[]
@@ -970,6 +1080,7 @@ public class EnOceanWorkbenchTests
         while (mainVm.Sensors.Count < 2 && DateTime.UtcNow < historyDeadline)
             await Task.Delay(25);
 
+        // Assert: both sensors loaded, Id=200 was NOT duplicated, and sync status is healthy
         Assert.AreEqual(2, mainVm.Sensors.Count);
         Assert.AreEqual(2, mainVm.Chart.ChartItemsTemperature.Count, "Historical load + live packet (Id=200) must not duplicate");
         Assert.AreEqual(6, mainVm.TelegramInspector.TotalCount);
@@ -977,9 +1088,14 @@ public class EnOceanWorkbenchTests
         Assert.IsFalse(mainVm.SyncIndicatorText.StartsWith("Sync error", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Fuzz/edge-case test confirming <see cref="Stm550bTelegramDecoder"/> never throws on truncated
+    /// sensor descriptors, all-zero commissioning frames, or empty sizeCode-3 descriptors.
+    /// </summary>
     [TestMethod]
     public void Stm550bDecoder_DoesNotThrowOnShortDescriptorBytesOrNonStm550bPackets()
     {
+        // Arrange: 3 malformed/non-standard payloads + 1 valid STM550B advertisement
         var decoder = new Stm550bTelegramDecoder();
         DateTime now = DateTime.Now;
 
@@ -1003,6 +1119,7 @@ public class EnOceanWorkbenchTests
         ];
         byte[] validStm550b = Convert.FromHexString("01000000409808AABBCCDD");
 
+        // Act
         DecodedSensorBatch batch = decoder.Decode(new[]
         {
             new BleAdvertisementProjection(1, now.AddSeconds(-3), "E5:00:10:00:0A:79", -60, shortDescriptors),
@@ -1011,20 +1128,33 @@ public class EnOceanWorkbenchTests
             new BleAdvertisementProjection(4, now, "E5:00:15:00:26:78", -52, validStm550b)
         });
 
+        // Assert: valid packet produces 1 temperature point and truncated packet records diagnostic text
         Assert.AreEqual(1, batch.Temperatures.Count);
         Assert.AreEqual(2, batch.Sensors.Count);
         Assert.IsTrue(batch.Telegrams.Any(t => t.Property == "TEMPERATURE" && t.Value.Contains("Invalid data length", StringComparison.Ordinal)));
     }
 
+    /// <summary>
+    /// Helper that builds a valid EnOcean ESP3 Radio ERP1 packet with RORG, payload, 4-byte sender ID,
+    /// status byte, and 7-byte optional telemetry block containing RSSI.
+    /// </summary>
+    /// <param name="rorg">EnOcean Radio Organization byte (e.g., <c>0xA5</c> for 4BS, <c>0xF6</c> for RPS).</param>
+    /// <param name="payload">Sensor data bytes.</param>
+    /// <param name="senderHex">8-character hex sender ID (e.g., <c>"0512AA01"</c>).</param>
+    /// <param name="status">Telegram status byte (default <c>0x00</c>).</param>
+    /// <param name="rssiDbm">Signal strength in dBm (stored negated in ESP3 optional data).</param>
+    /// <returns>A constructed <see cref="Esp3Packet"/> ready to convert via <c>ToBytes()</c>.</returns>
     private static Esp3Packet BuildErp1Packet(byte rorg, byte[] payload, string senderHex, byte status = 0x00, int rssiDbm = -60)
     {
         byte[] sender = Convert.FromHexString(senderHex);
+        // Layout: [RORG (1)] + [payload (N)] + [SenderID (4)] + [Status (1)]
         byte[] data = new byte[1 + payload.Length + 4 + 1];
         data[0] = rorg;
         Buffer.BlockCopy(payload, 0, data, 1, payload.Length);
         Buffer.BlockCopy(sender, 0, data, 1 + payload.Length, 4);
         data[^1] = status;
 
+        // OptionalData: [SubTelNum=1, DestId=FFFFFFFF, dBm=-rssi, SecurityLevel=0]
         byte[] optional = [0x01, 0xFF, 0xFF, 0xFF, 0xFF, (byte)Math.Clamp(-rssiDbm, 0, 255), 0x00];
         return new Esp3Packet
         {
@@ -1034,8 +1164,15 @@ public class EnOceanWorkbenchTests
         };
     }
 
+    /// <summary>
+    /// Test fake implementing <see cref="IDispatcherService"/> by running actions synchronously
+    /// on the calling thread instead of posting to a WPF UI Dispatcher.
+    /// </summary>
     private sealed class ImmediateDispatcherService : IDispatcherService
     {
+        /// <summary>Executes <paramref name="action"/> immediately and returns a completed task.</summary>
+        /// <param name="action">Delegate to run.</param>
+        /// <param name="cancellationToken">Unused cancellation token.</param>
         public Task InvokeAsync(Action action, CancellationToken cancellationToken = default)
         {
             action();
@@ -1043,70 +1180,124 @@ public class EnOceanWorkbenchTests
         }
     }
 
+    /// <summary>
+    /// Test fake implementing <see cref="IPeriodicTimerService"/> so unit tests can fire timer ticks
+    /// deterministically on demand via <see cref="TriggerAsync"/> instead of waiting on wall-clock time.
+    /// </summary>
     private sealed class ManualTimerService : IPeriodicTimerService
     {
+        /// <summary>Stored callback registered by the ViewModel under test.</summary>
         private Func<CancellationToken, Task>? _callback;
 
+        /// <summary>Saves the callback without starting any real background timer.</summary>
         public void Start(TimeSpan interval, Func<CancellationToken, Task> callback) => _callback = callback;
+        /// <summary>Clears the stored callback.</summary>
         public void Stop() => _callback = null;
+        /// <summary>Clears the stored callback on disposal.</summary>
         public void Dispose() => _callback = null;
 
+        /// <summary>Manually invokes one timer tick so tests can assert state right after a flush.</summary>
         public Task TriggerAsync() => _callback is null ? Task.CompletedTask : _callback(CancellationToken.None);
     }
 
+    /// <summary>
+    /// In-memory fake implementation of <see cref="ICoreServiceClient"/> replacing the named-pipe IPC
+    /// client so tests can simulate packet arrival, BLE batches, pipe queries, and connect/disconnect events.
+    /// </summary>
     private sealed class FakeCoreServiceClient : ICoreServiceClient
     {
+        /// <summary>Backing state controlling what <see cref="IsConnected"/> reports.</summary>
         public bool IsConnectedState { get; set; } = true;
+        /// <summary>Gets whether the fake client currently reports as connected.</summary>
         public bool IsConnected => IsConnectedState;
+        /// <summary>Optional hook invoked when <see cref="ConnectAsync"/> is called.</summary>
         public Func<Task>? OnConnectAsync { get; set; }
+        /// <summary>Optional handler supplying fake stored BLE rows for <see cref="GetStoredBleDataAsync"/>.</summary>
         public Func<StoredBleQueryDto, Task<IReadOnlyList<BleAdvertisementDto>>>? StoredBleHandler { get; set; }
 
+        /// <summary>Raised when <see cref="EmitPacket"/> simulates an incoming RX ESP3 packet.</summary>
         public event Action<Esp3PacketDto>? Esp3PacketReceived;
+        /// <summary>Raised when <see cref="EmitSentPacket"/> simulates an outgoing TX ESP3 packet.</summary>
         public event Action<Esp3PacketDto>? Esp3PacketSent;
+        /// <summary>Unused event required by <see cref="ICoreServiceClient"/>.</summary>
         public event Action<RawUartDataDto>? RawDataReceived;
+        /// <summary>Unused event required by <see cref="ICoreServiceClient"/>.</summary>
         public event Action<DongleInfoDto>? DeviceConnected;
+        /// <summary>Unused event required by <see cref="ICoreServiceClient"/>.</summary>
         public event Action<string>? DeviceDisconnected;
+        /// <summary>Unused event required by <see cref="ICoreServiceClient"/>.</summary>
         public event Action<DongleInfoDto>? DeviceStatusChanged;
+        /// <summary>Unused event required by <see cref="ICoreServiceClient"/>.</summary>
         public event Action<string, string>? DeviceError;
+        /// <summary>Unused event required by <see cref="ICoreServiceClient"/>.</summary>
         public event Action<AndroidSyncStatusDto>? AndroidSyncUpdated;
+        /// <summary>Unused event required by <see cref="ICoreServiceClient"/>.</summary>
         public event Action<ProtocolProfileInfoDto>? ProtocolChanged;
+        /// <summary>Raised when <see cref="EmitBleBatch"/> simulates a live BLE advertisement batch.</summary>
         public event Action<IReadOnlyList<BleAdvertisementDto>>? BleAdvertisementsReceived;
+        /// <summary>Unused event required by <see cref="ICoreServiceClient"/>.</summary>
         public event Action? Disconnected;
 
+        /// <summary>Simulates receiving an ESP3 packet from CoreService.</summary>
         public void EmitPacket(Esp3PacketDto dto) => Esp3PacketReceived?.Invoke(dto);
+        /// <summary>Simulates CoreService reporting a transmitted (TX) ESP3 packet.</summary>
         public void EmitSentPacket(Esp3PacketDto dto) => Esp3PacketSent?.Invoke(dto);
+        /// <summary>Simulates receiving a live batch of BLE advertisements.</summary>
         public void EmitBleBatch(IReadOnlyList<BleAdvertisementDto> batch) => BleAdvertisementsReceived?.Invoke(batch);
 
+        /// <summary>Simulates connecting to CoreService and runs <see cref="OnConnectAsync"/> if configured.</summary>
         public async Task ConnectAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
         {
             IsConnectedState = true;
             if (OnConnectAsync is not null)
                 await OnConnectAsync().ConfigureAwait(false);
         }
+        /// <summary>Always returns <c>true</c> for ping checks.</summary>
         public Task<bool> PingAsync(CancellationToken cancellationToken = default) => Task.FromResult(true);
+        /// <summary>Returns an empty default <see cref="CoreServiceStatusDto"/>.</summary>
         public Task<CoreServiceStatusDto> GetStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(new CoreServiceStatusDto());
+        /// <summary>Returns an empty list of devices.</summary>
         public Task<IReadOnlyList<DongleInfoDto>> GetDevicesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<DongleInfoDto>>(Array.Empty<DongleInfoDto>());
+        /// <summary>Returns an empty list of scanned devices.</summary>
         public Task<IReadOnlyList<DongleInfoDto>> ScanDevicesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<DongleInfoDto>>(Array.Empty<DongleInfoDto>());
+        /// <summary>Returns a stub <see cref="DongleInfoDto"/> for the requested serial number.</summary>
         public Task<DongleInfoDto> ConnectDeviceAsync(string serialNumber, CancellationToken cancellationToken = default) => Task.FromResult(new DongleInfoDto { SerialNumber = serialNumber });
+        /// <summary>No-op stub returning a completed task.</summary>
         public Task DisconnectDeviceAsync(string serialNumber, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        /// <summary>No-op stub returning a completed task.</summary>
         public Task StartDeviceAsync(string serialNumber, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        /// <summary>No-op stub returning a completed task.</summary>
         public Task StopDeviceAsync(string serialNumber, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        /// <summary>No-op stub returning a completed task.</summary>
         public Task SubscribeAsync(string[]? serialNumbers = null, bool includeRawBytes = false, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        /// <summary>No-op stub returning a completed task.</summary>
         public Task UnsubscribeAsync(string[]? serialNumbers = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        /// <summary>No-op stub returning <c>null</c>.</summary>
         public Task<Esp3PacketDto?> SendEsp3Async(SendEsp3RequestDto request, CancellationToken cancellationToken = default) => Task.FromResult<Esp3PacketDto?>(null);
+        /// <summary>No-op stub returning <c>null</c>.</summary>
         public Task<Esp3PacketDto?> SendCommonCommandAsync(CommonCommandRequestDto request, CancellationToken cancellationToken = default) => Task.FromResult<Esp3PacketDto?>(null);
+        /// <summary>No-op stub returning <c>null</c>.</summary>
         public Task<Esp3PacketDto?> SendRadioErp1Async(RadioErp1RequestDto request, CancellationToken cancellationToken = default) => Task.FromResult<Esp3PacketDto?>(null);
+        /// <summary>No-op stub returning <c>null</c>.</summary>
         public Task<Esp3PacketDto?> SendRadioErp2Async(RadioErp2RequestDto request, CancellationToken cancellationToken = default) => Task.FromResult<Esp3PacketDto?>(null);
+        /// <summary>No-op stub returning <c>null</c>.</summary>
         public Task<Esp3PacketDto?> SendProtocolCommandAsync(ProtocolCommandRequestDto request, CancellationToken cancellationToken = default) => Task.FromResult<Esp3PacketDto?>(null);
+        /// <summary>Returns an empty <see cref="ProtocolProfileInfoDto"/>.</summary>
         public Task<ProtocolProfileInfoDto> GetActiveProtocolAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ProtocolProfileInfoDto());
+        /// <summary>Returns an empty list of protocol profiles.</summary>
         public Task<IReadOnlyList<ProtocolProfileInfoDto>> ListProtocolsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ProtocolProfileInfoDto>>(Array.Empty<ProtocolProfileInfoDto>());
+        /// <summary>Returns an empty <see cref="ProtocolProfileInfoDto"/>.</summary>
         public Task<ProtocolProfileInfoDto> LoadProtocolAsync(LoadProtocolRequestDto request, CancellationToken cancellationToken = default) => Task.FromResult(new ProtocolProfileInfoDto());
+        /// <summary>Returns an empty list of stored UART records.</summary>
         public Task<IReadOnlyList<StoredUartRecordDto>> GetStoredUartDataAsync(StoredUartQueryDto? query = null, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<StoredUartRecordDto>>(Array.Empty<StoredUartRecordDto>());
+        /// <summary>Delegates to <see cref="StoredBleHandler"/> if set, or returns an empty array.</summary>
         public Task<IReadOnlyList<BleAdvertisementDto>> GetStoredBleDataAsync(StoredBleQueryDto? query = null, CancellationToken cancellationToken = default) =>
             StoredBleHandler is not null
                 ? StoredBleHandler(query ?? new StoredBleQueryDto())
                 : Task.FromResult<IReadOnlyList<BleAdvertisementDto>>(Array.Empty<BleAdvertisementDto>());
+        /// <summary>Returns a default <see cref="AndroidSyncStatusDto"/>.</summary>
         public Task<AndroidSyncStatusDto> GetSyncStatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(new AndroidSyncStatusDto());
+        /// <summary>No-op disposal for the in-memory fake client.</summary>
         public void Dispose() { }
     }
 }

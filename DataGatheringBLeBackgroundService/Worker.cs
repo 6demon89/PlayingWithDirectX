@@ -1,27 +1,20 @@
 // ============================================================================
 // File: DataGatheringBLeBackgroundService/Worker.cs
-// Purpose: Defines the main BackgroundService worker that starts BLE and UART
-//          hardware observation at startup and answers in-process queries for
-//          stored BLE advertisements.
-// Connections: Registered via AddHostedService<Worker>() in Program.cs; coordinates
-//              BLEObservingService, UARTObserver, PipeComService, and DataStorage.
+// Purpose: Defines the Worker BackgroundService class, which acts like the
+//          plant manager starting BLE and UART hardware scanners on startup and
+//          answering in-process RequestBLEDataMessage queries from SQLite.
+// Solution Role: Registered via AddHostedService&lt;Worker&gt;() in Program.cs;
+//                coordinates BLEObservingService, UARTObserver, PipeComService,
+//                and DataStorage.
+// C# Keywords: using, namespace, public, class, inheritance (: BackgroundService),
+//              readonly, private, protected, override, async, Task, await, var.
 // ============================================================================
 
 using CommunityToolkit.Mvvm.Messaging;
-using CommunityToolkit.Mvvm.Messaging.Messages;
 using DataGathering.DataContext;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataGatheringBLeBackgroundService;
-
-/// <summary>
-/// Asynchronous request message sent via <see cref="WeakReferenceMessenger"/> to fetch
-/// a <c>List&lt;BleAdvertisement&gt;</c> (generic list of stored BLE packets) from <see cref="Worker"/>.
-/// </summary>
-public class RequestBLEDataMessage : AsyncRequestMessage<List<BleAdvertisement>>
-{
-
-}
 
 /// <summary>
 /// Long-running background service managed by the .NET Generic Host.

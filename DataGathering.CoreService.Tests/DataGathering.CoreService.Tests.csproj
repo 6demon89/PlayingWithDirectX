@@ -27,7 +27,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\UARTLib.Tests\FakeEnOceanProfile.cs" Link="FakeEnOceanProfile.cs" />
     <Compile Include="..\UARTLib.Tests\FakeEnOceanFtdiDevice.cs" Link="FakeEnOceanFtdiDevice.cs" />
+    <Compile Include="..\UARTLib.Tests\FakeFtdiDeviceEnumerator.cs" Link="FakeFtdiDeviceEnumerator.cs" />
+    <Compile Include="..\UARTLib.Tests\FakeFtdiBus.cs" Link="FakeFtdiBus.cs" />
+    <Compile Include="..\UARTLib.Tests\FakeAtFtdiDevice.cs" Link="FakeAtFtdiDevice.cs" />
   </ItemGroup>
 
 </Project>

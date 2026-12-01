@@ -1,10 +1,20 @@
+<!--
+  App.xaml: Application-wide XAML entry point for the DataGathering.Charts.Demo WPF app.
+  It declares the top-level Application object, links it to its C# code-behind (App.xaml.cs),
+  sets the initial dark theme, and loads shared visual styles and color brushes so every window
+  and control in the app can use them.
+-->
 <Application x:Class="DataGathering.Charts.Demo.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ThemeMode="Dark">
+    <!-- Application.Resources holds styles, brushes, and templates shared across the entire app -->
     <Application.Resources>
+        <!-- ResourceDictionary is a key-value lookup table for XAML resources -->
         <ResourceDictionary>
+            <!-- MergedDictionaries imports external XAML resource files into this app dictionary -->
             <ResourceDictionary.MergedDictionaries>
+                <!-- Load custom colors, card styles, button styles, and tab styles from Styles/DemoStyles.xaml -->
                 <ResourceDictionary Source="Styles/DemoStyles.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>

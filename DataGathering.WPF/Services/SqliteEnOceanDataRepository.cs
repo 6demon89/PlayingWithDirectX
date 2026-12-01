@@ -1,3 +1,15 @@
+// =============================================================================
+// File: SqliteEnOceanDataRepository.cs
+// Layer: WPF Services (SQLite EnOcean Telemetry & Sender Config Repository)
+// Purpose:
+//   Implements IEnOceanDataRepository against two SQLite databases:
+//   1. Telemetry DB (read-only): queries raw UART byte chunks recorded by the
+//      background service from FTDI EnOcean dongles (`UartDatas` + `FTDIDevices`).
+//   2. Config DB (read/write): persists user-assigned sender aliases, EEP
+//      profile overrides, and chart selection checkboxes (`EnOceanSenderConfigs`),
+//      enforcing 1-to-1 alias uniqueness via SQLite UNIQUE partial indexes.
+// =============================================================================
+
 using System.Globalization;
 using System.IO;
 using DataGathering.DataContext;
@@ -6,24 +18,57 @@ using Microsoft.Data.Sqlite;
 
 namespace DataGathering.WPF.Services;
 
+/// <summary>
+/// SQLite implementation of <see cref="IEnOceanDataRepository"/> separating read-only telemetry queries
+/// from read-write per-user sender configuration storage.
+/// </summary>
 public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
 {
+    /// <summary>Path to the shared telemetry SQLite database (<c>products.db</c>).</summary>
     private readonly string _telemetryDatabasePath;
+
+    /// <summary>Standard read-only connection string for querying <c>UartDatas</c>.</summary>
     private readonly string _telemetryConnectionString;
+
+    /// <summary>Fallback <c>immutable=1</c> read-only connection string if the telemetry DB is locked.</summary>
     private readonly string _immutableTelemetryConnectionString;
+
+    /// <summary>Path to the writable sender configuration SQLite database (<c>enocean-config.db</c>).</summary>
     private readonly string _configDatabasePath;
+
+    /// <summary>Writable connection string for <c>EnOceanSenderConfigs</c>.</summary>
     private readonly string _configConnectionString;
+
+    /// <summary>Async semaphore serializing repository operations across background tasks.</summary>
     private readonly SemaphoreSlim _dbLock = new(1, 1);
+
+    /// <summary>Atomic flag (<c>0</c> or <c>1</c>) indicating whether the config DB schema has been initialized.</summary>
     private int _configSchemaEnsured;
+
+    /// <summary>Atomic disposal flag (<c>0</c> = active, <c>1</c> = disposed).</summary>
     private int _disposed;
 
+    /// <summary>Gets the file path to the primary SQLite telemetry database.</summary>
     public string DatabasePath => _telemetryDatabasePath;
+
+    /// <summary>Gets the file path to the writable EnOcean sender configuration database.</summary>
     public string ConfigDatabasePath => _configDatabasePath;
 
+    /// <summary>
+    /// Initializes a new <see cref="SqliteEnOceanDataRepository"/> with optional custom telemetry and config database paths.
+    /// </summary>
+    /// <param name="databasePath">
+    /// Optional custom telemetry SQLite file path. When <c>null</c>, defaults to <c>%ProgramData%\DataGathering\products.db</c>.
+    /// </param>
+    /// <param name="configDatabasePath">
+    /// Optional custom config SQLite file path. When <c>null</c>, defaults to <c>%LocalAppData%\DataGathering\enocean-config.db</c>
+    /// (or shares <paramref name="databasePath"/> if an explicit test database path was provided).
+    /// </param>
     public SqliteEnOceanDataRepository(string? databasePath = null, string? configDatabasePath = null)
     {
         if (!string.IsNullOrWhiteSpace(databasePath))
         {
+            // Explicit telemetry path (commonly used in tests): reuse the same DB for config unless overridden.
             _telemetryDatabasePath = databasePath;
             _configDatabasePath = !string.IsNullOrWhiteSpace(configDatabasePath)
                 ? configDatabasePath
@@ -31,6 +76,8 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         }
         else
         {
+            // Production default: telemetry lives in ProgramData (written by Windows Service),
+            // while user-specific UI config lives in LocalApplicationData so non-admin users can always save aliases.
             string commonData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
             _telemetryDatabasePath = Path.Combine(commonData, "DataGathering", "products.db");
 
@@ -47,6 +94,11 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         _configConnectionString = $"Data Source={_configDatabasePath};Default Timeout=5;Pooling=True";
     }
 
+    /// <summary>
+    /// Builds a URI connection string with <c>immutable=1</c> for lock-free fallback reads on the telemetry DB.
+    /// </summary>
+    /// <param name="databasePath">Path to the SQLite database file.</param>
+    /// <returns>An immutable read-only SQLite connection string.</returns>
     private static string BuildImmutableReadOnlyConnectionString(string databasePath)
     {
         if (string.IsNullOrWhiteSpace(databasePath))
@@ -54,6 +106,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
 
         try
         {
+            // Convert filesystem path to file:// URI required by SQLite's immutable=1 query parameter.
             string fullPath = Path.GetFullPath(databasePath);
             string fileUri = new Uri(fullPath).AbsoluteUri;
             return $"Data Source={fileUri}?immutable=1;Mode=ReadOnly;Default Timeout=5;Pooling=False";
@@ -64,15 +117,22 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         }
     }
 
+    /// <summary>
+    /// Ensures the <c>EnOceanSenderConfigs</c> table and unique indexes exist, and migrates any legacy configs
+    /// from the ProgramData database on first run.
+    /// </summary>
     private void EnsureConfigSchemaInitialized()
     {
+        // Fast-path skip once initialized.
         if (Volatile.Read(ref _configSchemaEnsured) != 0)
             return;
 
+        // Ensure the parent folder for the config database exists.
         string? directory = Path.GetDirectoryName(_configDatabasePath);
         if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
             Directory.CreateDirectory(directory);
 
+        // If config and telemetry share a single DB file (e.g., in tests), let EF Core DataStorage create the schema.
         if (string.Equals(_configDatabasePath, _telemetryDatabasePath, StringComparison.OrdinalIgnoreCase))
         {
             using var storage = new DataStorage(_configDatabasePath);
@@ -80,11 +140,14 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             return;
         }
 
+        // Otherwise create the standalone config table and unique indexes using raw DDL SQL.
         using (var connection = new SqliteConnection(_configConnectionString))
         {
             connection.Open();
             using (var cmd = connection.CreateCommand())
             {
+                // Multi-line C# raw string literal (""" ... """) enables WAL mode, creates the table,
+                // and enforces case-insensitive uniqueness on SenderId and non-empty Alias values.
                 cmd.CommandText = """
                     PRAGMA journal_mode=WAL;
                     PRAGMA synchronous=NORMAL;
@@ -108,6 +171,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 cmd.ExecuteNonQuery();
             }
 
+            // If the new per-user config table is empty and a legacy ProgramData DB exists, migrate old aliases once.
             if (File.Exists(_telemetryDatabasePath))
             {
                 using var countCmd = connection.CreateCommand();
@@ -121,6 +185,11 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         Volatile.Write(ref _configSchemaEnsured, 1);
     }
 
+    /// <summary>
+    /// Best-effort one-time copy of legacy <c>EnOceanSenderConfigs</c> rows from the shared ProgramData DB
+    /// into the per-user <c>enocean-config.db</c>.
+    /// </summary>
+    /// <param name="targetConfigConnection">Already-open writable connection to the target config database.</param>
     private void TryMigrateLegacySenderConfigs(SqliteConnection targetConfigConnection)
     {
         try
@@ -128,6 +197,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             using var legacyConn = new SqliteConnection(_telemetryConnectionString);
             legacyConn.Open();
 
+            // Check SQLite's sqlite_master catalog to see if the legacy table even exists.
             using var existsCmd = legacyConn.CreateCommand();
             existsCmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='EnOceanSenderConfigs' LIMIT 1;";
             if (existsCmd.ExecuteScalar() is null)
@@ -140,6 +210,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 ORDER BY Id ASC;
                 """;
 
+            // Wrap all migrated inserts in a single SQLite transaction for speed and atomicity.
             using var tx = targetConfigConnection.BeginTransaction();
             using var insertCmd = targetConfigConnection.CreateCommand();
             insertCmd.Transaction = tx;
@@ -150,6 +221,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                     (@senderId, @alias, @eep, @selected, @notes, @created, @updated);
                 """;
 
+            // Pre-create reusable parameterized SqliteParameter objects to update values inside the loop cleanly.
             var pSender = insertCmd.Parameters.Add("@senderId", SqliteType.Text);
             var pAlias = insertCmd.Parameters.Add("@alias", SqliteType.Text);
             var pEep = insertCmd.Parameters.Add("@eep", SqliteType.Text);
@@ -162,6 +234,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             using var reader = readCmd.ExecuteReader();
             while (reader.Read())
             {
+                // Normalize sender ID and skip invalid/blank rows.
                 string senderId = EnOceanIdNormalizer.Normalize(reader.IsDBNull(0) ? string.Empty : reader.GetString(0));
                 if (string.IsNullOrEmpty(senderId))
                     continue;
@@ -173,6 +246,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 string created = reader.IsDBNull(5) ? nowIso : reader.GetString(5);
                 string updated = reader.IsDBNull(6) ? nowIso : reader.GetString(6);
 
+                // DBNull.Value represents SQL NULL for nullable columns.
                 pSender.Value = senderId;
                 pAlias.Value = (object?)alias ?? DBNull.Value;
                 pEep.Value = (object?)eep ?? DBNull.Value;
@@ -183,6 +257,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 insertCmd.ExecuteNonQuery();
             }
 
+            // Commit the migration transaction.
             tx.Commit();
         }
         catch
@@ -191,6 +266,9 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         }
     }
 
+    /// <summary>
+    /// Opens the writable config database connection after ensuring schema initialization.
+    /// </summary>
     private async Task<SqliteConnection> OpenConfigConnectionAsync(CancellationToken cancellationToken)
     {
         EnsureConfigSchemaInitialized();
@@ -202,6 +280,9 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         return connection;
     }
 
+    /// <summary>
+    /// Opens a standard read-only connection to the EnOcean telemetry database.
+    /// </summary>
     private async Task<SqliteConnection> OpenTelemetryConnectionAsync(CancellationToken cancellationToken)
     {
         var connection = new SqliteConnection(_telemetryConnectionString);
@@ -212,6 +293,9 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         return connection;
     }
 
+    /// <summary>
+    /// Opens an <c>immutable=1</c> snapshot connection to the telemetry database when standard read-only fails.
+    /// </summary>
     private async Task<SqliteConnection> OpenImmutableTelemetryConnectionAsync(CancellationToken cancellationToken)
     {
         var connection = new SqliteConnection(_immutableTelemetryConnectionString);
@@ -222,11 +306,17 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         return connection;
     }
 
+    /// <summary>
+    /// Loads all saved EnOcean sender configuration records ordered by insertion ID.
+    /// </summary>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    /// <returns>List of <see cref="EnOceanSenderConfigRecord"/> items.</returns>
     public async Task<IReadOnlyList<EnOceanSenderConfigRecord>> GetAllSenderConfigsAsync(
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
+        // Lock repository access to prevent concurrent connection/migration races.
         await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -242,6 +332,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
 
             var results = new List<EnOceanSenderConfigRecord>();
             await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            // Stream each config row from SQLite into an immutable EnOceanSenderConfigRecord.
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 string senderId = EnOceanIdNormalizer.Normalize(reader.IsDBNull(0) ? string.Empty : reader.GetString(0));
@@ -250,6 +341,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
 
                 string? alias = reader.IsDBNull(1) ? null : EnOceanIdNormalizer.NormalizeAlias(reader.GetString(1));
                 string? eep = reader.IsDBNull(2) ? null : reader.GetString(2);
+                // Default IsSelected to true if null; otherwise non-zero integer means selected.
                 bool isSelected = reader.IsDBNull(3) || reader.GetInt32(3) != 0;
                 string? notes = reader.IsDBNull(4) ? null : reader.GetString(4);
                 DateTime updatedAtUtc = reader.IsDBNull(5) ? DateTime.UtcNow : ReadUtcDateTime(reader, 5);
@@ -265,6 +357,12 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         }
     }
 
+    /// <summary>
+    /// Inserts or updates a sender configuration inside a transaction while validating 1-to-1 alias uniqueness.
+    /// </summary>
+    /// <param name="config">Sender configuration values to persist.</param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    /// <returns>A <see cref="SenderAliasSaveResult"/> reporting success or an alias conflict message.</returns>
     public async Task<SenderAliasSaveResult> UpsertSenderConfigAsync(
         EnOceanSenderConfigRecord config,
         CancellationToken cancellationToken = default)
@@ -272,6 +370,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         ArgumentNullException.ThrowIfNull(config);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
+        // Normalize sender ID, alias, EEP profile ID, and notes before opening the transaction.
         string normalizedSenderId = EnOceanIdNormalizer.Normalize(config.SenderId);
         if (string.IsNullOrEmpty(normalizedSenderId))
             return new SenderAliasSaveResult(false, "Sender ID cannot be empty.");
@@ -281,6 +380,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             ? null
             : config.EepProfileId.Trim().ToUpperInvariant();
         string? normalizedNotes = string.IsNullOrWhiteSpace(config.Notes) ? null : config.Notes.Trim();
+        // Round-trip ISO-8601 UTC timestamp format ("O").
         string nowIso = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 
         await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -291,6 +391,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             await using var connection = await OpenConfigConnectionAsync(cancellationToken).ConfigureAwait(false);
             await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
+            // Step 1: If a non-empty alias was supplied, verify no OTHER sender already owns that alias (1-to-1 rule).
             if (!string.IsNullOrEmpty(normalizedAlias))
             {
                 await using var conflictCmd = connection.CreateCommand();
@@ -309,6 +410,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 object? conflictObj = await conflictCmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
                 if (conflictObj is string conflictSender && !string.IsNullOrWhiteSpace(conflictSender))
                 {
+                    // Conflict found: roll back transaction and return a user-friendly error naming the conflicting sender.
                     await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
                     string conflictNormalized = EnOceanIdNormalizer.Normalize(conflictSender);
                     return new SenderAliasSaveResult(
@@ -318,6 +420,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 }
             }
 
+            // Step 2: Check whether a config row already exists for this SenderId.
             await using var findCmd = connection.CreateCommand();
             findCmd.Transaction = tx;
             findCmd.CommandText = "SELECT Id FROM EnOceanSenderConfigs WHERE LOWER(SenderId) = LOWER(@senderId) LIMIT 1;";
@@ -326,6 +429,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
 
             if (existingIdObj is not null and not DBNull)
             {
+                // Existing row found: update all mutable fields in place.
                 await using var updateCmd = connection.CreateCommand();
                 updateCmd.Transaction = tx;
                 updateCmd.CommandText = """
@@ -349,6 +453,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             }
             else
             {
+                // No existing row for this SenderId: insert a brand-new configuration record.
                 await using var insertCmd = connection.CreateCommand();
                 insertCmd.Transaction = tx;
                 insertCmd.CommandText = """
@@ -367,11 +472,13 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 await insertCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            // Commit the insert/update transaction to disk.
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             return new SenderAliasSaveResult(true);
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
         {
+            // SQLite error code 19 = SQLITE_CONSTRAINT (e.g., race condition hit the UNIQUE Alias index).
             return new SenderAliasSaveResult(
                 false,
                 $"Alias '{normalizedAlias}' is already assigned to another sender (1-to-1 constraint).");
@@ -382,20 +489,34 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         }
     }
 
+    /// <summary>
+    /// Updates the selection checkbox state for a single EnOcean sender by delegating to <see cref="UpdateSenderSelectionsBatchAsync"/>.
+    /// </summary>
+    /// <param name="senderId">8-hex-digit EnOcean sender ID.</param>
+    /// <param name="isSelected">Whether the sender is selected for display.</param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    /// <returns>A <see cref="Task"/> representing the asynchronous update.</returns>
     public Task UpdateSenderSelectionAsync(
         string senderId,
         bool isSelected,
         CancellationToken cancellationToken = default)
     {
+        // Normalize the sender ID and skip blank IDs safely.
         string normalized = EnOceanIdNormalizer.Normalize(senderId);
         if (string.IsNullOrEmpty(normalized))
             return Task.CompletedTask;
 
+        // Reuse the batch implementation with a single-entry dictionary.
         return UpdateSenderSelectionsBatchAsync(
             new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [normalized] = isSelected },
             cancellationToken);
     }
 
+    /// <summary>
+    /// Saves multiple sender selection flags in a single atomic SQLite transaction (creating minimal rows for newly seen senders).
+    /// </summary>
+    /// <param name="selections">Dictionary mapping sender IDs to their desired selection states.</param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
     public async Task UpdateSenderSelectionsBatchAsync(
         IReadOnlyDictionary<string, bool> selections,
         CancellationToken cancellationToken = default)
@@ -415,6 +536,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             await using var connection = await OpenConfigConnectionAsync(cancellationToken).ConfigureAwait(false);
             await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
+            // Deconstruct each KeyValuePair into (rawId, isSelected) inside a single transaction.
             foreach (var (rawId, isSelected) in selections)
             {
                 string senderId = EnOceanIdNormalizer.Normalize(rawId);
@@ -429,6 +551,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
 
                 if (existingIdObj is not null and not DBNull)
                 {
+                    // Update only IsSelected and UpdatedAtUtc so existing Alias/EEP/Notes stay untouched.
                     await using var updateCmd = connection.CreateCommand();
                     updateCmd.Transaction = tx;
                     updateCmd.CommandText = """
@@ -443,6 +566,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 }
                 else
                 {
+                    // Sender had no config row yet: insert one with null Alias/EEP/Notes and the chosen IsSelected flag.
                     await using var insertCmd = connection.CreateCommand();
                     insertCmd.Transaction = tx;
                     insertCmd.CommandText = """
@@ -459,6 +583,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
                 }
             }
 
+            // Commit all selection updates together.
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -467,6 +592,15 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         }
     }
 
+    /// <summary>
+    /// Queries raw UART chunks from SQLite (<c>UartDatas</c>) in chronological order, falling back to
+    /// <c>immutable=1</c> mode if locked and returning an empty list if the database or table does not yet exist.
+    /// </summary>
+    /// <param name="startUtcInclusive">Optional inclusive UTC start timestamp.</param>
+    /// <param name="endUtcExclusive">Optional exclusive UTC end timestamp.</param>
+    /// <param name="maxRows">Row cap (clamped between 1 and 200,000).</param>
+    /// <param name="cancellationToken">Optional cancellation token.</param>
+    /// <returns>Chronologically ordered <see cref="StoredUartChunk"/> items.</returns>
     public async Task<IReadOnlyList<StoredUartChunk>> GetStoredUartChunksAsync(
         DateTime? startUtcInclusive,
         DateTime? endUtcExclusive,
@@ -474,9 +608,11 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        // If the shared telemetry DB hasn't been created yet, return an empty array immediately.
         if (!File.Exists(_telemetryDatabasePath))
             return Array.Empty<StoredUartChunk>();
 
+        // Clamp the limit so callers cannot accidentally request unbounded rows into memory.
         int clampedLimit = Math.Clamp(maxRows, 1, 200_000);
 
         await _dbLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -492,10 +628,12 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
             {
+                // SQLite error code 1 = SQLITE_ERROR (typically missing UartDatas table on a fresh DB): treat as empty.
                 return Array.Empty<StoredUartChunk>();
             }
             catch (SqliteException) when (File.Exists(_telemetryDatabasePath))
             {
+                // Locking/permission failure on standard read-only connection: retry using immutable=1 snapshot mode.
                 try
                 {
                     await using var immutableConn = await OpenImmutableTelemetryConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -514,6 +652,9 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         }
     }
 
+    /// <summary>
+    /// Executes the <c>UartDatas</c> LEFT JOIN <c>FTDIDevices</c> SQL query and returns chunks in chronological order.
+    /// </summary>
     private static async Task<List<StoredUartChunk>> QueryStoredUartChunksAsync(
         SqliteConnection connection,
         DateTime? startUtcInclusive,
@@ -523,6 +664,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
     {
         await using var cmd = connection.CreateCommand();
 
+        // Query the newest rows first (ORDER BY DESC LIMIT @limit) so capped queries always keep the most recent history.
         var sql = new System.Text.StringBuilder("""
             SELECT u.Id, COALESCE(f.SerialNumber, ''), u.RawData, u.RecievedAt
             FROM UartDatas u
@@ -547,6 +689,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         cmd.CommandText = sql.ToString();
 
         var results = new List<StoredUartChunk>(1024);
+        // Intern FTDI dongle serial strings to avoid allocating duplicate strings for thousands of chunks.
         var serialPool = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -573,6 +716,9 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         return results;
     }
 
+    /// <summary>
+    /// Reads a SQLite timestamp column and normalizes its <see cref="DateTimeKind"/> to <see cref="DateTimeKind.Utc"/>.
+    /// </summary>
     private static DateTime ReadUtcDateTime(SqliteDataReader reader, int ordinal)
     {
         DateTime dt;
@@ -590,6 +736,7 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
             dt = reader.GetDateTime(ordinal);
         }
 
+        // Ensure unspecified SQLite timestamps are treated as UTC rather than silently assuming local time.
         return dt.Kind switch
         {
             DateTimeKind.Utc => dt,
@@ -598,11 +745,16 @@ public sealed class SqliteEnOceanDataRepository : IEnOceanDataRepository
         };
     }
 
+    /// <summary>
+    /// Releases the internal semaphore lock cleanly once any active query completes.
+    /// </summary>
     public void Dispose()
     {
+        // Idempotent atomic check so calling Dispose() multiple times is safe.
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
+        // Wait for any active database call to finish before disposing the SemaphoreSlim.
         _dbLock.Wait();
         try
         {

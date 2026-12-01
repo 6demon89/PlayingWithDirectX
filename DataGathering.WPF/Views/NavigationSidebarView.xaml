@@ -1,3 +1,11 @@
+<!--
+  File: NavigationSidebarView.xaml
+  Purpose: Draws the collapsible left navigation sidebar. Contains the brand header + collapse toggle,
+           the primary 3-workspace navigation rail (BLE Telemetry, EnOcean Live, Guide & Help),
+           a context-sensitive middle panel (virtualized BLE sensors list, EnOcean senders list + dongles summary,
+           or Help quick-jump links), and a bottom sync-status/action footer.
+  DataContext: MainViewModel (passed from MainWindow via DataContext="{Binding}").
+-->
 <UserControl x:Class="DataGathering.WPF.Views.NavigationSidebarView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -8,9 +16,11 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}">
 
+    <!-- Sidebar container with a 1px right divider separating it from the splitter and workspace -->
     <Border Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
             BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,0,1,0">
+        <!-- 4-row Grid: 44px brand header, Auto workspace rail, flexible (*) contextual list, Auto footer -->
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="44" />
@@ -25,6 +35,7 @@
                     BorderThickness="0,0,0,1"
                     Padding="8,0">
                 <Grid VerticalAlignment="Center">
+                    <!-- Expanded header layout: logo + app name on the left, collapse button docked right -->
                     <DockPanel LastChildFill="True"
                                Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
                         <Button DockPanel.Dock="Right"
@@ -59,6 +70,7 @@
                         </StackPanel>
                     </DockPanel>
 
+                    <!-- Collapsed header layout: centered hamburger button when sidebar is narrowed to 48px icon rail -->
                     <Button Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource BoolToVis}}"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Width="30" Height="28" Padding="0"
@@ -73,6 +85,7 @@
             </Border>
 
             <!-- Primary Navigation Rail -->
+            <!-- Three mutually exclusive RadioButtons (GroupName="PrimaryWorkspace") switch the main workspace -->
             <Border Grid.Row="1"
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,0,0,1"
@@ -89,6 +102,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
+                            <!-- RelativeSource AncestorType=RadioButton binds icon Fill to the parent RadioButton's Foreground so hover/active colors match -->
                             <Path Grid.Column="0" Width="15" Height="15" Stretch="Uniform"
                                   HorizontalAlignment="Center"
                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
@@ -96,6 +110,7 @@
                             <TextBlock Grid.Column="1" Text="BLE Telemetry" Margin="10,0,6,0" FontSize="12"
                                        VerticalAlignment="Center"
                                        Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}" />
+                            <!-- Sensor count pill badge (hidden when sidebar is collapsed) -->
                             <Border Grid.Column="2" CornerRadius="8" Padding="6,1"
                                     Background="{DynamicResource ControlFillColorDefaultBrush}"
                                     Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
@@ -124,6 +139,7 @@
                             <TextBlock Grid.Column="1" Text="EnOcean Live" Margin="10,0,6,0" FontSize="12"
                                        VerticalAlignment="Center"
                                        Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}" />
+                            <!-- Connected USB dongle count pill badge -->
                             <Border Grid.Column="2" CornerRadius="8" Padding="6,1"
                                     Background="{DynamicResource ControlFillColorDefaultBrush}"
                                     Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
@@ -157,9 +173,11 @@
             </Border>
 
             <!-- Contextual Middle Region -->
+            <!-- Hosts the workspace-specific sidebar panel (hidden when the sidebar is collapsed to its 48px icon rail) -->
             <Grid Grid.Row="2" Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
 
                 <!-- Context 0: Virtualized BLE Sensor Legend + Search + Solo + Multi-Field Live Readout -->
+                <!-- 4-row Grid: Auto header + All/None buttons, Auto search box, flexible (*) sensor ListBox, Auto hint footer -->
                 <Grid Margin="8,8,8,6" Visibility="{Binding IsBleWorkspaceSelected, Converter={StaticResource BoolToVis}}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -168,6 +186,7 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
+                    <!-- Header row with "All" / "None" chart-visibility buttons and sensor count -->
                     <DockPanel Grid.Row="0" Margin="2,0,0,6">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <Button Content="All"
@@ -193,13 +212,16 @@
                         </StackPanel>
                     </DockPanel>
 
+                    <!-- Live sensor search box: TextBox, watermark TextBlock, and clear button layered in the same Grid cell -->
                     <Grid Grid.Row="1" Margin="0,0,0,6">
+                        <!-- UpdateSourceTrigger=PropertyChanged filters the sensor list immediately on every keystroke -->
                         <TextBox Height="25"
                                  FontSize="11.5"
                                  Padding="7,0,24,0"
                                  VerticalContentAlignment="Center"
                                  Text="{Binding SensorSearchText, UpdateSourceTrigger=PropertyChanged}"
                                  ToolTip="Filter sensors by MAC address or profile" />
+                        <!-- Watermark hint; DataTrigger reveals it only when HasSensorSearchText is False -->
                         <TextBlock Text="Filter sensors…"
                                    IsHitTestVisible="False"
                                    FontSize="11"
@@ -225,7 +247,13 @@
                                 Visibility="{Binding HasSensorSearchText, Converter={StaticResource BoolToVis}}" />
                     </Grid>
 
+                    <!-- Virtualized sensor list + empty-state fallback -->
                     <Grid Grid.Row="2">
+                        <!--
+                          ListBox uses UI virtualization (VirtualizationMode="Recycling") so even hundreds of sensors scroll smoothly.
+                          ItemContainerStyle binds row visibility to IsVisibleInSidebar and replaces the default selection box with a bare ContentPresenter
+                          so the ToggleButton inside the DataTemplate handles clicks and active styling directly.
+                        -->
                         <ListBox ItemsSource="{Binding Sensors}"
                                  Background="Transparent"
                                  BorderThickness="0"
@@ -252,6 +280,7 @@
                                 </Style>
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
+                                <!-- DataTemplate for each SensorSeriesViewModel row: clicking toggles IsVisible (Mode=TwoWay) on the chart -->
                                 <DataTemplate DataType="{x:Type vm:SensorSeriesViewModel}">
                                     <ToggleButton Style="{StaticResource SensorRowToggleStyle}"
                                                   Padding="7,6"
@@ -298,6 +327,7 @@
                                                         Command="{Binding SoloCommand}"
                                                         ToolTip="Isolate this sensor on the chart (click again to show all)" />
 
+                                                <!-- Security/authentication status vector icon (e.g. AES-128-CCM shield/key) -->
                                                 <Border Grid.Column="3"
                                                         Background="Transparent"
                                                         Padding="2,1,0,1"
@@ -356,6 +386,7 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
 
+                        <!-- Empty-state panel shown via DataTrigger when Sensors.Count equals 0 -->
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12">
                             <StackPanel.Style>
                                 <Style TargetType="StackPanel">
@@ -379,6 +410,7 @@
                         </StackPanel>
                     </Grid>
 
+                    <!-- Usage hint below the sensor list; automatically hidden via DataTrigger when Sensors.Count is 0 -->
                     <TextBlock Grid.Row="3"
                                Text="Click sensor to toggle · Solo to isolate"
                                FontSize="10"
@@ -398,6 +430,7 @@
                 </Grid>
 
                 <!-- Context 1: EnOcean Senders Quick-Filter & Activity Rail + Compact Dongles Summary -->
+                <!-- 4-row Grid: Auto header, Auto search box, flexible (*) senders ListBox, Auto dongles card -->
                 <Grid Margin="8,8,8,6" Visibility="{Binding IsEnOceanWorkspaceSelected, Converter={StaticResource BoolToVis}}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -406,6 +439,7 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
+                    <!-- Header row: Select All, Deselect All, Settings gear (jumps to Senders sub-tab), and active count -->
                     <DockPanel Grid.Row="0" Margin="2,0,0,6">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <Button Content="All"
@@ -420,6 +454,7 @@
                                     Foreground="{DynamicResource MutedLabelBrush}"
                                     Command="{Binding EnOcean.DeselectAllSendersCommand}"
                                     ToolTip="Mute all EnOcean senders" />
+                            <!-- CommandParameter="2" opens the Senders directory sub-section inside EnOceanWorkbenchView -->
                             <Button Content="⚙"
                                     Style="{StaticResource CompactToolbarButtonStyle}"
                                     Height="21" Width="22" FontSize="11" Padding="0"
@@ -438,6 +473,7 @@
                         </StackPanel>
                     </DockPanel>
 
+                    <!-- Live sender search box with DataTrigger watermark and clear button -->
                     <Grid Grid.Row="1" Margin="0,0,0,6">
                         <TextBox Height="25"
                                  FontSize="11.5"
@@ -470,6 +506,7 @@
                                 Visibility="{Binding EnOcean.HasSenderSearchText, Converter={StaticResource BoolToVis}}" />
                     </Grid>
 
+                    <!-- Virtualized EnOcean senders ListBox + empty-state prompt -->
                     <Grid Grid.Row="2">
                         <ListBox ItemsSource="{Binding EnOcean.Senders}"
                                  Background="Transparent"
@@ -497,6 +534,7 @@
                                 </Style>
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
+                                <!-- DataTemplate for each EnOceanSenderViewModel row: clicking toggles IsSelected (Mode=TwoWay) -->
                                 <DataTemplate DataType="{x:Type vm:EnOceanSenderViewModel}">
                                     <ToggleButton Style="{StaticResource SensorRowToggleStyle}"
                                                   Padding="7,6"
@@ -504,6 +542,7 @@
                                                   ToolTip="{Binding FullTooltip, Mode=OneWay}">
                                         <Grid ClipToBounds="True">
                                             <!-- Subtle activity flash on live packet arrival -->
+                                            <!-- Attached behavior PulseHighlightBehavior animates Opacity briefly whenever ActivityPulseVersion increments -->
                                             <Border CornerRadius="4"
                                                     Margin="-4,-3"
                                                     IsHitTestVisible="False"
@@ -529,6 +568,7 @@
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
 
+                                                    <!-- RadarRingPulseTrigger attached behavior expands and fades an outer ring around the color square on new packets -->
                                                     <Grid Grid.Column="0" Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
                                                         <Ellipse Width="10" Height="10"
                                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -569,6 +609,7 @@
                                                 </Grid>
 
                                                 <!-- Line 2: Latest reading / summary -->
+                                                <!-- FallbackValue shows friendly text before a packet is decoded -->
                                                 <TextBlock Grid.Row="2"
                                                            Margin="19,0,0,0"
                                                            Text="{Binding LastSummary, Mode=OneWay, FallbackValue='No decoded payload yet'}"
@@ -614,6 +655,7 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
 
+                        <!-- Empty-state fallback shown via DataTrigger when EnOcean.HasAnySenders is False -->
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12">
                             <StackPanel.Style>
                                 <Style TargetType="StackPanel">
@@ -635,6 +677,7 @@
                                     Height="25" FontSize="11"
                                     Margin="0,0,0,6"
                                     Command="{Binding EnOcean.LoadEnOceanSampleDataCommand}" />
+                            <!-- CommandParameter="3" jumps straight to the Dongles setup sub-tab -->
                             <Button Content="Open Dongles"
                                     Style="{StaticResource CompactToolbarButtonStyle}"
                                     Height="23" FontSize="10.5"
@@ -671,8 +714,10 @@
                 </Grid>
 
                 <!-- Context 2: Help Center Quick-Jump Topics -->
+                <!-- Shown in the sidebar middle area when the Help workspace is active; stays synced with HelpCenterView tabs -->
                 <StackPanel Margin="8,10,8,6" Visibility="{Binding IsHelpWorkspaceSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="GUIDE SECTIONS" Style="{StaticResource SectionHeaderTextStyle}" Margin="4,0,0,8" />
+                    <!-- GroupName="HelpSidebarJump" links these 5 items independently from the main page chips while sharing the same ViewModel flags -->
                     <RadioButton Content="Quick Start" GroupName="HelpSidebarJump"
                                  Style="{StaticResource NavRailItemStyle}"
                                  IsChecked="{Binding Help.IsQuickStartSelected, Mode=OneWay}"
@@ -697,22 +742,26 @@
             </Grid>
 
             <!-- Footer -->
+            <!-- Pinned bottom section showing sync status, optional indeterminate loading bar, and quick action buttons -->
             <Border Grid.Row="3"
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,1,0,0"
                     Padding="8,7">
                 <StackPanel>
+                    <!-- Thin 2px indeterminate ProgressBar shown during async SQLite queries or refreshes -->
                     <ProgressBar IsIndeterminate="True"
                                  Height="2"
                                  Margin="0,0,0,6"
                                  Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}" />
 
+                    <!-- Expanded footer: status indicator dot + 4-button action bar -->
                     <StackPanel Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal"
                                     VerticalAlignment="Center"
                                     Background="Transparent"
                                     Margin="2,0,0,6"
                                     ToolTip="{Binding SyncIndicatorTooltip, Mode=OneWay}">
+                            <!-- Status dot switches color from green (LiveSyncDotBrush) to amber (BusySyncDotBrush) when IsLoading is True -->
                             <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
                                 <Ellipse.Style>
                                     <Style TargetType="Ellipse">
@@ -732,6 +781,7 @@
                                        TextTrimming="CharacterEllipsis" />
                         </StackPanel>
 
+                        <!-- 4 equal-width buttons: Refresh (F5), Theme Switcher, Open DB Folder, and Quick Help (F1) -->
                         <UniformGrid Columns="4">
                             <Button Style="{StaticResource CompactToolbarButtonStyle}"
                                     Height="25"
@@ -748,6 +798,7 @@
                                 <TextBlock Text="{Binding ThemeLabel, Mode=OneWay}" FontSize="10.5"
                                            Foreground="{DynamicResource MutedLabelBrush}" />
                             </Button>
+                            <!-- StringFormat builds the tooltip dynamically from DbPath -->
                             <Button Style="{StaticResource CompactToolbarButtonStyle}"
                                     Height="25"
                                     Command="{Binding OpenDatabaseFolderCommand}"
@@ -766,6 +817,7 @@
                         </UniformGrid>
                     </StackPanel>
 
+                    <!-- Collapsed footer: vertical icon stack shown when the sidebar is collapsed to 48px -->
                     <StackPanel Visibility="{Binding IsSidebarCollapsed, Converter={StaticResource BoolToVis}}"
                                 HorizontalAlignment="Center">
                         <Button Style="{StaticResource CompactToolbarButtonStyle}"

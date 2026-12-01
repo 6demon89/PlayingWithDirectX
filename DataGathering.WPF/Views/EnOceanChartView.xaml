@@ -1,3 +1,13 @@
+<!--
+  File: EnOceanChartView.xaml
+  Purpose: Renders the EnOcean Telemetry Charts tab, bound to EnOceanChartViewModel (via EnOceanWorkbenchViewModel.Charts).
+  Layout Overview:
+    Row 0 (38 px): Dynamic metric selector pills, SQLite/live time-range presets, and viewport zoom/pan/options controls.
+    Row 1 (Auto):  Collapsible custom From/To date and time picker strip (visible only when "Custom" range is active).
+    Row 2 (Auto):  Sender series legend chips (color swatch, name, latest value, min/max) and data source summary.
+    Row 3 (*):     Direct3D chart host container (D3DChartHost attached in code-behind) plus empty-state guidance cards.
+-->
+<!-- UserControl for the EnOcean chart workspace; d:DataContext enables design-time IntelliSense for EnOceanChartViewModel. -->
 <UserControl x:Class="DataGathering.WPF.Views.EnOceanChartView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -7,6 +17,7 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:EnOceanChartViewModel, IsDesignTimeCreatable=False}">
 
+    <!-- Root Grid divides the chart view into 4 vertical bands: toolbar, optional custom range strip, legend, and plot area -->
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="38" />
@@ -23,12 +34,15 @@
                 Padding="10,0">
             <Grid VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
+                    <!-- Column 0 (*) takes remaining horizontal space for metric pills and time presets -->
                     <ColumnDefinition Width="*" />
+                    <!-- Column 1 (Auto) stays compact on the right for zoom, measure, crosshair, and options -->
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- Dynamic metric pills generated from selected senders' data -->
+                    <!-- ScrollViewer allows horizontal scrolling when many metrics (Temperature, Humidity, RSSI, etc.) exist -->
                     <Border CornerRadius="5"
                             Background="{DynamicResource ControlFillColorDefaultBrush}"
                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
@@ -36,14 +50,19 @@
                             Padding="2"
                             MaxWidth="460">
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <!-- ItemsControl renders one RadioButton per item in AvailableMetrics -->
                             <ItemsControl ItemsSource="{Binding AvailableMetrics}">
+                                <!-- ItemsPanelTemplate overrides the default vertical StackPanel with a horizontal row -->
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <StackPanel Orientation="Horizontal" />
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
+                                <!-- DataTemplate defines how each EnOceanChartMetricTabViewModel appears as a selectable pill -->
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate DataType="{x:Type vm:EnOceanChartMetricTabViewModel}">
+                                        <!-- RelativeSource AncestorType=UserControl reaches the parent ViewModel to invoke SelectMetricCommand,
+                                             passing {Binding} (the current metric item) as CommandParameter. -->
                                         <RadioButton Content="{Binding BadgeText, Mode=OneWay}"
                                                      GroupName="EnOceanMetricTabs"
                                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
@@ -58,9 +77,11 @@
                         </ScrollViewer>
                     </Border>
 
+                    <!-- Vertical 1-pixel divider line separating metric pills from time-range presets -->
                     <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="7,0" />
 
                     <!-- Time Range Presets (persisted SQLite + live) -->
+                    <!-- Grouped RadioButtons act as mutually exclusive time-window filters -->
                     <Border CornerRadius="5"
                             Background="{DynamicResource ControlFillColorDefaultBrush}"
                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
@@ -112,6 +133,7 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Re-queries persisted SQLite history on demand -->
                     <Button Content="Reload"
                             Height="25" FontSize="11" Padding="7,0" Margin="4,0,0,0"
                             Style="{StaticResource CompactToolbarButtonStyle}"
@@ -121,6 +143,7 @@
 
                 <!-- Right: Primary Viewport Controls + Airspace-Safe Popup Options -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Viewport zoom/fit buttons and tabular zoom percentage readout -->
                     <Button Content="Reset" Height="25" FontSize="11"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Command="{Binding ResetViewCommand}"
@@ -141,6 +164,7 @@
                                FontSize="11" FontWeight="SemiBold"
                                Margin="4,0,6,0" />
 
+                    <!-- Mode=TwoWay keeps ToggleButton state synchronized with ViewModel flags -->
                     <ToggleButton Content="Measure" Height="25" FontSize="11" Padding="6,0" Margin="1,0"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding IsMeasureMode, Mode=TwoWay}" />
@@ -148,11 +172,14 @@
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding ShowCrosshair, Mode=TwoWay}" />
 
+                    <!-- ToggleButton paired with the Popup below via ElementName=ChartOptionsToggle -->
                     <ToggleButton x:Name="ChartOptionsToggle"
                                   Content="Options ▾"
                                   Height="25" FontSize="11" Padding="7,0" Margin="3,0,0,0"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}" />
 
+                    <!-- WPF Popup renders in its own top-level HWND, preventing it from being clipped behind the native Direct3D airspace.
+                         StaysOpen="False" automatically closes the popup when the user clicks outside. -->
                     <Popup IsOpen="{Binding IsChecked, ElementName=ChartOptionsToggle, Mode=TwoWay}"
                            PlacementTarget="{Binding ElementName=ChartOptionsToggle}"
                            Placement="Bottom"
@@ -166,6 +193,7 @@
                                 MinWidth="230"
                                 Margin="0,4,0,0">
                             <StackPanel>
+                                <!-- DockPanel docks point count to the right while leaving the section title on the left -->
                                 <DockPanel Margin="0,0,0,8">
                                     <TextBlock DockPanel.Dock="Right"
                                                Text="{Binding ActivePointCountDisplay, Mode=OneWay}"
@@ -175,6 +203,7 @@
                                     <TextBlock Text="CHART OPTIONS" Style="{StaticResource SectionHeaderTextStyle}" />
                                 </DockPanel>
 
+                                <!-- Render style dropdown (Line, Step, Scatter, etc.) -->
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -186,6 +215,7 @@
                                               SelectedItem="{Binding SelectedChartType, Mode=TwoWay}" />
                                 </Grid>
 
+                                <!-- Stroke width dropdown with custom ItemTemplate formatting numeric values as "{0:0} px" -->
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -204,6 +234,7 @@
                                     </ComboBox>
                                 </Grid>
 
+                                <!-- TwoWay CheckBoxes for interactive chart visual overlays -->
                                 <CheckBox Content="Auto-Fit Y on Zoom / Pan" FontSize="11.5" Margin="0,0,0,6"
                                           IsChecked="{Binding AutoFitYOnZoom, Mode=TwoWay}" />
                                 <CheckBox Content="Show Minimap Scrubber" FontSize="11.5" Margin="0,0,0,6"
@@ -215,6 +246,7 @@
 
                                 <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,0,0,8" />
 
+                                <!-- UniformGrid gives Pan Left, Pan Right, and Undo equal column widths -->
                                 <UniformGrid Columns="3">
                                     <Button Content="‹ Pan" Height="25" FontSize="11" Margin="0,0,3,0"
                                             Style="{StaticResource SubtleActionButtonStyle}"
@@ -234,6 +266,7 @@
         </Border>
 
         <!-- Row 1: Collapsible Custom DateTime Filter Strip -->
+        <!-- Appears only when the "Custom" radio button is selected (IsCustomRangeSelected -> Visible via BoolToVis) -->
         <Border Grid.Row="1"
                 Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
@@ -246,7 +279,9 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
+                <!-- WrapPanel wraps date/time inputs onto a second line on narrow windows -->
                 <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- UpdateSourceTrigger=PropertyChanged pushes edits to the ViewModel on every keystroke/selection -->
                     <TextBlock Text="From" Style="{StaticResource MutedLabelTextStyle}" FontSize="11" Margin="0,2,4,2" />
                     <DatePicker Width="118" Height="25" FontSize="11" VerticalContentAlignment="Center" Margin="0,2,4,2"
                                 SelectedDate="{Binding CustomFromDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
@@ -261,6 +296,7 @@
                              VerticalContentAlignment="Center" Typography.NumeralAlignment="Tabular"
                              Text="{Binding CustomToTimeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
 
+                    <!-- Applies the typed custom range, or use quick-fill shortcut buttons beside it -->
                     <Button Content="Apply"
                             Style="{StaticResource AccentActionButtonStyle}"
                             Height="25" Padding="10,0" FontSize="11" Margin="0,2,8,2"
@@ -276,6 +312,7 @@
                             Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,8,2"
                             Command="{Binding SetCustomYesterdayCommand}" />
 
+                    <!-- Inline validation error message shown when From/To parsing or ordering fails -->
                     <TextBlock Text="{Binding CustomRangeError, Mode=OneWay}"
                                Foreground="{DynamicResource ErrorAccentBrush}"
                                FontSize="11"
@@ -284,6 +321,7 @@
                                Visibility="{Binding HasCustomRangeError, Converter={StaticResource BoolToVis}}" />
                 </WrapPanel>
 
+                <!-- Human-readable summary of the active custom window -->
                 <TextBlock Grid.Column="1"
                            Text="{Binding ActiveRangeSummary, Mode=OneWay}"
                            Style="{StaticResource MutedLabelTextStyle}"
@@ -301,6 +339,7 @@
                 BorderThickness="0,0,0,1"
                 Padding="12,5">
             <DockPanel>
+                <!-- Right-docked summary showing SQLite/live packet counts -->
                 <TextBlock DockPanel.Dock="Right"
                            Text="{Binding DataSourceSummary, Mode=OneWay}"
                            Style="{StaticResource MutedLabelTextStyle}"
@@ -309,6 +348,7 @@
                            VerticalAlignment="Center"
                            Margin="12,0,0,0" />
 
+                <!-- Wrapping ItemsControl displays one legend chip per plotted sender series -->
                 <ItemsControl ItemsSource="{Binding ActiveLegendItems}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -324,6 +364,7 @@
                                     BorderBrush="{DynamicResource CardBorderBrush}"
                                     BorderThickness="1">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <!-- Color swatch matching the sender's line color in the chart -->
                                     <Border Width="8" Height="8" CornerRadius="2"
                                             Background="{Binding SeriesBrush}"
                                             Margin="0,0,6,0" />
@@ -350,6 +391,7 @@
 
         <!-- Row 3: Airspace-Safe D3DChartHost + Empty States -->
         <Grid Grid.Row="3">
+            <!-- Named container where EnOceanChartView.xaml.cs attaches the native Direct3D D3DChartHost control -->
             <Border x:Name="ChartHostContainer"
                     ClipToBounds="True"
                     HorizontalAlignment="Stretch"

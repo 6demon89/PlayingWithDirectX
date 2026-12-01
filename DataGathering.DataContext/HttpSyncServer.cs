@@ -1,12 +1,16 @@
 // ============================================================================
-// File: HttpSyncServer.cs
-// Purpose: Implements a lightweight, embedded HTTP/1.1 sync server (using raw
-//          TCP sockets) plus a UDP LAN discovery beacon so Android phones on
-//          the same Wi-Fi network can find this PC and upload BLE packets.
+// File: DataGathering.DataContext/HttpSyncServer.cs
+// Purpose: Defines the HttpSyncServer class, which acts like a mini post-office
+//          counter listening over raw TCP/HTTP/1.1 plus a UDP LAN lighthouse
+//          beacon so Android phones on the same Wi-Fi network can find this PC
+//          and upload BLE packets into SQLite.
 // Solution Role: Runs inside CoreService / DataGathering to receive JSON batches
 //                of BLE advertisements from Android companion apps at POST
 //                /api/sync, deduplicate them against SQLite via DataStorage,
-//                save new rows, and raise events for live UI/telemetry updates.
+//                save new rows, return an AndroidSyncResult receipt, and raise
+//                events for live UI/telemetry updates.
+// C# Keywords: using, namespace, public, sealed, class, IDisposable, async/await,
+//              Task, TcpListener, UdpClient, SemaphoreSlim, event, private.
 // ============================================================================
 
 using System.Buffers.Binary;
@@ -19,17 +23,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 
 namespace DataGathering.DataContext;
-
-/// <summary>
-/// Represents the outcome of processing one Android JSON sync payload.
-/// A <c>record</c> is a compact, immutable C# reference type ideal for returning structured results;
-/// <c>sealed</c> prevents other classes from inheriting from it.
-/// </summary>
-/// <param name="IsValid"><c>true</c> if the JSON payload was a valid array; otherwise <c>false</c>.</param>
-/// <param name="VerifiedIds">IDs of records that are confirmed stored (newly inserted or already present as duplicates) so the Android phone can safely mark them synced.</param>
-/// <param name="InsertedCount">Number of genuinely new <c>BleAdvertisement</c> rows inserted into SQLite.</param>
-/// <param name="Error">Optional human-readable error message when <c>IsValid</c> is <c>false</c>.</param>
-public sealed record AndroidSyncResult(bool IsValid, IReadOnlyList<long> VerifiedIds, int InsertedCount, string? Error = null);
 
 /// <summary>
 /// Embedded TCP-based HTTP server and UDP discovery broadcaster that receives BLE advertisement

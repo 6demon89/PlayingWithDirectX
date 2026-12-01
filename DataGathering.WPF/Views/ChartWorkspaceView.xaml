@@ -1,3 +1,10 @@
+<!--
+  File: ChartWorkspaceView.xaml
+  Purpose: Renders the main BLE telemetry chart area: a unified 38px toolbar (channel tabs, time-range
+           presets, zoom/measure controls, and an airspace-safe Options popup), an optional custom
+           date/time filter bar, and the Direct3D chart host with an empty-state onboarding card.
+  DataContext: ChartWorkspaceViewModel (passed from MainWindow via DataContext="{Binding Chart}").
+-->
 <UserControl x:Class="DataGathering.WPF.Views.ChartWorkspaceView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -7,6 +14,7 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:ChartWorkspaceViewModel, IsDesignTimeCreatable=False}">
 
+    <!-- 3-row Grid: 38px toolbar header, Auto custom date filter bar, and flexible (*) chart viewport -->
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="38" />
@@ -29,12 +37,14 @@
 
                 <!-- Left: 5 BLE Sensor Channels + Time Range Presets -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Segmented pill container for the 5 telemetry channels (GroupName="ChannelTabs" makes them mutually exclusive) -->
                     <Border CornerRadius="5"
                             Background="{DynamicResource ControlFillColorDefaultBrush}"
                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                             BorderThickness="1"
                             Padding="2">
                         <StackPanel Orientation="Horizontal">
+                            <!-- Mode=OneWay IsChecked highlights the active channel while Command triggers the switch in the ViewModel -->
                             <RadioButton Content="Temp" GroupName="ChannelTabs"
                                          Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                          Height="24" Padding="8,0" FontSize="11.5"
@@ -68,8 +78,10 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- 1px vertical divider separating channels from time-range presets -->
                     <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="7,0" />
 
+                    <!-- Segmented pill container for time-window presets (GroupName="TimelineRange") -->
                     <Border CornerRadius="5"
                             Background="{DynamicResource ControlFillColorDefaultBrush}"
                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
@@ -106,6 +118,7 @@
                                          IsChecked="{Binding IsAllRangeSelected, Mode=OneWay}"
                                          Command="{Binding SelectAllCommand}"
                                          ToolTip="All recorded BLE packets in SQLite" />
+                            <!-- Selecting Custom reveals Row 1 below via IsCustomRangeSelected -->
                             <RadioButton Content="Custom" GroupName="TimelineRange"
                                          Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                          Height="24" Padding="6,0" FontSize="11"
@@ -135,12 +148,14 @@
                             Command="{Binding ZoomOutCommand}"
                             ToolTip="Zoom Out (Mouse Wheel Down)" />
 
+                    <!-- Live zoom multiplier (e.g. 1.0x) with fixed-width tabular digits -->
                     <TextBlock Text="{Binding ActiveZoomDisplay, Mode=OneWay}"
                                Style="{StaticResource TabularValueTextStyle}"
                                FontSize="11" FontWeight="SemiBold"
                                Margin="4,0,6,0"
                                ToolTip="Current viewport zoom factor" />
 
+                    <!-- Measure and Crosshair use Mode=TwoWay so clicking the toggle or pressing M/C stays synced -->
                     <ToggleButton Content="Measure" Height="25" FontSize="11" Padding="6,0" Margin="1,0"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   IsChecked="{Binding IsMeasureMode, Mode=TwoWay}"
@@ -162,6 +177,8 @@
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                                   ToolTip="Chart render style, line width, minimap, grid, FPS HUD, and pan/undo" />
 
+                    <!-- Popup uses its own OS window (HWND), preventing the native Direct3D chart from clipping it.
+                         ElementName=ChartOptionsToggle binds IsOpen two-way to the toggle button, and StaysOpen=False auto-closes on click outside. -->
                     <Popup IsOpen="{Binding IsChecked, ElementName=ChartOptionsToggle, Mode=TwoWay}"
                            PlacementTarget="{Binding ElementName=ChartOptionsToggle}"
                            Placement="Bottom"
@@ -184,6 +201,7 @@
                                     <TextBlock Text="CHART OPTIONS" Style="{StaticResource SectionHeaderTextStyle}" />
                                 </DockPanel>
 
+                                <!-- Chart render style selector (Line, Scatter, etc.) -->
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -195,6 +213,7 @@
                                               SelectedItem="{Binding SelectedChartType, Mode=TwoWay}" />
                                 </Grid>
 
+                                <!-- Stroke thickness selector with a DataTemplate formatting numeric widths as "X px" -->
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -213,6 +232,7 @@
                                     </ComboBox>
                                 </Grid>
 
+                                <!-- Visual toggles bound Mode=TwoWay to ChartWorkspaceViewModel flags -->
                                 <CheckBox Content="Auto-Fit Y on Zoom / Pan" FontSize="11.5" Margin="0,0,0,6"
                                           IsChecked="{Binding AutoFitYOnZoom, Mode=TwoWay}" />
                                 <CheckBox Content="Show Minimap Scrubber" FontSize="11.5" Margin="0,0,0,6"
@@ -224,6 +244,7 @@
 
                                 <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,0,0,8" />
 
+                                <!-- Equal-width 3-column navigation bar for stepping left/right or undoing a zoom -->
                                 <UniformGrid Columns="3">
                                     <Button Content="‹ Pan" Height="25" FontSize="11" Margin="0,0,3,0"
                                             Style="{StaticResource SubtleActionButtonStyle}"
@@ -243,6 +264,7 @@
         </Border>
 
         <!-- Row 1: Collapsible Custom DateTime Filter Strip -->
+        <!-- Appears only when the "Custom" time-range radio button is selected -->
         <Border Grid.Row="1"
                 Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
@@ -255,6 +277,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
+                <!-- WrapPanel wraps controls onto a second line automatically if the window becomes narrow -->
                 <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="From" Style="{StaticResource MutedLabelTextStyle}" FontSize="11" Margin="0,2,4,2" />
                     <DatePicker Width="118" Height="25" FontSize="11" VerticalContentAlignment="Center" Margin="0,2,4,2"
@@ -277,6 +300,7 @@
                             Height="25" Padding="10,0" FontSize="11" Margin="0,2,8,2"
                             Command="{Binding ApplyCustomRangeCommand}" />
 
+                    <!-- Quick relative/calendar shortcuts inside the Custom strip -->
                     <Button Content="1h" Style="{StaticResource SubtleActionButtonStyle}"
                             Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,3,2"
                             Command="{Binding SetCustomLast1HourCommand}" />
@@ -287,6 +311,7 @@
                             Height="24" FontSize="10.5" Padding="7,0" Margin="0,2,8,2"
                             Command="{Binding SetCustomYesterdayCommand}" />
 
+                    <!-- Inline validation message shown when CustomFrom > CustomTo or time format is invalid -->
                     <TextBlock Text="{Binding CustomRangeError, Mode=OneWay}"
                                Foreground="{DynamicResource ErrorAccentBrush}"
                                FontSize="11"
@@ -295,6 +320,7 @@
                                Visibility="{Binding HasCustomRangeError, Converter={StaticResource BoolToVis}}" />
                 </WrapPanel>
 
+                <!-- Formatted active range summary on the right edge -->
                 <TextBlock Grid.Column="1"
                            Text="{Binding ActiveRangeSummary, Mode=OneWay}"
                            Style="{StaticResource MutedLabelTextStyle}"
@@ -307,12 +333,14 @@
 
         <!-- Row 2: Deterministic Hardware-Accelerated Chart Host + Empty State Onboarding -->
         <Grid Grid.Row="2">
+            <!-- Named container where ChartWorkspaceView.xaml.cs attaches the native Direct3D D3DChartHost control; hidden when empty -->
             <Border x:Name="ChartHostContainer"
                     ClipToBounds="True"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     Visibility="{Binding ShowNativeChartHost, Converter={StaticResource BoolToVis}}" />
 
+            <!-- Centered onboarding card shown when the selected range/channel has no data points -->
             <Border Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"

@@ -1,10 +1,22 @@
 // ============================================================================
 // File: FtdiUartSniffer.cs
-// Role: Core full-duplex FTDI USB-to-UART serial sniffer and command engine.
-//       Opens FTDI devices via D2XX, configures baud/parity/flow-control from
-//       the active ProtocolDefinition, probes & classifies connected hardware,
-//       runs dedicated background RX/TX threads, frames/parses incoming bytes,
-//       and handles synchronous/async request-response commands.
+// Role in UART / EnOcean Hardware Layer:
+//   Core full-duplex FTDI USB-to-UART serial sniffer and command engine
+//   (FtdiUartSniffer, with its internal TxRequest queue item). Think of it as
+//   the "air-traffic control tower" for one connected USB dongle: it opens the
+//   FTDI port, applies UART baud/parity/flow-control settings from the active
+//   ProtocolDefinition, probes connected hardware, runs dedicated background
+//   RX/TX worker threads, feeds incoming bytes through the framing parser, and
+//   coordinates async request-response commands.
+//
+// C# Keywords Used Here:
+//   - "public class FtdiUartSniffer : IDisposable": Implements IDisposable so
+//     unmanaged USB handles, background threads, and semaphores are cleanly
+//     released when the sniffer is closed or disposed.
+//   - "private sealed record TxRequest": Lightweight immutable nested record
+//     pairing an outgoing byte frame with an optional TaskCompletionSource.
+//   - "volatile bool _running": Ensures worker threads read the latest flag
+//     directly from memory rather than a stale CPU register cache.
 // ============================================================================
 
 using System.Collections.Concurrent;
@@ -15,92 +27,6 @@ using FTD2XX_NET;
 using UARTLib.Protocols;
 
 namespace UARTLib;
-
-/// <summary>
-/// Configuration options for <see cref="FtdiUartSniffer"/>.
-/// Unset properties fall back to the active <see cref="ProtocolDefinition"/>'s UART settings.
-/// Uses <c>init</c> accessors so options can be set at creation time without mutating later.
-/// </summary>
-public sealed class FtdiSnifferOptions
-{
-    // Nullable backing fields ("uint?", "byte?", etc.): null means "caller did not override; use protocol default".
-    private uint? _baudRate;
-    private byte? _latencyMs;
-    private uint? _readTimeoutMs;
-    private uint? _writeTimeoutMs;
-    private TimeSpan? _probeTimeout;
-    private TimeSpan? _defaultCommandTimeout;
-    private int? _probeRetries;
-    private int? _pollIntervalMs;
-
-    /// <summary>Serial baud rate override (bits per second); defaults to EnOcean 57600 when read directly.</summary>
-    public uint BaudRate
-    {
-        // "??" returns _baudRate if it has a value, or the fallback default if _baudRate is null.
-        get => _baudRate ?? EnOceanConstants.DefaultBaudRate;
-        init => _baudRate = value;
-    }
-
-    /// <summary>FTDI USB latency timer in milliseconds (1..255).</summary>
-    public byte LatencyMs
-    {
-        get => _latencyMs ?? EnOceanConstants.DefaultLatencyMs;
-        init => _latencyMs = value;
-    }
-
-    /// <summary>FTDI driver read timeout in milliseconds.</summary>
-    public uint ReadTimeoutMs
-    {
-        get => _readTimeoutMs ?? EnOceanConstants.DefaultReadTimeoutMs;
-        init => _readTimeoutMs = value;
-    }
-
-    /// <summary>FTDI driver write timeout in milliseconds.</summary>
-    public uint WriteTimeoutMs
-    {
-        get => _writeTimeoutMs ?? EnOceanConstants.DefaultWriteTimeoutMs;
-        init => _writeTimeoutMs = value;
-    }
-
-    /// <summary>Maximum wait per attempt when probing a device during open.</summary>
-    public TimeSpan ProbeTimeout
-    {
-        get => _probeTimeout ?? TimeSpan.FromMilliseconds(600);
-        init => _probeTimeout = value;
-    }
-
-    /// <summary>Default timeout when awaiting a command response.</summary>
-    public TimeSpan DefaultCommandTimeout
-    {
-        get => _defaultCommandTimeout ?? TimeSpan.FromMilliseconds(1000);
-        init => _defaultCommandTimeout = value;
-    }
-
-    /// <summary>Number of attempts per probe step before giving up.</summary>
-    public int ProbeRetries
-    {
-        get => _probeRetries ?? 2;
-        init => _probeRetries = value;
-    }
-
-    /// <summary>Sleep interval in milliseconds between background RX polls when no bytes are waiting.</summary>
-    public int PollIntervalMs
-    {
-        get => _pollIntervalMs ?? 1;
-        init => _pollIntervalMs = value;
-    }
-
-    // Internal properties expose the raw nullable overrides so FtdiUartSniffer can distinguish
-    // "explicitly set by caller" from "use active ProtocolDefinition's value".
-    internal uint? ExplicitBaudRate => _baudRate;
-    internal byte? ExplicitLatencyMs => _latencyMs;
-    internal uint? ExplicitReadTimeoutMs => _readTimeoutMs;
-    internal uint? ExplicitWriteTimeoutMs => _writeTimeoutMs;
-    internal TimeSpan? ExplicitProbeTimeout => _probeTimeout;
-    internal TimeSpan? ExplicitDefaultCommandTimeout => _defaultCommandTimeout;
-    internal int? ExplicitProbeRetries => _probeRetries;
-    internal int? ExplicitPollIntervalMs => _pollIntervalMs;
-}
 
 /// <summary>
 /// Full-duplex FTDI UART sniffer and protocol transceiver implementing <see cref="IDisposable"/>

@@ -1,3 +1,12 @@
+<!--
+  MainWindow.xaml: Main desktop window layout for the DataGathering.Charts.Demo benchmark app.
+  It connects via x:Class to MainWindow.xaml.cs and binds its controls to MainDemoViewModel.
+  Layout structure from top to bottom:
+    Row 0: Header toolbar (app title, view tabs, streaming toggle, bulk seed buttons, theme switch)
+    Row 1: 6-card live KPI strip (FPS, frame time, raw points, ingest rate, seeder latency, memory)
+    Row 2: Two-tab workspace (Tab 0 = 500K Benchmark Lab; Tab 1 = Multi-Chart Synced Gallery)
+    Row 3: Footer bar showing last mouse/ruler interaction and keyboard/mouse shortcuts
+-->
 <Window x:Class="DataGathering.Charts.Demo.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -14,6 +23,7 @@
         Foreground="{DynamicResource TextPrimaryBrush}"
         WindowStartupLocation="CenterScreen">
 
+    <!-- Root Grid splits the window vertically into 4 rows: Header (52px), KPIs (Auto), Workspace (* = remaining space), Footer (28px) -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="52" />
@@ -28,6 +38,7 @@
                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="16,0">
+            <!-- DockPanel pins the Left branding/tabs to the left edge and Right action buttons to the right edge -->
             <DockPanel LastChildFill="False" VerticalAlignment="Center">
                 <!-- Left: Branding + View Tabs -->
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
@@ -49,6 +60,7 @@
                                    Foreground="{DynamicResource AccentBrush}" />
                     </Border>
 
+                    <!-- Segmented RadioButtons switch TabControl tabs via IsLabTabSelected / SelectLabTabCommand -->
                     <RadioButton Content="500K Benchmark Lab"
                                  GroupName="DemoViewTabs"
                                  Style="{StaticResource SegmentRadioStyle}"
@@ -64,6 +76,7 @@
 
                 <!-- Right: Streaming Toggle, Instant Seed Presets & Theme Switch -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Start/Pause live streaming button with a status dot that turns green when IsStreaming is True -->
                     <Button Command="{Binding ToggleStreamingCommand}"
                             Style="{StaticResource AccentButtonStyle}"
                             Margin="0,0,8,0">
@@ -73,6 +86,7 @@
                                     <Style TargetType="Ellipse">
                                         <Setter Property="Fill" Value="{DynamicResource TextMutedBrush}" />
                                         <Style.Triggers>
+                                            <!-- DataTrigger watches ViewModel.IsStreaming and changes dot color when active -->
                                             <DataTrigger Binding="{Binding IsStreaming}" Value="True">
                                                 <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
                                             </DataTrigger>
@@ -84,8 +98,10 @@
                         </StackPanel>
                     </Button>
 
+                    <!-- Thin vertical divider line between toolbar groups -->
                     <Border Width="1" Height="20" Background="{DynamicResource BorderSubtleBrush}" Margin="2,0,10,0" />
 
+                    <!-- One-click bulk seed buttons that invoke [RelayCommand] async tasks in MainDemoViewModel -->
                     <TextBlock Text="Bulk Seed:"
                                FontSize="11.5"
                                Foreground="{DynamicResource TextMutedBrush}"
@@ -98,6 +114,7 @@
 
                     <Border Width="1" Height="20" Background="{DynamicResource BorderSubtleBrush}" Margin="0,0,10,0" />
 
+                    <!-- Theme toggle button bound to ToggleThemeCommand and ThemeButtonText ("Light Mode" / "Dark Mode") -->
                     <Button Content="{Binding ThemeButtonText, Mode=OneWay}"
                             Style="{StaticResource PillButtonStyle}"
                             Command="{Binding ToggleThemeCommand}" />
@@ -105,13 +122,14 @@
             </DockPanel>
         </Border>
 
-        <!-- Row 1: Live KPI Telemetry Strip -->
+        <!-- Row 1: Live KPI Telemetry Strip (UniformGrid gives all 6 cards equal width automatically) -->
         <UniformGrid Grid.Row="1" Columns="6" Margin="14,10,6,10">
             <!-- KPI 1: FPS -->
             <Border Style="{StaticResource KpiCardStyle}">
                 <StackPanel>
                     <DockPanel>
                         <TextBlock Text="RENDER FPS" Style="{StaticResource KpiLabelStyle}" DockPanel.Dock="Left" />
+                        <!-- Health badge changes color via DataTriggers: Optimal (green), Moderate (amber), Heavy (red) -->
                         <TextBlock Text="{Binding FpsBadgeState, Mode=OneWay}"
                                    FontSize="10"
                                    FontWeight="Bold"
@@ -160,6 +178,7 @@
                 <StackPanel>
                     <TextBlock Text="LIVE INGEST RATE" Style="{StaticResource KpiLabelStyle}" />
                     <TextBlock Text="{Binding IngestRateDisplay, Mode=OneWay}" Style="{StaticResource KpiValueStyle}" />
+                    <!-- StringFormat formats the integer TimerIntervalMs into "Timer tick: 33 ms" -->
                     <TextBlock Text="{Binding TimerIntervalMs, StringFormat={}Timer tick: {0} ms}" Style="{StaticResource KpiSubStyle}" />
                 </StackPanel>
             </Border>
@@ -184,6 +203,7 @@
         </UniformGrid>
 
         <!-- Row 2: Tab Workspace (Benchmark Lab + Multi-Chart Gallery) -->
+        <!-- SelectedIndex is TwoWay-bound to MainDemoViewModel.SelectedTabIndex; HeaderlessTabItemStyle hides tab headers -->
         <TabControl Grid.Row="2"
                     SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}"
                     ItemContainerStyle="{StaticResource HeaderlessTabItemStyle}"
@@ -193,6 +213,7 @@
 
             <!-- TAB 0: 500K Benchmark Lab -->
             <TabItem>
+                <!-- Two-column layout: 290px scrollable control sidebar on the left, GPU chart viewport (*) on the right -->
                 <Grid Margin="14,0,14,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="290" />
@@ -200,10 +221,10 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Left Control Sidebar -->
+                    <!-- Left Control Sidebar (ScrollViewer adds a vertical scrollbar on smaller screens) -->
                     <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
                         <StackPanel>
-                            <!-- Card 1: Parallel Timer Seeder -->
+                            <!-- Card 1: Parallel Timer Seeder controls (each ComboBox TwoWay-binds SelectedItem to the ViewModel) -->
                             <Border Style="{StaticResource InspectorCardStyle}">
                                 <StackPanel>
                                     <TextBlock Text="PARALLEL TIMER SEEDER" Style="{StaticResource SectionHeaderTextStyle}" />
@@ -276,6 +297,7 @@
                                         </ComboBox>
                                     </Grid>
 
+                                    <!-- Rolling cap checkbox limits total points in memory when enabled -->
                                     <CheckBox Content="Cap rolling window at 500K pts"
                                               IsChecked="{Binding RollingCapEnabled, Mode=TwoWay}"
                                               FontSize="11.5"
@@ -299,6 +321,7 @@
                                                   SelectedItem="{Binding SelectedChartType, Mode=TwoWay}" />
                                     </Grid>
 
+                                    <!-- Line thickness ComboBox formats each float option as "2 px" -->
                                     <Grid Margin="0,0,0,7">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -338,6 +361,7 @@
                                                   SelectedItem="{Binding SelectedMarkerShape, Mode=TwoWay}" />
                                     </Grid>
 
+                                    <!-- Marker Size slider snapped to 0.5 px steps -->
                                     <StackPanel Margin="0,2,0,6">
                                         <DockPanel>
                                             <TextBlock Text="Marker Size" FontSize="11.5" DockPanel.Dock="Left" />
@@ -346,6 +370,7 @@
                                         <Slider Minimum="2" Maximum="12" TickFrequency="0.5" IsSnapToTickEnabled="True" Value="{Binding MarkerSize, Mode=TwoWay}" />
                                     </StackPanel>
 
+                                    <!-- Fill Opacity slider formatted as percentage (e.g., 35%) -->
                                     <StackPanel>
                                         <DockPanel>
                                             <TextBlock Text="Fill Opacity" FontSize="11.5" DockPanel.Dock="Left" />
@@ -383,6 +408,7 @@
                                                   SelectedItem="{Binding SelectedSnapMode, Mode=TwoWay}" />
                                     </Grid>
 
+                                    <!-- WrapPanel flows toggle chips onto new lines automatically as space fills -->
                                     <WrapPanel>
                                         <ToggleButton Content="Grid" Style="{StaticResource ChipToggleStyle}" IsChecked="{Binding ShowGrid, Mode=TwoWay}" />
                                         <ToggleButton Content="Crosshair" Style="{StaticResource ChipToggleStyle}" IsChecked="{Binding ShowCrosshair, Mode=TwoWay}" />
@@ -403,6 +429,7 @@
                                         <TextBlock Text="{Binding ZoomDisplay, Mode=OneWay}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Right" />
                                     </DockPanel>
 
+                                    <!-- Viewport action buttons send commands through LabRouter to D3DChartHost -->
                                     <UniformGrid Columns="3" Margin="0,0,0,6">
                                         <Button Content="Zoom +" Style="{StaticResource PillButtonStyle}" Command="{Binding ZoomInCommand}" Margin="0,0,4,0" />
                                         <Button Content="Zoom −" Style="{StaticResource PillButtonStyle}" Command="{Binding ZoomOutCommand}" Margin="2,0,2,0" />
@@ -427,6 +454,7 @@
                     </ScrollViewer>
 
                     <!-- Right Hardware-Accelerated D3DChartHost Viewport (Zero Airspace Overlap) -->
+                    <!-- D3DChartHost binds all rendering options, overlays, axis formatters, and LabSeries -->
                     <Border Grid.Column="2"
                             Background="{DynamicResource SurfaceCardBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
@@ -459,7 +487,7 @@
                 </Grid>
             </TabItem>
 
-            <!-- TAB 1: Multi-Chart Synced Gallery -->
+            <!-- TAB 1: Multi-Chart Synced Gallery (2x2 grid showing Area, Scatter, Histogram, and Donut + Radar) -->
             <TabItem>
                 <Grid Margin="14,0,14,10">
                     <Grid.RowDefinitions>
@@ -473,7 +501,7 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Top-Left: Area Chart (Synced X) -->
+                    <!-- Top-Left: Area Chart (Synced X via SyncGroup="GallerySync") -->
                     <Border Grid.Row="0" Grid.Column="0" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -495,7 +523,7 @@
                         </Grid>
                     </Border>
 
-                    <!-- Top-Right: Scatter Chart (Synced X) -->
+                    <!-- Top-Right: Scatter Chart (Synced X via SyncGroup="GallerySync") -->
                     <Border Grid.Row="0" Grid.Column="2" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8">
                         <Grid>
                             <Grid.RowDefinitions>
@@ -544,6 +572,7 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
+                        <!-- Donut chart showing each channel's share of total points -->
                         <Border Grid.Column="0" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8">
                             <Grid>
                                 <Grid.RowDefinitions>
@@ -562,6 +591,7 @@
                             </Grid>
                         </Border>
 
+                        <!-- Radar spider chart comparing target 60 FPS benchmark vs live D3D11 metrics -->
                         <Border Grid.Column="2" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8">
                             <Grid>
                                 <Grid.RowDefinitions>

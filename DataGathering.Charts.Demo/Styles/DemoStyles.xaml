@@ -1,3 +1,8 @@
+<!--
+  DemoStyles.xaml: Shared visual design system (colors, cards, typography, and button templates)
+  for DataGathering.Charts.Demo. Loaded by App.xaml so every view uses consistent styling and
+  updates automatically when Light/Dark mode is toggled via DynamicResource bindings.
+-->
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
@@ -14,6 +19,7 @@
     <SolidColorBrush x:Key="WarningBrush" Color="#FBBF24" />
     <SolidColorBrush x:Key="DangerBrush" Color="#F87171" />
 
+    <!-- Card container style used by the top row of 6 KPI telemetry cards -->
     <Style x:Key="KpiCardStyle" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource SurfaceCardBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
@@ -23,6 +29,7 @@
         <Setter Property="Margin" Value="0,0,8,0" />
     </Style>
 
+    <!-- Card container style used for each settings group in the left sidebar -->
     <Style x:Key="InspectorCardStyle" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource SurfaceCardBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
@@ -32,6 +39,7 @@
         <Setter Property="Margin" Value="0,0,0,10" />
     </Style>
 
+    <!-- Uppercase muted section title shown at the top of each sidebar card -->
     <Style x:Key="SectionHeaderTextStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="10.5" />
         <Setter Property="FontWeight" Value="Bold" />
@@ -39,12 +47,14 @@
         <Setter Property="Margin" Value="0,0,0,8" />
     </Style>
 
+    <!-- Small muted label at the top of a KPI card (e.g., "RENDER FPS") -->
     <Style x:Key="KpiLabelStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="10.5" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
     </Style>
 
+    <!-- Large numeric readout inside a KPI card; Tabular numerals keep digits aligned when values change rapidly -->
     <Style x:Key="KpiValueStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="17" />
         <Setter Property="FontWeight" Value="SemiBold" />
@@ -53,12 +63,14 @@
         <Setter Property="Margin" Value="0,2,0,0" />
     </Style>
 
+    <!-- Secondary caption line at the bottom of a KPI card -->
     <Style x:Key="KpiSubStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="10.5" />
         <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
     </Style>
 
+    <!-- Rounded pill button style with custom ControlTemplate for clean hover/press feedback -->
     <Style x:Key="PillButtonStyle" TargetType="Button">
         <Setter Property="Height" Value="28" />
         <Setter Property="Padding" Value="10,0" />
@@ -69,6 +81,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Cursor" Value="Hand" />
+        <!-- Replace the default Windows button visuals with a rounded Border and centered ContentPresenter -->
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -80,6 +93,7 @@
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
+                    <!-- Triggers automatically react to mouse hover and click states -->
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -93,6 +107,7 @@
         </Setter>
     </Style>
 
+    <!-- Primary highlighted button style (BasedOn inherits everything from PillButtonStyle and overrides colors) -->
     <Style x:Key="AccentButtonStyle" TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
         <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -100,6 +115,7 @@
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
+    <!-- Segmented tab-like RadioButton style used for switching between the Lab and Gallery views -->
     <Style x:Key="SegmentRadioStyle" TargetType="RadioButton">
         <Setter Property="Height" Value="28" />
         <Setter Property="Padding" Value="12,0" />
@@ -117,6 +133,7 @@
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
+                    <!-- Highlight the pill background and text when this RadioButton is checked -->
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
@@ -131,6 +148,7 @@
         </Setter>
     </Style>
 
+    <!-- Compact toggle chip style used for boolean chart overlays (Grid, Crosshair, Legend, Minimap, etc.) -->
     <Style x:Key="ChipToggleStyle" TargetType="ToggleButton">
         <Setter Property="Height" Value="26" />
         <Setter Property="Padding" Value="8,0" />
@@ -152,6 +170,7 @@
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
+                    <!-- Active chips display an accented fill and border when IsChecked is True -->
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
@@ -167,6 +186,7 @@
         </Setter>
     </Style>
 
+    <!-- Hides default TabItem headers because the top header RadioButtons control TabControl.SelectedIndex -->
     <Style x:Key="HeaderlessTabItemStyle" TargetType="TabItem">
         <Setter Property="Visibility" Value="Collapsed" />
     </Style>

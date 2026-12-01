@@ -1,3 +1,10 @@
+<!--
+  File: TelemetrySummaryView.xaml
+  Purpose: Renders the 44px top KPI (Key Performance Indicator) summary bar above the BLE chart.
+           Displays latest Temperature, Humidity, optional Illumination (LUX), and optional Battery (BAT)
+           readouts as clickable channel-switcher buttons, plus active dataset counts and the Quick Help toggle.
+  DataContext: MainViewModel (binds primarily to its Summary child ViewModel, plus IsDemoMode and IsHelpDrawerOpen).
+-->
 <UserControl x:Class="DataGathering.WPF.Views.TelemetrySummaryView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -8,11 +15,13 @@
              d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}">
 
     <!-- Aligned 44px BLE KPI Strip: 3-column Grid fills cleanly with zero empty voids or scrollbar collisions -->
+    <!-- DynamicResource brushes adapt automatically to Light/Dark theme changes -->
     <Border Height="44"
             Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
             BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,0,0,1"
             Padding="12,0">
+        <!-- 3-column layout: left KPI buttons (Auto), center/right metadata text (*), right badges/help (Auto) -->
         <Grid VerticalAlignment="Center">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
@@ -21,35 +30,43 @@
             </Grid.ColumnDefinitions>
 
             <!-- Col 0: Interactive BLE KPI Segments -->
+            <!-- Horizontal StackPanel arranges each metric button side-by-side with 1px vertical dividers -->
             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
 
                 <!-- Temperature Segment -->
+                <!-- Clicking selects the Temperature channel on the chart via Summary.SelectTemperatureCommand -->
                 <Button Style="{StaticResource CompactToolbarButtonStyle}"
                         Height="32" Padding="7,0" Margin="0,0,2,0"
                         Command="{Binding Summary.SelectTemperatureCommand}"
                         ToolTip="{Binding Summary.TemperatureTooltip, Mode=OneWay}">
+                    <!-- Grid overlays the 2px active underline Border along the bottom edge of the metric content -->
                     <Grid>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse Width="7" Height="7" Fill="{DynamicResource TemperatureAccentBrush}" Margin="0,0,5,0" />
                             <TextBlock Text="TEMP" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,5,0" />
+                            <!-- TabularValueTextStyle keeps numeric characters fixed-width so live updates don't jitter -->
                             <TextBlock Text="{Binding Summary.Temperature, Mode=OneWay}"
                                        Style="{StaticResource TabularValueTextStyle}"
                                        FontSize="13.5" FontWeight="SemiBold" Margin="0,0,6,0" />
+                            <!-- Inline Run elements show the min-max range in a single TextBlock -->
                             <TextBlock Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Typography.NumeralAlignment="Tabular">
                                 <Run Text="{Binding Summary.TemperatureLow, Mode=OneWay}" />
                                 <Run Text="–" />
                                 <Run Text="{Binding Summary.TemperatureHigh, Mode=OneWay}" />
                             </TextBlock>
                         </StackPanel>
+                        <!-- Active tab indicator bar; visible only when Temperature is the selected chart channel -->
                         <Border Height="2" VerticalAlignment="Bottom" Margin="-3,0,-3,-3" CornerRadius="1"
                                 Background="{DynamicResource TemperatureAccentBrush}"
                                 Visibility="{Binding Summary.IsTemperatureSelected, Converter={StaticResource BoolToVis}}" />
                     </Grid>
                 </Button>
 
+                <!-- 1px vertical separator between KPI segments -->
                 <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="4,0" />
 
                 <!-- Humidity Segment -->
+                <!-- Clicking selects the Humidity channel on the chart via Summary.SelectHumidityCommand -->
                 <Button Style="{StaticResource CompactToolbarButtonStyle}"
                         Height="32" Padding="7,0" Margin="0,0,2,0"
                         Command="{Binding Summary.SelectHumidityCommand}"
@@ -67,6 +84,7 @@
                                 <Run Text="{Binding Summary.HumidityHigh, Mode=OneWay}" />
                             </TextBlock>
                         </StackPanel>
+                        <!-- Active tab indicator bar for Humidity -->
                         <Border Height="2" VerticalAlignment="Bottom" Margin="-3,0,-3,-3" CornerRadius="1"
                                 Background="{DynamicResource HumidityAccentBrush}"
                                 Visibility="{Binding Summary.IsHumiditySelected, Converter={StaticResource BoolToVis}}" />
@@ -74,6 +92,7 @@
                 </Button>
 
                 <!-- Illumination Segment (when available) -->
+                <!-- Outer StackPanel collapses both the divider and LUX button when HasIlluminationData is false -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding Summary.HasIlluminationData, Converter={StaticResource BoolToVis}}">
                     <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="4,0" />
@@ -97,6 +116,7 @@
                 </StackPanel>
 
                 <!-- Battery / Storage Voltage Segment (when available) -->
+                <!-- Outer StackPanel collapses both the divider and BAT button when HasVoltageData is false -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                             Visibility="{Binding Summary.HasVoltageData, Converter={StaticResource BoolToVis}}">
                     <Border Width="1" Height="18" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="4,0" />
@@ -121,6 +141,7 @@
             </StackPanel>
 
             <!-- Col 1: Right-Aligned Trimmed Range & Dataset Metadata -->
+            <!-- Uses inline Run elements and CharacterEllipsis trimming so narrow windows truncate cleanly -->
             <TextBlock Grid.Column="1"
                        Style="{StaticResource MutedLabelTextStyle}"
                        FontSize="11"
@@ -141,6 +162,7 @@
 
             <!-- Col 2: Demo Badge + Quick Help Toggle -->
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Sample data pill badge: shown only when IsDemoMode is true, with an Exit button to return to live SQLite data -->
                 <Border CornerRadius="5"
                         Padding="7,3"
                         Margin="0,0,6,0"
@@ -162,6 +184,7 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Quick Help drawer toggle; Mode=TwoWay keeps the button state synced with F1 and drawer close actions -->
                 <ToggleButton Style="{StaticResource FluentRestrainedToggleButtonStyle}"
                               Height="26"
                               Padding="8,0"

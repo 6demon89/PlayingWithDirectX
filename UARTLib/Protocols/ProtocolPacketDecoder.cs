@@ -1,9 +1,21 @@
 // ============================================================================
 // File: ProtocolPacketDecoder.cs
 // Role: Generic, JSON-driven packet matcher and field decoder. Given a parsed
-//       ProtocolFrame, it checks matching rules in priority order, slices out
-//       bytes or bitfields, applies endianness/scaling/lookup tables, or delegates
-//       EnOcean ERP1/ERP2 radio telegrams to EepRegistry.
+//       ProtocolFrame, it checks PacketDefinition rules in priority order,
+//       slices out bytes or bitfields, applies endianness/scaling/lookup tables,
+//       or delegates EnOcean ERP1/ERP2 radio telegrams to EepRegistry.
+//       Think of ProtocolPacketDecoder like a "universal translator": it turns
+//       opaque byte arrays into a DecodedProtocolPacket filled with named
+//       values, units, and a one-line summary.
+// C# Keywords Used:
+//   - public / private: Controls visibility of decoder API vs. helper methods.
+//   - sealed: Prevents inheritance from this decoder service class.
+//   - readonly: Ensures the definition, registry, and sorted rules are fixed
+//               at construction time.
+//   - out: Output parameter keyword (`TryExtractField`) returning both a bool
+//          success flag and the decoded DecodedFieldValue together.
+//   - ReadOnlySpan&lt;byte&gt;: Zero-copy slice view over Data/OptionalData/RawFrame.
+//   - ^1 (index-from-end): Accesses the last byte of an array cleanly.
 // ============================================================================
 
 using System.Globalization;
@@ -13,77 +25,13 @@ using System.Text.RegularExpressions;
 namespace UARTLib.Protocols;
 
 /// <summary>
-/// Represents a single decoded field extracted from a packet (e.g., Temperature = "21.50" "°C").
-/// Declared <c>public sealed record</c>: an immutable reference type with automatic value equality
-/// and concise constructor syntax; optional parameters at the end default to <c>null</c>.
-/// </summary>
-/// <param name="Name">Field name from the protocol or EEP definition.</param>
-/// <param name="Value">Formatted human-readable value string.</param>
-/// <param name="Unit">Engineering unit (e.g., "dBm", "°C", or empty string).</param>
-/// <param name="NumericValue">Optional raw/scaled numeric value for charting or thresholds.</param>
-/// <param name="Role">Optional semantic role (e.g., "sender", "rssi", "returncode").</param>
-public sealed record DecodedFieldValue(
-    string Name,
-    string Value,
-    string Unit,
-    double? NumericValue = null,
-    string? Role = null);
-
-/// <summary>
-/// Complete decoded representation of a received or transmitted <see cref="ProtocolFrame"/>,
-/// combining protocol metadata, extracted fields, optional EnOcean radio info, and a summary line.
-/// </summary>
-public sealed class DecodedProtocolPacket
-{
-    /// <summary>Identifier of the <see cref="ProtocolDefinition"/> that decoded this frame.</summary>
-    public string ProtocolId { get; init; } = string.Empty;
-    /// <summary>Display name of the active protocol.</summary>
-    public string ProtocolName { get; init; } = string.Empty;
-    /// <summary>ID of the matched <see cref="PacketDefinition"/> (or "raw", "radio_erp1", "radio_erp2").</summary>
-    public string PacketDefinitionId { get; init; } = string.Empty;
-    /// <summary>Human-readable name of the matched packet type.</summary>
-    public string PacketName { get; init; } = string.Empty;
-    /// <summary>Numeric packet type byte from the frame header.</summary>
-    public byte PacketType { get; init; }
-    /// <summary>Friendly name resolved for <see cref="PacketType"/>.</summary>
-    public string PacketTypeName { get; init; } = string.Empty;
-    /// <summary>Optional response return code byte (common in command replies).</summary>
-    public byte? ReturnCode { get; init; }
-    /// <summary>Human-readable label for <see cref="ReturnCode"/>.</summary>
-    public string? ReturnCodeName { get; init; }
-    /// <summary>Radio organization (RORG) or packet type byte in hex (e.g., "0xA5").</summary>
-    public string RorgHex { get; init; } = string.Empty;
-    /// <summary>Friendly name of the RORG or packet type.</summary>
-    public string RorgName { get; init; } = string.Empty;
-    /// <summary>Matched EnOcean EEP profile ID or packet definition ID.</summary>
-    public string ProfileId { get; init; } = string.Empty;
-    /// <summary>Human-readable title for the matched profile.</summary>
-    public string ProfileTitle { get; init; } = string.Empty;
-    /// <summary>Sender device address in hex (if present).</summary>
-    public string SenderHex { get; init; } = string.Empty;
-    /// <summary>Destination address in hex ("FFFFFFFF" denotes broadcast).</summary>
-    public string DestinationHex { get; init; } = "FFFFFFFF";
-    /// <summary>Protocol status byte (often the last byte of payload).</summary>
-    public byte StatusByte { get; init; }
-    /// <summary>Received Signal Strength Indicator in dBm (negative integer), if available.</summary>
-    public int? RssiDbm { get; init; }
-    /// <summary>True if the frame is an EnOcean teach-in (device pairing) telegram.</summary>
-    public bool IsTeachIn { get; init; }
-    /// <summary>Formatted one-line summary describing the packet.</summary>
-    public string Summary { get; init; } = string.Empty;
-    /// <summary>Read-only list of individual decoded fields.</summary>
-    public IReadOnlyList<DecodedFieldValue> Fields { get; init; } = Array.Empty<DecodedFieldValue>();
-    /// <summary>
-    /// Original unparsed frame. The <c>required</c> modifier enforces at compile time that callers
-    /// must set <c>Frame</c> in the object initializer (<c>new DecodedProtocolPacket { Frame = ... }</c>).
-    /// </summary>
-    public required ProtocolFrame Frame { get; init; }
-}
-
-/// <summary>
 /// Generic packet matcher and field extractor driven by <see cref="ProtocolDefinition"/>.
 /// Supports EnOcean EEP sub-decoding when the loaded protocol carries <c>erp1</c>/<c>erp2</c> tags.
 /// </summary>
+/// <remarks>
+/// Packet matching rules are pre-sorted in descending <see cref="PacketDefinition.Priority"/> order
+/// during construction so specific packet rules are always evaluated before generic ones.
+/// </remarks>
 public sealed class ProtocolPacketDecoder
 {
     private readonly ProtocolDefinition _definition;
@@ -93,10 +41,14 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Initializes a decoder for <paramref name="definition"/>, sorting packet rules from highest to lowest priority.
     /// </summary>
+    /// <remarks>
+    /// Defaults to <see cref="EepRegistry.Default"/> when <paramref name="eepRegistry"/> is omitted.
+    /// </remarks>
     /// <param name="definition">Protocol definition containing packet rules and lookup tables.</param>
     /// <param name="eepRegistry">Optional EnOcean Equipment Profile registry; defaults to <see cref="EepRegistry.Default"/>.</param>
     public ProtocolPacketDecoder(ProtocolDefinition definition, EepRegistry? eepRegistry = null)
     {
+        // Store protocol rules and EEP registry, then pre-sort packet rules by Priority descending.
         _definition = definition ?? throw new ArgumentNullException(nameof(definition));
         _eepRegistry = eepRegistry ?? EepRegistry.Default;
         // Pre-sort packet rules by Priority descending so more specific rules match before generic fallbacks.
@@ -109,17 +61,21 @@ public sealed class ProtocolPacketDecoder
     /// Decodes a <see cref="ProtocolFrame"/> into a <see cref="DecodedProtocolPacket"/> using EEP radio decoding
     /// (if tagged for ERP1/ERP2), JSON <see cref="PacketDefinition"/> rules, or a raw fallback.
     /// </summary>
+    /// <remarks>
+    /// Always returns a valid <see cref="DecodedProtocolPacket"/> even if no JSON rule matches the frame.
+    /// </remarks>
     /// <param name="frame">Parsed wire frame to decode.</param>
     /// <param name="direction">Traffic direction ("RX" for received, "TX" for transmitted).</param>
     /// <returns>The decoded packet with extracted fields and summary.</returns>
     public DecodedProtocolPacket Decode(ProtocolFrame frame, string direction = "RX")
     {
+        // Reject null frames immediately.
         ArgumentNullException.ThrowIfNull(frame);
 
         // Translate the numeric PacketType byte into a readable name (e.g., "RadioErp1").
         string packetTypeName = ResolvePacketTypeName(frame.PacketType);
 
-        // If the loaded profile supports ERP1/ERP2 radio telegrams, reuse the full EEP engine for radio frames
+        // If the loaded profile supports ERP1/ERP2 radio telegrams, reuse the full EEP engine for radio frames.
         if ((_definition.HasTag("erp1") && frame.PacketType == (byte)Esp3PacketType.RadioErp1) ||
             (_definition.HasTag("erp2") && frame.PacketType == (byte)Esp3PacketType.RadioErp2))
         {
@@ -161,6 +117,9 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Evaluates whether <paramref name="frame"/> satisfies every filter in <paramref name="condition"/>.
     /// </summary>
+    /// <remarks>
+    /// Used both for packet classification and for verifying probe command replies.
+    /// </remarks>
     /// <param name="condition">Optional match criteria (null always returns <c>true</c>).</param>
     /// <param name="frame">Frame to test.</param>
     /// <returns><c>true</c> if all specified constraints match.</returns>
@@ -219,17 +178,22 @@ public sealed class ProtocolPacketDecoder
                 return false;
         }
 
+        // Every configured constraint passed.
         return true;
     }
 
     /// <summary>
     /// Extracts key-value metadata strings defined on a <see cref="ProbeStepDefinition"/> from a probe reply frame.
     /// </summary>
+    /// <remarks>
+    /// Skips fields that are out of bounds or decode to an empty string.
+    /// </remarks>
     /// <param name="step">Probe step listing the fields to extract.</param>
     /// <param name="response">Received response frame.</param>
     /// <returns>Case-insensitive dictionary of extracted field names and values.</returns>
     public Dictionary<string, string> ExtractProbeFields(ProbeStepDefinition step, ProtocolFrame response)
     {
+        // Guard against null arguments.
         ArgumentNullException.ThrowIfNull(step);
         ArgumentNullException.ThrowIfNull(response);
 
@@ -247,6 +211,9 @@ public sealed class ProtocolPacketDecoder
     /// Slices bytes from <paramref name="frame"/> according to <paramref name="field"/> and decodes them
     /// into a <see cref="DecodedFieldValue"/> using the requested encoding, bitfield slice, scaling, and lookup table.
     /// </summary>
+    /// <remarks>
+    /// Supports negative offsets (counting from the end of the source buffer) and sentinel <c>0xFF</c> suppression.
+    /// </remarks>
     /// <param name="field">Field extraction rule.</param>
     /// <param name="frame">Frame containing Data, OptionalData, and RawFrame buffers.</param>
     /// <param name="result">Output parameter populated with the decoded field (empty value on failure).</param>
@@ -375,6 +342,7 @@ public sealed class ProtocolPacketDecoder
             }
         }
 
+        // Populate output DecodedFieldValue with formatted display text and optional numeric/role metadata.
         result = new DecodedFieldValue(field.Name, displayValue, field.Unit, numeric, field.Role);
         return true;
     }
@@ -383,11 +351,15 @@ public sealed class ProtocolPacketDecoder
     /// Scans <see cref="_orderedPackets"/> (already sorted by priority) and returns the first definition
     /// matching <paramref name="direction"/> and <see cref="PacketDefinition.Match"/>.
     /// </summary>
+    /// <remarks>
+    /// Rules with <c>Direction == "Both"</c> match regardless of whether <paramref name="direction"/> is "RX" or "TX".
+    /// </remarks>
     /// <param name="frame">Frame to match.</param>
     /// <param name="direction">"RX" or "TX".</param>
     /// <returns>The highest-priority matching <see cref="PacketDefinition"/>, or <c>null</c>.</returns>
     private PacketDefinition? FindMatchingPacket(ProtocolFrame frame, string direction)
     {
+        // Evaluate rules from highest priority to lowest and return the first full match.
         foreach (var pkt in _orderedPackets)
         {
             // Skip rules restricted to the opposite traffic direction.
@@ -407,6 +379,9 @@ public sealed class ProtocolPacketDecoder
     /// Extracts all fields defined on <paramref name="def"/>, maps special roles (returncode, sender, rssi, etc.)
     /// onto <see cref="DecodedProtocolPacket"/> properties, and renders the summary string.
     /// </summary>
+    /// <remarks>
+    /// Falls back to <c>Data[0]</c> for return codes on response frames when no field explicitly has role <c>"returncode"</c>.
+    /// </remarks>
     /// <param name="def">Matched packet definition.</param>
     /// <param name="frame">Source frame.</param>
     /// <param name="packetTypeName">Friendly name of <c>frame.PacketType</c>.</param>
@@ -515,11 +490,15 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Produces a basic decoded packet containing raw hex and printable text when no <see cref="PacketDefinition"/> matched.
     /// </summary>
+    /// <remarks>
+    /// Uses printable UTF-8 text as the summary in <see cref="ProtocolFramingMode.Delimiter"/> mode when available.
+    /// </remarks>
     /// <param name="frame">Unmatched wire frame.</param>
     /// <param name="packetTypeName">Friendly name for <c>frame.PacketType</c>.</param>
     /// <returns>Fallback <see cref="DecodedProtocolPacket"/>.</returns>
     private DecodedProtocolPacket BuildFallback(ProtocolFrame frame, string packetTypeName)
     {
+        // Convert primary and optional payloads to uppercase hex strings plus an optional text preview.
         string dataHex = Convert.ToHexString(frame.Data);
         string optHex = Convert.ToHexString(frame.OptionalData);
         string textPreview = _framingTextPreview(frame.Data);
@@ -529,6 +508,7 @@ public sealed class ProtocolPacketDecoder
             ? textPreview
             : (optHex.Length > 0 ? $"{packetTypeName} · Data={dataHex} · Opt={optHex}" : $"{packetTypeName} · Data={dataHex}");
 
+        // Populate standard diagnostic fields so raw packets remain inspectable in the UI.
         var fields = new List<DecodedFieldValue>
         {
             new("PacketType", $"{packetTypeName} (0x{frame.PacketType:X2})", string.Empty),
@@ -561,10 +541,14 @@ public sealed class ProtocolPacketDecoder
     /// Resolves a numeric <paramref name="packetType"/> byte to a human-readable name via the
     /// <c>packetTypes</c> lookup table or <see cref="Esp3PacketType"/> enum (when tagged <c>esp3</c>).
     /// </summary>
+    /// <remarks>
+    /// Falls back to a formatted <c>"0xXX"</c> hex string when no name mapping exists.
+    /// </remarks>
     /// <param name="packetType">Header packet type byte.</param>
     /// <returns>Display name or hex string such as "0x01".</returns>
     private string ResolvePacketTypeName(byte packetType)
     {
+        // Try JSON lookup table first, then Esp3PacketType enum for ESP3 profiles, then hex fallback.
         return _definition.LookupValue("packetTypes", $"0x{packetType:X2}")
             ?? (Enum.IsDefined(typeof(Esp3PacketType), packetType) && _definition.HasTag("esp3")
                 ? ((Esp3PacketType)packetType).ToString()
@@ -574,6 +558,9 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Selects which byte array inside <paramref name="frame"/> a rule targets ("optional", "raw", or default "data").
     /// </summary>
+    /// <remarks>
+    /// Matching is case-insensitive and ignores leading/trailing whitespace.
+    /// </remarks>
     /// <param name="frame">Frame owning the buffers.</param>
     /// <param name="source">Source buffer name.</param>
     /// <returns>The selected byte array.</returns>
@@ -587,11 +574,15 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Returns <c>true</c> if every byte in <paramref name="slice"/> equals <paramref name="target"/>.
     /// </summary>
+    /// <remarks>
+    /// Used to detect <c>0xFF</c> sentinel payloads indicating an absent or uninitialized sensor value.
+    /// </remarks>
     /// <param name="slice">Byte span to inspect.</param>
     /// <param name="target">Byte value to compare against (e.g., 0xFF).</param>
     /// <returns><c>true</c> if all bytes match <paramref name="target"/>.</returns>
     private static bool IsAllBytes(ReadOnlySpan<byte> slice, byte target)
     {
+        // Return false on the first byte that differs from target.
         for (int i = 0; i < slice.Length; i++)
         {
             if (slice[i] != target)
@@ -603,6 +594,9 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Decodes ASCII or UTF-8 text from <paramref name="slice"/>, stopping before any null (0x00) or 0xFF padding byte.
     /// </summary>
+    /// <remarks>
+    /// Trims surrounding whitespace from the resulting string.
+    /// </remarks>
     /// <param name="slice">Byte slice containing text.</param>
     /// <param name="utf8">True for UTF-8 decoding; false for 7-bit ASCII.</param>
     /// <returns>Trimmed string.</returns>
@@ -619,6 +613,9 @@ public sealed class ProtocolPacketDecoder
     /// Assembles up to 8 bytes into an unsigned 64-bit integer (<c>ulong</c>) respecting big/little endianness,
     /// then optionally shifts and masks out a specific bitfield.
     /// </summary>
+    /// <remarks>
+    /// Caps assembly at 8 bytes (64 bits) to fit cleanly within <c>ulong</c>.
+    /// </remarks>
     /// <param name="slice">Bytes to read.</param>
     /// <param name="bitOffset">Optional starting bit position (0 = least-significant bit).</param>
     /// <param name="bitLength">Optional number of bits to extract.</param>
@@ -652,6 +649,9 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Reads a two's-complement signed integer of 1..8 bytes and sign-extends its top bit into a 64-bit <c>long</c>.
     /// </summary>
+    /// <remarks>
+    /// Uses <c>unchecked</c> conversion after manual sign extension to preserve exact two's-complement bit patterns.
+    /// </remarks>
     /// <param name="slice">Bytes to interpret as signed two's complement.</param>
     /// <param name="endianness">"little" or "big".</param>
     /// <returns>Signed 64-bit integer value.</returns>
@@ -671,6 +671,9 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Formats a numeric value using <see cref="CultureInfo.InvariantCulture"/> (always uses '.' for decimals).
     /// </summary>
+    /// <remarks>
+    /// Ensures consistent decimal formatting across all Windows regional locales.
+    /// </remarks>
     /// <param name="val">Numeric value to format.</param>
     /// <param name="format">Optional .NET format specifier (e.g., "F2").</param>
     /// <returns>Formatted number string.</returns>
@@ -682,11 +685,15 @@ public sealed class ProtocolPacketDecoder
     /// <summary>
     /// Replaces <c>{Key}</c> placeholders inside <paramref name="template"/> with values from <paramref name="values"/>.
     /// </summary>
+    /// <remarks>
+    /// Unmatched placeholders resolve to empty string, and surrounding whitespace is trimmed.
+    /// </remarks>
     /// <param name="template">Template string with curly-brace placeholders.</param>
     /// <param name="values">Lookup dictionary of placeholder names to decoded strings.</param>
     /// <returns>Rendered summary text.</returns>
     private static string FormatTemplate(string? template, IReadOnlyDictionary<string, string> values)
     {
+        // Guard clause: empty template produces empty summary.
         if (string.IsNullOrWhiteSpace(template))
             return string.Empty;
 
@@ -702,10 +709,14 @@ public sealed class ProtocolPacketDecoder
     /// Checks if <paramref name="data"/> contains only printable UTF-8 text (plus CR/LF/Tab)
     /// and returns a trimmed preview string, or empty if binary control bytes are present.
     /// </summary>
+    /// <remarks>
+    /// Prevents garbled control characters from being shown as text summaries for binary packets.
+    /// </remarks>
     /// <param name="data">Payload bytes to inspect.</param>
     /// <returns>Printable text preview, or empty string for binary payloads.</returns>
     private static string _framingTextPreview(byte[] data)
     {
+        // Empty payload produces an empty text preview.
         if (data.Length == 0) return string.Empty;
         // Reject buffers containing non-printable ASCII control bytes (0x00..0x1F) other than \r, \n, \t.
         for (int i = 0; i < data.Length; i++)

@@ -1,3 +1,14 @@
+<!--
+  File: EnOceanWorkbenchView.xaml
+  Purpose: Top-level shell for the EnOcean Workbench workspace, paired with EnOceanWorkbenchViewModel.
+  Layout Overview:
+    Row 0 (44 px): Segmented sub-navigation tabs (Live Feed, Charts, Senders, Dongles, Transmit),
+                   an optional Sample Mode preview pill, RX/TX packet counters, CoreService status pill,
+                   and quick Scan USB / Reconnect buttons.
+    Row 1 (Auto):  Dismissible Fluent InfoBar banner for service warnings, errors, or setup prompts.
+    Row 2 (*):     Viewport hosting all five child EnOcean sub-views, showing whichever tab is active.
+-->
+<!-- UserControl is a reusable WPF UI component; d:DataContext tells the IDE designer which ViewModel provides bindings. -->
 <UserControl x:Class="DataGathering.WPF.Views.EnOceanWorkbenchView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -8,10 +19,15 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:EnOceanWorkbenchViewModel, IsDesignTimeCreatable=False}">
 
+    <!-- Root Grid splits the workbench into 3 stacked rows: fixed header, auto-sized banner, and flexible content area.
+         DynamicResource brushes update automatically if the app switches between Light and Dark themes. -->
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
+            <!-- Row 0: Fixed 44-pixel top navigation and status toolbar -->
             <RowDefinition Height="44" />
+            <!-- Row 1: Auto-sizes to content height (collapses to 0 when the notification banner is hidden) -->
             <RowDefinition Height="Auto" />
+            <!-- Row 2: Star (*) takes all remaining vertical space for the active sub-view -->
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -21,6 +37,7 @@
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="12,0">
+            <!-- 3-column header layout: Auto (left tabs), * (center spacer/sample pill), Auto (right status & actions) -->
             <Grid VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -36,7 +53,10 @@
                         BorderThickness="1"
                         Padding="2"
                         VerticalAlignment="Center">
+                    <!-- Horizontal StackPanel arranges the 5 tab buttons side by side -->
                     <StackPanel Orientation="Horizontal">
+                        <!-- RadioButtons sharing GroupName="EnOceanSubNav" behave like mutually exclusive tabs.
+                             IsChecked reflects the ViewModel property (OneWay), while Command switches tabs via CommandParameter. -->
                         <RadioButton GroupName="EnOceanSubNav"
                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                      Height="26" Padding="10,0" FontSize="11.5"
@@ -45,6 +65,7 @@
                                      CommandParameter="0">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="Live Feed" />
+                                <!-- Live badge showing the number of currently visible telegram rows -->
                                 <Border CornerRadius="7" Padding="5,0" Margin="6,0,0,0"
                                         Background="{DynamicResource ControlFillColorSecondaryBrush}">
                                     <TextBlock Text="{Binding DisplayedTelegrams.Count, Mode=OneWay}"
@@ -54,6 +75,7 @@
                             </StackPanel>
                         </RadioButton>
 
+                        <!-- Tab 1: Charts (badge displays count of discovered chartable metrics) -->
                         <RadioButton GroupName="EnOceanSubNav"
                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                      Height="26" Padding="10,0" FontSize="11.5"
@@ -71,6 +93,7 @@
                             </StackPanel>
                         </RadioButton>
 
+                        <!-- Tab 2: Senders (badge displays selected/total sender summary, e.g. "3/12") -->
                         <RadioButton GroupName="EnOceanSubNav"
                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                      Height="26" Padding="10,0" FontSize="11.5"
@@ -88,6 +111,7 @@
                             </StackPanel>
                         </RadioButton>
 
+                        <!-- Tab 3: Dongles (badge displays count of detected USB receivers) -->
                         <RadioButton GroupName="EnOceanSubNav"
                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
                                      Height="26" Padding="10,0" FontSize="11.5"
@@ -105,6 +129,7 @@
                             </StackPanel>
                         </RadioButton>
 
+                        <!-- Tab 4: Transmit Studio -->
                         <RadioButton Content="Transmit"
                                      GroupName="EnOceanSubNav"
                                      Style="{StaticResource HeaderSegmentRadioButtonStyle}"
@@ -116,6 +141,7 @@
                 </Border>
 
                 <!-- Center: Sample Mode Banner Pill -->
+                <!-- BoolToVis is a StaticResource converter that turns True into Visible and False into Collapsed -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"
                             Visibility="{Binding IsSampleMode, Converter={StaticResource BoolToVis}}">
                     <Border CornerRadius="10"
@@ -128,11 +154,13 @@
                                        FontSize="10.5" FontWeight="SemiBold"
                                        Foreground="{DynamicResource DemoBadgeForegroundBrush}"
                                        Margin="0,0,8,0" />
+                            <!-- Triggers a simulated incoming telegram so users can test UI reactions without hardware -->
                             <Button Content="Ping"
                                     Style="{StaticResource CompactToolbarButtonStyle}"
                                     Height="19" FontSize="10" Padding="6,0" Margin="0,0,4,0"
                                     Command="{Binding SimulateSamplePingCommand}"
                                     ToolTip="Simulate one live incoming packet with pulse animation" />
+                            <!-- Leaves sample preview mode and restores real hardware/SQLite state -->
                             <Button Content="Exit"
                                     Style="{StaticResource CompactToolbarButtonStyle}"
                                     Height="19" FontSize="10" Padding="6,0"
@@ -143,6 +171,7 @@
 
                 <!-- Right: CoreService Pill, Counters & Quick Dongle Actions -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Total received (RX) and transmitted (TX) counters formatted with thousands separators ({0:N0}) -->
                     <TextBlock Text="RX" Style="{StaticResource MutedLabelTextStyle}" Margin="0,0,4,0" />
                     <TextBlock Text="{Binding RxCountDisplay, StringFormat={}{0:N0}}"
                                Style="{StaticResource TabularValueTextStyle}"
@@ -153,6 +182,7 @@
                                Style="{StaticResource TabularValueTextStyle}"
                                FontSize="11.5" FontWeight="SemiBold" Margin="0,0,10,0" />
 
+                    <!-- CoreService connection status pill with tooltip explaining current pipe/service state -->
                     <Border CornerRadius="12"
                             Padding="8,3"
                             Margin="0,0,6,0"
@@ -161,6 +191,7 @@
                             BorderThickness="1"
                             ToolTip="{Binding ServicePillTooltip}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <!-- Status indicator dot: defaults to error red, switching to amber when connecting or green when connected via DataTriggers -->
                             <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
                                 <Ellipse.Style>
                                     <Style TargetType="Ellipse">
@@ -182,6 +213,7 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Quick hardware actions: scan USB ports for dongles or reconnect to CoreService -->
                     <Button Content="Scan USB"
                             Style="{StaticResource CompactToolbarButtonStyle}"
                             Height="25" FontSize="11"
@@ -196,6 +228,7 @@
         </Border>
 
         <!-- Row 1: Dismissible Fluent InfoBar Notification Banner -->
+        <!-- Shown only when IsNotificationVisible is true; DataTriggers recolor the banner for Warning or Error severity -->
         <Border Grid.Row="1"
                 Padding="12,7"
                 BorderThickness="0,0,0,1"
@@ -223,6 +256,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
+                <!-- Severity dot matching the banner's Info / Warning / Error state -->
                 <Ellipse Grid.Column="0" Width="8" Height="8" Margin="0,4,10,0" VerticalAlignment="Top">
                     <Ellipse.Style>
                         <Style TargetType="Ellipse">
@@ -239,12 +273,14 @@
                     </Ellipse.Style>
                 </Ellipse>
 
+                <!-- Notification text combining bold title and muted message using inline Run spans -->
                 <TextBlock Grid.Column="1" TextWrapping="Wrap" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,12,0">
                     <Run Text="{Binding NotificationTitle, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource LiveValueBrush}" />
                     <Run Text="  " />
                     <Run Text="{Binding NotificationMessage, Mode=OneWay}" Foreground="{DynamicResource MutedLabelBrush}" />
                 </TextBlock>
 
+                <!-- Banner action buttons: Setup Guide, conditional Retry, and Dismiss (X) -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Setup Guide"
                             Style="{StaticResource CompactToolbarButtonStyle}"
@@ -267,8 +303,10 @@
         </Border>
 
         <!-- Row 2: Active Sub-View Viewport -->
+        <!-- All five child views occupy the same Grid cell; only the currently selected view has Visibility=Visible -->
         <Grid Grid.Row="2">
             <views:EnOceanLiveFeedView Visibility="{Binding IsLiveFeedSectionSelected, Converter={StaticResource BoolToVis}}" />
+            <!-- EnOceanChartView uses a dedicated child ViewModel (Charts), so Visibility reaches back up to the parent UserControl's DataContext via RelativeSource -->
             <views:EnOceanChartView DataContext="{Binding Charts}"
                                     Visibility="{Binding DataContext.IsChartsSectionSelected, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}" />
             <views:EnOceanSendersView Visibility="{Binding IsSendersSectionSelected, Converter={StaticResource BoolToVis}}" />

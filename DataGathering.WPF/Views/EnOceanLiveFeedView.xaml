@@ -1,3 +1,16 @@
+<!--
+  File: EnOceanLiveFeedView.xaml
+  Purpose: Renders the "Live Feed" tab of the EnOcean Workbench, bound to EnOceanWorkbenchViewModel.
+  Layout Overview:
+    Row 0 (38 px): Filter toolbar (sender filter toggle, active target dongle summary, dongle dropdown,
+                   live search box, Pause/Auto-Scroll toggles, Clear/CSV buttons, Inspector toggle).
+    Row 1 (*):     Two-pane split workspace:
+                     Left (*):      UI-virtualized DataGrid of RX/TX telegrams + onboarding empty-state overlay.
+                     Center (Auto): Vertical GridSplitter to resize the inspector pane.
+                     Right (320):   Collapsible Packet & EEP Inspector (guidance, alias shortcut, EEP assignment,
+                                    decoded physical fields table, and raw ESP3 hex frame with Copy button).
+-->
+<!-- UserControl bound to EnOceanWorkbenchViewModel; d:DataContext assists IDE XAML design/IntelliSense -->
 <UserControl x:Class="DataGathering.WPF.Views.EnOceanLiveFeedView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -7,6 +20,7 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:EnOceanWorkbenchViewModel, IsDesignTimeCreatable=False}">
 
+    <!-- Root Grid divides the view into a compact 38 px toolbar row and the main split-pane feed row -->
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="38" />
@@ -19,6 +33,7 @@
                 BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                 BorderThickness="0,0,0,1"
                 Padding="12,0">
+            <!-- 3-column toolbar: left sender filter controls, center target dongle label, right search/capture actions -->
             <Grid VerticalAlignment="Center">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -26,6 +41,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
+                <!-- Left: Filter Selected toggle (Mode=TwoWay) + shortcut button to the Senders tab (index 2) -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <ToggleButton Height="24" Padding="9,0" FontSize="11" Margin="0,0,8,0"
                                   Style="{StaticResource FluentRestrainedToggleButtonStyle}"
@@ -51,6 +67,7 @@
                             ToolTip="Open Senders directory to filter noise and assign 1-to-1 aliases" />
                 </StackPanel>
 
+                <!-- Center: Displays currently targeted USB dongle serial/name, trimming cleanly with "..." if narrow -->
                 <TextBlock Grid.Column="1"
                            Text="{Binding TargetDongleSummary, StringFormat=Active Target: {0}, Mode=OneWay}"
                            Style="{StaticResource MutedLabelTextStyle}"
@@ -59,16 +76,20 @@
                            Margin="12,0"
                            VerticalAlignment="Center" />
 
+                <!-- Right: Dongle filter, live text search, Pause/Auto toggles, Clear/CSV export, and Inspector toggle -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <ComboBox Width="118" Height="25" FontSize="11" Margin="0,0,4,0"
                               ItemsSource="{Binding DongleFilterOptions}"
                               SelectedItem="{Binding SelectedDongleFilter}" />
 
+                    <!-- Layered Grid pairs a TextBox with a non-clickable watermark TextBlock shown only when FilterText is empty -->
                     <Grid Width="155" Margin="0,0,4,0">
+                        <!-- UpdateSourceTrigger=PropertyChanged filters the feed immediately on every keystroke -->
                         <TextBox Height="25" FontSize="11" Padding="7,0,6,0"
                                  VerticalContentAlignment="Center"
                                  Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
                                  ToolTip="Filter by Alias, Sender ID, EEP profile, RORG, summary, or hex" />
+                        <!-- IsHitTestVisible="False" lets mouse clicks pass through to the TextBox underneath -->
                         <TextBlock Text="Filter telegrams…"
                                    IsHitTestVisible="False"
                                    FontSize="10.5"
@@ -118,12 +139,18 @@
         <!-- Row 1: Virtualized DataGrid + Vertical GridSplitter + EEP Inspector -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
+                <!-- Column 0: Main telegrams table -->
                 <ColumnDefinition x:Name="TelegramsCol" Width="*" MinWidth="260" />
+                <!-- Column 1: Draggable splitter bar -->
                 <ColumnDefinition Width="Auto" />
+                <!-- Column 2: Side inspector pane (320 px default, resizable between 220 and 520 px) -->
                 <ColumnDefinition x:Name="EepInspectorCol" Width="320" MinWidth="220" MaxWidth="520" />
             </Grid.ColumnDefinitions>
 
+            <!-- Left Pane: Live Telegram DataGrid + Empty State Overlay -->
             <Grid Grid.Column="0" ClipToBounds="True">
+                <!-- VirtualizingPanel + Recycling mode keep memory and CPU low even with thousands of live telegram rows.
+                     SelectedItem (Mode=TwoWay) drives the Packet & EEP Inspector pane on the right. -->
                 <DataGrid x:Name="TelegramsGrid"
                           BorderThickness="0"
                           AutoGenerateColumns="False"
@@ -150,10 +177,12 @@
                           SelectedItem="{Binding SelectedTelegram, Mode=TwoWay}">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="Time" Binding="{Binding TimeDisplay, Mode=OneWay}" Width="84" />
+                        <!-- Dir Column: DataGridTemplateColumn renders a colored RX/TX pill badge per EnOceanTelegramRow -->
                         <DataGridTemplateColumn Header="Dir" Width="44">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate DataType="{x:Type vm:EnOceanTelegramRow}">
                                     <Border CornerRadius="3" Padding="5,1" HorizontalAlignment="Center">
+                                        <!-- DataTrigger switches background/text brushes when IsTx is True -->
                                         <Border.Style>
                                             <Style TargetType="Border">
                                                 <Setter Property="Background" Value="{DynamicResource RxBadgeBackgroundBrush}" />
@@ -189,6 +218,7 @@
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate DataType="{x:Type vm:EnOceanTelegramRow}">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0">
+                                        <!-- Bold 1-to-1 alias shown only when HasSenderAlias is True -->
                                         <TextBlock Text="{Binding SenderAlias, Mode=OneWay}"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource LiveValueBrush}"
@@ -196,6 +226,7 @@
                                                    MaxWidth="94"
                                                    Margin="0,0,5,0"
                                                    Visibility="{Binding HasSenderAlias, Converter={StaticResource BoolToVis}}" />
+                                        <!-- Monospace SenderHex ID dims to MutedLabelBrush when an alias is already displayed beside it -->
                                         <TextBlock Text="{Binding SenderHex, Mode=OneWay}"
                                                    FontFamily="Consolas"
                                                    FontSize="10.5"
@@ -218,12 +249,14 @@
 
                         <DataGridTextColumn Header="EEP" Binding="{Binding ProfileId, Mode=OneWay}" Width="72" />
                         <DataGridTextColumn Header="RSSI" Binding="{Binding RssiDisplay, Mode=OneWay}" Width="58" />
+                        <!-- Width="*" stretches Decoded Summary to fill remaining horizontal table space -->
                         <DataGridTextColumn Header="Decoded Summary" Binding="{Binding Summary, Mode=OneWay}" Width="*" MinWidth="160" />
                         <DataGridTextColumn Header="Data (Hex)" Binding="{Binding DataHex, Mode=OneWay}" Width="116" />
                     </DataGrid.Columns>
                 </DataGrid>
 
                 <!-- Helpful 4-step empty state overlay -->
+                <!-- Appears centered over the empty DataGrid whenever DisplayedTelegrams.Count is 0 -->
                 <Border HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         MaxWidth="440"
@@ -269,6 +302,7 @@
                 </Border>
             </Grid>
 
+            <!-- Draggable vertical splitter; code-behind persists user-resized width on DragCompleted -->
             <GridSplitter x:Name="EepInspectorSplitter"
                           Grid.Column="1"
                           Style="{StaticResource FluentVerticalSplitterStyle}"
@@ -282,6 +316,7 @@
                     ClipToBounds="True"
                     Visibility="{Binding IsInspectorExpanded, Converter={StaticResource BoolToVis}}">
                 <Grid>
+                    <!-- 6 rows: title, guidance callout, sender quick-card, EEP selector, decoded fields grid (*), and raw hex footer -->
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
@@ -327,6 +362,7 @@
                     </Border>
 
                     <!-- EEP Profile Assignment -->
+                    <!-- Shown only when the active radio protocol supports EnOcean Equipment Profiles (SupportsErpTabs) -->
                     <StackPanel Grid.Row="3" Margin="0,0,0,8"
                                 Visibility="{Binding SupportsErpTabs, Converter={StaticResource BoolToVis}}">
                         <TextBlock Style="{StaticResource MutedLabelTextStyle}" FontSize="10.5" Margin="0,0,0,3" TextTrimming="CharacterEllipsis">
@@ -341,6 +377,7 @@
                             <ComboBox Grid.Column="0" Height="26" FontSize="11"
                                       ItemsSource="{Binding AvailableEepProfiles}"
                                       SelectedItem="{Binding SelectedAssignProfile}">
+                                <!-- Custom DataTemplate displays both ProfileId and human-readable Title in the dropdown -->
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock FontSize="11" TextTrimming="CharacterEllipsis">

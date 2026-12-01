@@ -1,3 +1,10 @@
+<!--
+  File: ContextualHelpDrawerView.xaml
+  Purpose: Slide-out right-side Quick Reference panel (toggled with F1 or the Help button).
+           Shows context-aware tips depending on whether the BLE or EnOcean workspace is active,
+           plus global shortcuts and quick links to the full Help Center or sample data.
+  DataContext: MainViewModel (uses IsBleWorkspaceSelected, IsEnOceanWorkspaceSelected, and help/demo commands).
+-->
 <UserControl x:Class="DataGathering.WPF.Views.ContextualHelpDrawerView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -7,9 +14,11 @@
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}">
 
+    <!-- Drawer shell with a 1px left divider separating it from the main workspace -->
     <Border Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
             BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
             BorderThickness="1,0,0,0">
+        <!-- 3-row Grid: 44px top header (aligned with main KPI bar), scrollable (*) body, and Auto footer -->
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="44" />
@@ -22,6 +31,7 @@
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,0,0,1"
                     Padding="12,0">
+                <!-- DockPanel pins the close button to the right edge and lets the title fill the left side -->
                 <DockPanel VerticalAlignment="Center">
                     <Button DockPanel.Dock="Right"
                             Content="✕"
@@ -45,12 +55,15 @@
             </Border>
 
             <!-- Context-Aware Scrollable Reference Body -->
+            <!-- Vertical ScrollViewer lets long cheat-sheets scroll cleanly without horizontal overflow -->
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12,10">
                 <StackPanel>
 
                     <!-- Section A: BLE Telemetry Quick Help -->
+                    <!-- Shown only when the user is viewing the BLE Telemetry workspace -->
                     <StackPanel Visibility="{Binding IsBleWorkspaceSelected, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="BLE CHANNELS (0x03DA)" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,6" />
+                        <!-- FluentCardStyle draws a rounded surface card matching the active theme -->
                         <Border Style="{StaticResource FluentCardStyle}" Padding="10,8" Margin="0,0,0,10">
                             <TextBlock Text="• Temp (°C) &amp; Humidity (% r.h.)&#x0a;• Light (lux ambient/solar cell)&#x0a;• Power (mV energy storage)&#x0a;• RSSI (dBm radio signal strength)"
                                        Style="{StaticResource MutedLabelTextStyle}" FontSize="11" TextWrapping="Wrap" LineHeight="16" />
@@ -58,6 +71,7 @@
 
                         <TextBlock Text="CHART CONTROLS" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,6" />
 
+                        <!-- Shortcut cheat-sheet card: each DockPanel puts the keycap badge on the right and action text on the left -->
                         <Border Style="{StaticResource FluentCardStyle}" Padding="10,9" Margin="0,0,0,10">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,6">
@@ -105,6 +119,7 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Signal strength color legend and AES-128-CCM key icon explanation -->
                         <TextBlock Text="SENSOR BADGES &amp; SIGNAL" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,4,0,8" />
                         <Border Style="{StaticResource FluentCardStyle}" Padding="10,9" Margin="0,0,0,10">
                             <StackPanel>
@@ -127,6 +142,7 @@
                     </StackPanel>
 
                     <!-- Section B: EnOcean Live Quick Help -->
+                    <!-- Shown only when the user is viewing the EnOcean Live workspace -->
                     <StackPanel Visibility="{Binding IsEnOceanWorkspaceSelected, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="ENOCEAN QUICK GUIDE" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,8" />
 
@@ -148,6 +164,7 @@
                     </StackPanel>
 
                     <!-- Section C: General App Shortcuts -->
+                    <!-- Always visible regardless of the active workspace -->
                     <TextBlock Text="APP SHORTCUTS" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,4,0,8" />
                     <Border Style="{StaticResource FluentCardStyle}" Padding="10,9">
                         <StackPanel>
@@ -181,6 +198,7 @@
             </ScrollViewer>
 
             <!-- Drawer Footer Actions -->
+            <!-- Pinned action buttons to open the full Help Center workspace or load demo data -->
             <Border Grid.Row="2"
                     BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,1,0,0"

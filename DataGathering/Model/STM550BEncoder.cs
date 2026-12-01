@@ -1,5 +1,15 @@
-﻿// STM550BEncoder.cs: Decodes raw Bluetooth Low Energy (BLE) sensor telegrams transmitted by an EnOcean STM 550B multisensor.
-// It extracts the sequence counter, security signature, and individual sensor readings (temperature, humidity, light, voltage, acceleration, magnet).
+﻿// ============================================================================
+// File: DataGathering/Model/STM550BEncoder.cs
+// Purpose: Defines the internal STM550BEncoder class, which acts like a packet
+//          translator decoding raw EnOcean STM 550B Bluetooth Low Energy (BLE)
+//          bytes into human-readable TelegramDescriptor entries for the MAUI UI.
+// Solution Role: Lives in DataGathering.Model and is used by MAUI pages to
+//                decode EnOcean STM 550B telegram payloads into temperature,
+//                voltage, energy level, illumination, humidity, acceleration,
+//                and magnet contact readings.
+// C# Keywords: using, namespace, internal, class, enum, byte, record, private,
+//              Span&lt;byte&gt;, Queue&lt;byte&gt;, List&lt;byte&gt;, switch, bitwise (&amp;, |, &lt;&lt;, &gt;&gt;).
+// ============================================================================
 
 // Imports core system types (Span, Convert, BitConverter).
 using System;
@@ -11,26 +21,8 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-// Places these model types in the DataGathering.Model namespace.
+// Places STM550BEncoder in the DataGathering.Model namespace.
 namespace DataGathering.Model;
-
-/// <summary>
-/// Immutable data record holding the raw fields of a received BLE telegram.
-/// A "record" in C# is a concise class primarily used to store immutable data values.
-/// </summary>
-/// <param name="Address">64-bit Bluetooth device address.</param>
-/// <param name="dBm">Received signal strength indicator (RSSI) in decibel-milliwatts.</param>
-/// <param name="Manufacturer">16-bit Bluetooth SIG manufacturer/company identifier (e.g., 0x03DA for EnOcean).</param>
-/// <param name="Data">Raw manufacturer-specific payload byte array.</param>
-public record TelegramRaw(ulong Address, short dBm, ushort Manufacturer, byte[] Data);
-
-/// <summary>
-/// Immutable key-value record representing one decoded sensor field for display in the UI ListView.
-/// </summary>
-/// <param name="Property">Name of the decoded field (e.g., "TEMPERATURE", "HUMIDITY", "Sequence Counter").</param>
-/// <param name="Value">Formatted human-readable measurement or hex string (e.g., "22.50 °C").</param>
-public record TelegramDescriptor(string Property, string Value);
-
 
 /// <summary>
 /// Parses and decodes EnOcean STM550B BLE manufacturer-specific telegram payloads into <see cref="TelegramDescriptor"/> items.

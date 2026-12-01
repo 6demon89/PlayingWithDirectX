@@ -1,12 +1,24 @@
-﻿<Application x:Class="DataGathering.WPF.App"
+﻿<!--
+  App.xaml defines the global WPF Application object and application-wide UI resources.
+  "x:Class" links this XAML markup to the C# code-behind class DataGathering.WPF.App (in App.xaml.cs).
+  "xmlns" declares XML namespaces: the default WPF UI namespace and the "x:" XAML language namespace.
+  "ThemeMode='Dark'" starts the app with Windows 11 Fluent dark styling, and "ShutdownMode='OnMainWindowClose'"
+  exits the entire application as soon as the main window is closed.
+-->
+<Application x:Class="DataGathering.WPF.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ThemeMode="Dark"
              ShutdownMode="OnMainWindowClose">
+    <!-- Application.Resources holds shared styles, colors, and converters available to every window and view in the app. -->
     <Application.Resources>
+        <!-- ResourceDictionary is a lookup table of named UI assets (styles, brushes, converters) keyed by x:Key or TargetType. -->
         <ResourceDictionary>
+            <!-- MergedDictionaries combines external ResourceDictionary files so their resources load into this app's global scope. -->
             <ResourceDictionary.MergedDictionaries>
+                <!-- Loads Microsoft's built-in Windows 11 Fluent theme styles and system color brushes via a pack URI. -->
                 <ResourceDictionary Source="pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.xaml" />
+                <!-- Loads this project's custom colors, typography, and control styles from Resources/Styles.xaml. -->
                 <ResourceDictionary Source="Resources/Styles.xaml" />
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
