@@ -293,7 +293,7 @@ public sealed class D3DRadarChartHost : D3DHost
             _context.ClearState();
             _context.Flush();
 
-            _swapChain.ResizeBuffers(0, (uint)w, (uint)h, Format.Unknown, SwapChainFlags.None);
+            _swapChain.ResizeBuffers(0, (uint)w, (uint)h, Format.Unknown, _swapChainFlags);
             CreateBackbufferResources();
             _overlayDirty = true;
         }
@@ -421,6 +421,9 @@ public sealed class D3DRadarChartHost : D3DHost
         // Only draw when dirty and all Direct2D/DXGI targets are valid.
         if (!_overlayDirty || _swapChain is null || _d2dContext is null || _d2dTargetBitmap is null || _d2dFactory is null)
             return;
+
+        // Wait briefly on DXGI's waitable object to cap queued frames at 1 for low input latency.
+        WaitForNextFrameSlot(16);
 
         // Begin Direct2D drawing onto the swap-chain backbuffer bitmap.
         _d2dContext.Target = _d2dTargetBitmap;
@@ -586,6 +589,7 @@ public sealed class D3DRadarChartHost : D3DHost
         _d2dContext?.Dispose(); _d2dContext = null;
         _d2dFactory?.Dispose(); _d2dFactory = null;
         _dwriteFactory?.Dispose(); _dwriteFactory = null;
+        ReleaseFrameLatencyWaitableObject();
         _swapChain?.Dispose(); _swapChain = null;
         _context?.Dispose(); _context = null;
         _device?.Dispose(); _device = null;

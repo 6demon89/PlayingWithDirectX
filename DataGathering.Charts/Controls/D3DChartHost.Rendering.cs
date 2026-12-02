@@ -440,8 +440,8 @@ public partial class D3DChartHost
             ReleaseBackbufferResources();
             _context.Flush();
 
-            // Ask DXGI to resize the SwapChain buffers while preserving buffer count and pixel format.
-            _swapChain.ResizeBuffers(0, (uint)width, (uint)height, Format.Unknown, SwapChainFlags.None);
+            // Ask DXGI to resize the SwapChain buffers while preserving buffer count, pixel format, and latency flags.
+            _swapChain.ResizeBuffers(0, (uint)width, (uint)height, Format.Unknown, _swapChainFlags);
             CreateBackbufferResources();
 
             // Mark grid, GPU scene, and 2D overlays dirty so the resized frame is fully repainted.
@@ -649,6 +649,9 @@ public partial class D3DChartHost
         bool needsSceneRedraw = _chartDirty || _gridDirty || _sceneDirty;
         if (!_ignoreDirty && !needsSceneRedraw && !_overlayDirty)
             return;
+
+        // Wait on DXGI's frame-latency waitable object (bounded to 16 ms) before submitting GPU work.
+        WaitForNextFrameSlot(16);
 
         long frameStartTicks = _frameTimer.ElapsedTicks;
 
@@ -1970,7 +1973,8 @@ public partial class D3DChartHost
         _d2dFactory?.Dispose();
         _dwriteFactory?.Dispose();
 
-        // Dispose the DXGI SwapChain, D3D11 immediate context, and D3D11 device last.
+        // Release DXGI frame-latency handle and dispose SwapChain, D3D11 immediate context, and D3D11 device last.
+        ReleaseFrameLatencyWaitableObject();
         _swapChain?.Dispose();
         _context?.Dispose();
         _device?.Dispose();

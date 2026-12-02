@@ -52,12 +52,26 @@
                             BorderThickness="1"
                             CornerRadius="5"
                             Padding="7,2"
-                            Margin="10,0,16,0"
+                            Margin="10,0,6,0"
                             VerticalAlignment="Center">
                         <TextBlock Text="D3D11 · ZERO AGGREGATION"
                                    FontSize="10"
                                    FontWeight="Bold"
                                    Foreground="{DynamicResource AccentBrush}" />
+                    </Border>
+                    <!-- Single-CCD pinning and NVIDIA low-latency badge; hovering shows full topology and OS safeguard details -->
+                    <Border Background="{DynamicResource SurfaceElevatedBrush}"
+                            BorderBrush="{DynamicResource SuccessBrush}"
+                            BorderThickness="1"
+                            CornerRadius="5"
+                            Padding="7,2"
+                            Margin="0,0,14,0"
+                            VerticalAlignment="Center"
+                            ToolTip="{Binding AffinityTooltipText, Mode=OneWay}">
+                        <TextBlock Text="{Binding AffinityBadgeText, Mode=OneWay}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SuccessBrush}" />
                     </Border>
 
                     <!-- Segmented RadioButtons switch TabControl tabs via IsLabTabSelected / SelectLabTabCommand -->

@@ -284,7 +284,17 @@ public class D3DHost : HwndHost, IDisposable
     protected ID3D11RasterizerState? _rasterizerState;
     /// <summary>Direct3D blend state controlling alpha transparency blending for GPU primitives.</summary>
     protected ID3D11BlendState? _blend;
+    /// <summary>Flags active on <see cref="_swapChain"/> (must be passed back to <c>ResizeBuffers</c>).</summary>
+    protected SwapChainFlags _swapChainFlags = SwapChainFlags.None;
+    /// <summary>Win32 waitable event handle exposed by <see cref="IDXGISwapChain2"/> when frame-latency waitable pacing is active.</summary>
+    protected nint _frameLatencyWaitableObject;
     #endregion
+
+    /// <summary>Gets the friendly model name of the active Direct3D 11 graphics adapter.</summary>
+    public string ActiveGpuName { get; private set; } = "Default Hardware GPU";
+
+    /// <summary>Gets <c>true</c> when the active Direct3D 11 graphics adapter is an NVIDIA GPU (<c>0x10DE</c>).</summary>
+    public bool IsNvidiaGpu { get; private set; }
 
     /// <summary>
     /// Updates the native Win32 mouse cursor displayed over this host window if it differs from the current cursor.
@@ -319,8 +329,9 @@ public class D3DHost : HwndHost, IDisposable
     };
 
     /// <summary>
-    /// Creates the core Direct3D 11 device, DXGI swap chain bound to <paramref name="hwnd"/>,
-    /// Direct2D 1.1 device context, and DirectWrite factory.
+    /// Creates the core Direct3D 11 device (explicitly preferring the highest-performance hardware GPU
+    /// such as a discrete NVIDIA GPU on hybrid systems), caps frame queuing to 1 frame, creates a
+    /// low-latency waitable DXGI swap chain bound to <paramref name="hwnd"/>, and initializes Direct2D/DirectWrite.
     /// </summary>
     /// <param name="hwnd">The native Win32 window handle that will display rendered frames.</param>
     protected void InitializeD3DCore(nint hwnd)
@@ -334,17 +345,94 @@ public class D3DHost : HwndHost, IDisposable
             FeatureLevel.Level_11_0
         ];
 
-        // Create the hardware GPU device and grab its immediate command context.
-        _device = D3D11CreateDevice(DriverType.Hardware, flags, requested);
-        _context = _device.ImmediateContext;
+        // Clear any leftover waitable handle before recreating the device/swapchain.
+        ReleaseFrameLatencyWaitableObject();
+        _swapChainFlags = SwapChainFlags.None;
+
+        // Explicitly pick the highest-performance non-software adapter (e.g., discrete NVIDIA RTX over Ryzen iGPU)
+        // so Windows Optimus / hybrid graphics never routes frames through an integrated GPU.
+        IDXGIAdapter1? preferredAdapter = TrySelectHighPerformanceAdapter();
+        bool createdWithExplicitAdapter = false;
+        if (preferredAdapter is not null)
+        {
+            using (preferredAdapter)
+            {
+                try
+                {
+                    AdapterDescription1 adapterDesc = preferredAdapter.Description1;
+                    ActiveGpuName = string.IsNullOrWhiteSpace(adapterDesc.Description)
+                        ? "Hardware GPU"
+                        : adapterDesc.Description.Trim();
+                    IsNvidiaGpu = adapterDesc.VendorId == 0x10DE;
+
+                    // Direct3D 11 requires DriverType.Unknown whenever an explicit IDXGIAdapter is supplied.
+                    Result createResult = D3D11CreateDevice(
+                        preferredAdapter,
+                        DriverType.Unknown,
+                        flags,
+                        requested,
+                        out _device,
+                        out _context);
+
+                    createdWithExplicitAdapter = createResult.Success && _device is not null && _context is not null;
+                    if (!createdWithExplicitAdapter)
+                    {
+                        _context?.Dispose();
+                        _device?.Dispose();
+                        _context = null;
+                        _device = null;
+                    }
+                }
+                catch
+                {
+                    _context?.Dispose();
+                    _device?.Dispose();
+                    _context = null;
+                    _device = null;
+                    createdWithExplicitAdapter = false;
+                }
+            }
+        }
+
+        if (!createdWithExplicitAdapter)
+        {
+            // Fallback: create the hardware GPU device on the default adapter and grab its immediate command context.
+            _device = D3D11CreateDevice(DriverType.Hardware, flags, requested);
+            _context = _device.ImmediateContext;
+        }
+
+        // NVIDIA / D3D11 driver optimization: limit pre-rendered queued frames at the DXGI device level to 1
+        // so mouse pans/crosshairs never lag behind a multi-frame driver queue.
+        try
+        {
+            using var dxgiDevice1 = _device!.QueryInterfaceOrNull<IDXGIDevice1>();
+            dxgiDevice1?.SetMaximumFrameLatency(1);
+        }
+        catch
+        {
+            // Safe to ignore if the driver rejects SetMaximumFrameLatency.
+        }
 
         // Walk the COM object hierarchy (Device -> Adapter -> DXGI Factory) to create a swap chain.
         // `using var` automatically calls Dispose() at the end of this method to release COM references.
-        using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
+        using var dxgiDevice = _device!.QueryInterface<IDXGIDevice>();
         using var adapter = dxgiDevice.GetAdapter();
+        if (!createdWithExplicitAdapter)
+        {
+            using var adapter1 = adapter.QueryInterfaceOrNull<IDXGIAdapter1>();
+            if (adapter1 is not null)
+            {
+                AdapterDescription1 adapterDesc = adapter1.Description1;
+                ActiveGpuName = string.IsNullOrWhiteSpace(adapterDesc.Description)
+                    ? "Hardware GPU"
+                    : adapterDesc.Description.Trim();
+                IsNvidiaGpu = adapterDesc.VendorId == 0x10DE;
+            }
+        }
         using var factory = adapter.GetParent<IDXGIFactory2>();
 
         // Configure a double-buffered flip-model swap chain matching the host window size (Width/Height = 0 auto-sizes to HWND).
+        // Enable FrameLatencyWaitableObject so the CPU waits only for an actual free backbuffer slot without building a 3-frame NVIDIA queue.
         var scDesc = new SwapChainDescription1
         {
             Format = Format.B8G8R8A8_UNorm,
@@ -356,18 +444,114 @@ public class D3DHost : HwndHost, IDisposable
             Stereo = false,
             AlphaMode = AlphaMode.Ignore,
             Width = 0,
-            Height = 0
+            Height = 0,
+            Flags = SwapChainFlags.FrameLatencyWaitableObject
         };
 
-        // Bind the swap chain directly to our native child HWND and disable Alt+Enter fullscreen hijacking.
-        _swapChain = factory.CreateSwapChainForHwnd(_device, hwnd, scDesc);
+        // Bind the swap chain directly to our native child HWND; fall back without FrameLatencyWaitableObject if unsupported.
+        try
+        {
+            _swapChain = factory.CreateSwapChainForHwnd(_device, hwnd, scDesc);
+            _swapChainFlags = SwapChainFlags.FrameLatencyWaitableObject;
+        }
+        catch
+        {
+            scDesc.Flags = SwapChainFlags.None;
+            _swapChainFlags = SwapChainFlags.None;
+            _swapChain = factory.CreateSwapChainForHwnd(_device, hwnd, scDesc);
+        }
+
         factory.MakeWindowAssociation(hwnd, WindowAssociationFlags.IgnoreAll);
+
+        if ((_swapChainFlags & SwapChainFlags.FrameLatencyWaitableObject) != 0)
+        {
+            try
+            {
+                using var swapChain2 = _swapChain.QueryInterfaceOrNull<IDXGISwapChain2>();
+                if (swapChain2 is not null)
+                {
+                    swapChain2.MaximumFrameLatency = 1;
+                    _frameLatencyWaitableObject = swapChain2.FrameLatencyWaitableObject;
+                }
+            }
+            catch
+            {
+                _frameLatencyWaitableObject = nint.Zero;
+            }
+        }
 
         // Initialize Direct2D and DirectWrite on top of the same DXGI device for crisp 2D vector drawing and text.
         _d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory1>();
         using var d2dDevice = _d2dFactory.CreateDevice(dxgiDevice);
         _d2dContext = d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
         _dwriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>();
+    }
+
+    /// <summary>
+    /// Selects the highest-performance non-software DXGI adapter (using <see cref="IDXGIFactory6"/> when available).
+    /// </summary>
+    private static IDXGIAdapter1? TrySelectHighPerformanceAdapter()
+    {
+        try
+        {
+            using var factory2 = DXGI.CreateDXGIFactory1<IDXGIFactory2>();
+            using var factory6 = factory2.QueryInterfaceOrNull<IDXGIFactory6>();
+            if (factory6 is not null)
+            {
+                for (uint idx = 0; ; idx++)
+                {
+                    Result hr = factory6.EnumAdapterByGpuPreference<IDXGIAdapter1>(
+                        idx,
+                        GpuPreference.HighPerformance,
+                        out IDXGIAdapter1? candidate);
+
+                    if (hr.Failure || candidate is null)
+                        break;
+
+                    if ((candidate.Description1.Flags & AdapterFlags.Software) == 0)
+                        return candidate;
+
+                    candidate.Dispose();
+                }
+            }
+
+            for (uint idx = 0; factory2.EnumAdapters1(idx, out IDXGIAdapter1? candidate).Success && candidate is not null; idx++)
+            {
+                if ((candidate.Description1.Flags & AdapterFlags.Software) == 0)
+                    return candidate;
+
+                candidate.Dispose();
+            }
+        }
+        catch
+        {
+            // Ignore probing errors and allow default D3D11CreateDevice fallback.
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Waits briefly (bounded to <paramref name="timeoutMs"/>) on the DXGI frame-latency waitable object
+    /// so NVIDIA/D3D11 never stalls behind a multi-frame backbuffer queue while never deadlocking WPF.
+    /// </summary>
+    /// <param name="timeoutMs">Maximum wait time in milliseconds (default 16 ms = 1 60 Hz frame).</param>
+    protected void WaitForNextFrameSlot(uint timeoutMs = 16)
+    {
+        if (_frameLatencyWaitableObject != nint.Zero)
+            WaitForSingleObjectEx(_frameLatencyWaitableObject, timeoutMs, false);
+    }
+
+    /// <summary>
+    /// Closes and clears the Win32 waitable handle acquired from <see cref="IDXGISwapChain2.FrameLatencyWaitableObject"/>.
+    /// </summary>
+    protected void ReleaseFrameLatencyWaitableObject()
+    {
+        if (_frameLatencyWaitableObject != nint.Zero)
+        {
+            CloseHandle(_frameLatencyWaitableObject);
+            _frameLatencyWaitableObject = nint.Zero;
+        }
     }
 
     /// <summary>
@@ -551,6 +735,7 @@ public class D3DHost : HwndHost, IDisposable
     /// </summary>
     protected virtual void Cleanup()
     {
+        ReleaseFrameLatencyWaitableObject();
     }
 
     #region Native Win32 Interop
@@ -610,6 +795,14 @@ public class D3DHost : HwndHost, IDisposable
     /// <summary>Returns <c>true</c> if the window is currently minimized (iconic).</summary>
     [DllImport("user32.dll")]
     private static extern bool IsIconic(nint hWnd);
+
+    /// <summary>Waits on a Win32 kernel handle (such as DXGI's frame-latency waitable object) up to <paramref name="dwMilliseconds"/>.</summary>
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObjectEx(nint hHandle, uint dwMilliseconds, bool bAlertable);
+
+    /// <summary>Closes an open Win32 kernel object handle so no handle leaks occur.</summary>
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint hObject);
 
     /// <summary>Win32 2D integer point structure matching native <c>POINT</c> memory layout.</summary>
     [StructLayout(LayoutKind.Sequential)]

@@ -8,6 +8,7 @@ using DataGathering.Charts.Axes;
 using DataGathering.Charts.Controls;
 using DataGathering.Charts.Demo.Services;
 using DataGathering.Charts.Models;
+using DataGathering.Charts.Performance;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -220,6 +221,10 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _zoomDisplay = "1.0×";
     /// <summary>Backing field for generated <c>LastInteractionEventText</c> shown in the footer bar.</summary>
     [ObservableProperty] private string _lastInteractionEventText = "Ready · 500,000 raw points rendered on GPU with zero aggregation";
+    /// <summary>Backing field for generated <c>AffinityBadgeText</c> showing active single-CCD and NVIDIA low-latency status.</summary>
+    [ObservableProperty] private string _affinityBadgeText = "CCD Pinning: Active";
+    /// <summary>Backing field for generated <c>AffinityTooltipText</c> showing full CPU CCD topology and driver safeguard details.</summary>
+    [ObservableProperty] private string _affinityTooltipText = string.Empty;
 
     /// <summary>Callback set by <see cref="MainWindow"/> to open a SaveFileDialog when Export PNG is clicked.</summary>
     public Action<string>? RequestExportPng { get; set; }
@@ -234,14 +239,25 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
         // "?? throw ..." is a null-coalescing throw expression rejecting null arguments immediately
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
 
-        // Build worker thread preset choices up to this CPU's logical processor count (capped at 16)
-        int maxCpu = Math.Clamp(Environment.ProcessorCount, 1, 16);
-        var workers = new List<int> { 1, 2, 4, 6, 8 };
+        // Read the single-CCD topology & NVIDIA latency guard report initialized in App.OnStartup
+        UiLatencyGuardReport? guardReport = App.LatencyGuard?.Report;
+        if (guardReport is not null)
+        {
+            _affinityBadgeText = guardReport.SummaryBadge;
+            _affinityTooltipText = guardReport.DetailedTooltip;
+        }
+
+        // Cap worker presets to the selected CCD's logical thread count so ParallelChartDataSeeder stays on the same L3 cache
+        int ccdLogicalCap = guardReport?.SelectedCcd?.LogicalCoreCount ?? Environment.ProcessorCount;
+        int maxCpu = Math.Clamp(ccdLogicalCap, 1, 16);
+        int recommendedWorkers = guardReport?.RecommendedSeederWorkers ?? Math.Clamp(maxCpu, 1, 8);
+        var workers = new List<int> { 1, 2, 4, 6, 8, recommendedWorkers };
         if (!workers.Contains(maxCpu))
             workers.Add(maxCpu);
         WorkerPresetOptions = workers.Where(w => w <= maxCpu).Distinct().OrderBy(w => w).ToArray();
-        _workerThreadCount = Math.Clamp(maxCpu, 1, 8);
-        _workerSummaryDisplay = $"{_workerThreadCount} parallel worker(s)";
+        // Leave headroom inside the pinned CCD for WPF UI, wpfgfx, and NVIDIA UMD driver threads
+        _workerThreadCount = recommendedWorkers;
+        _workerSummaryDisplay = $"{_workerThreadCount} parallel worker(s) (same CCD)";
 
         // Create initial chart series collections for both tabs
         EnsureSeriesCount(SeriesCount);
@@ -275,6 +291,8 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
     /// <returns>A <see cref="Task"/> representing the asynchronous startup work.</returns>
     public async Task InitializeAsync()
     {
+        // Re-verify the UI thread remains pinned to the selected CCD before starting streaming work
+        App.LatencyGuard?.EnsureCurrentThreadPinnedToSelectedCcd();
         _kpiTimer.Start();
         await SeedBulkAsync(500_000).ConfigureAwait(true);
         StartStreaming();

@@ -1,6 +1,8 @@
 // App.xaml.cs: C# code-behind for the WPF Application class (paired with App.xaml).
-// It handles app startup, creates and shows MainWindow, and switches color palettes
-// at runtime when the user toggles between Dark Mode and Light Mode.
+// It locks the entire process and WPF UI thread to one optimal CPU CCD / L3 cache domain
+// before any windows or Direct3D 11/WPF render threads are created, applies color themes,
+// creates MainWindow, and cleanly releases OS timer/MMCSS handles on exit.
+using DataGathering.Charts.Performance;
 using DataGathering.Charts.Themes;
 using System.Windows;
 using System.Windows.Media;
@@ -15,6 +17,13 @@ namespace DataGathering.Charts.Demo;
 public partial class App : Application
 {
     /// <summary>
+    /// Gets the process-wide single-CCD and NVIDIA low-latency guard initialized at startup.
+    /// Kept alive for the lifetime of the app so 1 ms OS timer resolution and MMCSS remain active
+    /// until <see cref="OnExit"/> disposes it.
+    /// </summary>
+    public static UiCcdLatencyGuard? LatencyGuard { get; private set; }
+
+    /// <summary>
     /// Tracks whether the light color theme is currently active (<c>true</c> = Light, <c>false</c> = Dark).
     /// <c>static</c> means there is one shared copy for the whole app, and <c>private set</c> lets only
     /// code inside <see cref="App"/> change it.
@@ -23,14 +32,19 @@ public partial class App : Application
 
     /// <summary>
     /// Runs automatically when WPF starts the application.
-    /// <c>protected override</c> replaces the base <see cref="Application.OnStartup"/> method to apply
-    /// the initial dark theme and open <see cref="MainWindow"/>.
+    /// <c>protected override</c> replaces the base <see cref="Application.OnStartup"/> method to pin
+    /// the process and UI thread to one CCD first, apply the initial dark theme, and open <see cref="MainWindow"/>.
     /// </summary>
     /// <param name="e">Startup arguments passed by Windows (such as command-line parameters).</param>
     protected override void OnStartup(StartupEventArgs e)
     {
         // Let the base WPF Application class perform its standard startup initialization first
         base.OnStartup(e);
+
+        // Pin process CPU sets / CCD affinity, MMCSS ("Games"), 1ms timer, and disable EcoQoS BEFORE
+        // creating MainWindow, wpfgfx render threads, or Direct3D 11 devices so every thread inherits one CCD.
+        LatencyGuard = UiCcdLatencyGuard.InitializeForCurrentUiThread();
+
         // Apply the default dark theme (using a named argument "isLight: false" for clarity)
         ApplyTheme(isLight: false);
 
@@ -38,6 +52,18 @@ public partial class App : Application
         var window = new MainWindow();
         MainWindow = window;
         window.Show();
+    }
+
+    /// <summary>
+    /// Runs when the WPF application shuts down, releasing OS timer and MMCSS handles cleanly.
+    /// </summary>
+    /// <param name="e">Exit event arguments containing the process exit code.</param>
+    protected override void OnExit(ExitEventArgs e)
+    {
+        // Revert timeBeginPeriod(1) and MMCSS registration before terminating the process
+        LatencyGuard?.Dispose();
+        LatencyGuard = null;
+        base.OnExit(e);
     }
 
     /// <summary>

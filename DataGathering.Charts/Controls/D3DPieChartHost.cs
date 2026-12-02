@@ -349,8 +349,8 @@ public sealed class D3DPieChartHost : D3DHost
             _context.ClearState();
             _context.Flush();
 
-            // Resize the swap chain and re-acquire the new backbuffer bitmap.
-            _swapChain.ResizeBuffers(0, (uint)w, (uint)h, Format.Unknown, SwapChainFlags.None);
+            // Resize the swap chain (preserving active latency flags) and re-acquire the new backbuffer bitmap.
+            _swapChain.ResizeBuffers(0, (uint)w, (uint)h, Format.Unknown, _swapChainFlags);
             CreateBackbufferResources();
             _overlayDirty = true;
         }
@@ -534,6 +534,9 @@ public sealed class D3DPieChartHost : D3DHost
         // Skip GPU drawing if nothing changed and no explode animation is still moving.
         if (!_overlayDirty && !animating)
             return;
+
+        // Wait briefly on DXGI's waitable object to cap queued frames at 1 for low input latency.
+        WaitForNextFrameSlot(16);
 
         // Bind the swap-chain bitmap as Direct2D's active target and start a 2D drawing batch.
         _d2dContext.Target = _d2dTargetBitmap;
@@ -743,6 +746,7 @@ public sealed class D3DPieChartHost : D3DHost
         _d2dContext?.Dispose(); _d2dContext = null;
         _d2dFactory?.Dispose(); _d2dFactory = null;
         _dwriteFactory?.Dispose(); _dwriteFactory = null;
+        ReleaseFrameLatencyWaitableObject();
         _swapChain?.Dispose(); _swapChain = null;
         _context?.Dispose(); _context = null;
         _device?.Dispose(); _device = null;
