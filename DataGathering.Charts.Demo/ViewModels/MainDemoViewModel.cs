@@ -5,7 +5,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DataGathering.Charts;
 using DataGathering.Charts.Axes;
-using DataGathering.Charts.Controls;
 using DataGathering.Charts.Demo.Services;
 using DataGathering.Charts.Models;
 using DataGathering.Charts.Performance;
@@ -53,6 +52,12 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
 
     /// <summary>WPF UI thread dispatcher used to safely marshal background batches onto the UI thread.</summary>
     private readonly Dispatcher _dispatcher;
+    /// <summary>Theme switching service abstracting Light/Dark resource dictionary updates.</summary>
+    private readonly IDemoThemeService _themeService;
+    /// <summary>File dialog service abstracting Windows PNG save prompts.</summary>
+    private readonly IDemoFileDialogService _fileDialogService;
+    /// <summary>Optional single-CCD affinity and NVIDIA low-latency guard initialized at app startup.</summary>
+    private readonly UiCcdLatencyGuard? _latencyGuard;
     /// <summary>Multi-threaded synthetic data generator running on a background timer.</summary>
     private readonly ParallelChartDataSeeder _seeder = new();
     /// <summary>Thread-safe FIFO queue buffering batches produced on background threads until the UI drains them.</summary>
@@ -62,8 +67,6 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
     /// <summary>Stopwatch measuring elapsed time between KPI updates to calculate points/sec ingest rate.</summary>
     private readonly Stopwatch _ingestRateWatch = Stopwatch.StartNew();
 
-    /// <summary>Reference to the main GPU chart control on Tab 0; <c>?</c> means nullable until attached.</summary>
-    private D3DChartHost? _labChart;
     /// <summary>Atomic flag (0 = idle, 1 = scheduled/running) preventing duplicate BeginInvoke drain callbacks.</summary>
     private int _uiApplyInFlight;
     /// <summary>Points ingested since the last KPI refresh, updated atomically with <see cref="Interlocked"/>.</summary>
@@ -88,8 +91,10 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> RadarAxisLabels { get; } =
         ["Throughput", "GPU FPS", "Stability", "Density", "Sync", "Latency"];
 
-    /// <summary>Command router decoupling sidebar buttons (Zoom+, Reset, Fit Y, Undo/Redo) from the chart control.</summary>
+    /// <summary>Command router decoupling sidebar buttons (Zoom+, Reset, Fit Y, Undo/Redo, thresholds, PNG export) from the chart control.</summary>
     public ChartCommandRouter LabRouter { get; } = new();
+    /// <summary>Read-only telemetry bridge attached declaratively by XAML to report FPS, frame time, and rendered point count.</summary>
+    public ChartTelemetryBridge LabTelemetry { get; } = new();
     /// <summary>Formats X-axis Unix seconds as wall-clock timestamps.</summary>
     public IAxisPreprocessor XAxisTime { get; } = new TimeAxis();
     /// <summary>Formats Y-axis values with a " °C" engineering unit suffix.</summary>
@@ -226,21 +231,28 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
     /// <summary>Backing field for generated <c>AffinityTooltipText</c> showing full CPU CCD topology and driver safeguard details.</summary>
     [ObservableProperty] private string _affinityTooltipText = string.Empty;
 
-    /// <summary>Callback set by <see cref="MainWindow"/> to open a SaveFileDialog when Export PNG is clicked.</summary>
-    public Action<string>? RequestExportPng { get; set; }
-
     /// <summary>
     /// Initializes ViewModel presets, creates initial Lab and Gallery series, configures the seeder,
     /// and prepares the 250 ms KPI refresh timer.
     /// </summary>
-    /// <param name="dispatcher">The WPF window <see cref="Dispatcher"/> for UI-thread marshaling.</param>
-    public MainDemoViewModel(Dispatcher dispatcher)
+    /// <param name="dispatcher">The WPF <see cref="Dispatcher"/> for UI-thread marshaling.</param>
+    /// <param name="themeService">Optional Light/Dark theme service (defaults to <see cref="WpfDemoThemeService"/>).</param>
+    /// <param name="fileDialogService">Optional file dialog service for PNG export (defaults to <see cref="WpfDemoFileDialogService"/>).</param>
+    /// <param name="latencyGuard">Optional startup single-CCD/NVIDIA latency guard for topology badges and thread re-pinning.</param>
+    public MainDemoViewModel(
+        Dispatcher dispatcher,
+        IDemoThemeService? themeService = null,
+        IDemoFileDialogService? fileDialogService = null,
+        UiCcdLatencyGuard? latencyGuard = null)
     {
         // "?? throw ..." is a null-coalescing throw expression rejecting null arguments immediately
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _themeService = themeService ?? new WpfDemoThemeService();
+        _fileDialogService = fileDialogService ?? new WpfDemoFileDialogService();
+        _latencyGuard = latencyGuard;
 
-        // Read the single-CCD topology & NVIDIA latency guard report initialized in App.OnStartup
-        UiLatencyGuardReport? guardReport = App.LatencyGuard?.Report;
+        // Read the single-CCD topology & NVIDIA latency guard report supplied by App.OnStartup
+        UiLatencyGuardReport? guardReport = _latencyGuard?.Report;
         if (guardReport is not null)
         {
             _affinityBadgeText = guardReport.SummaryBadge;
@@ -276,23 +288,15 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Stores a reference to the main <see cref="D3DChartHost"/> so the ViewModel can read FPS metrics
-    /// and add/clear annotations and reference lines.
-    /// </summary>
-    /// <param name="chart">The XAML <c>LabChartHost</c> control instance.</param>
-    public void AttachLabChart(D3DChartHost chart)
-    {
-        _labChart = chart;
-    }
-
-    /// <summary>
     /// Starts the KPI timer, seeds an initial 500,000-point dataset in parallel, and starts live streaming.
+    /// Generates <c>InitializeCommand</c> for declarative execution from XAML window load.
     /// </summary>
     /// <returns>A <see cref="Task"/> representing the asynchronous startup work.</returns>
+    [RelayCommand]
     public async Task InitializeAsync()
     {
         // Re-verify the UI thread remains pinned to the selected CCD before starting streaming work
-        App.LatencyGuard?.EnsureCurrentThreadPinnedToSelectedCcd();
+        _latencyGuard?.EnsureCurrentThreadPinnedToSelectedCcd();
         _kpiTimer.Start();
         await SeedBulkAsync(500_000).ConfigureAwait(true);
         StartStreaming();
@@ -526,8 +530,8 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
         }
 
         // Compute normalized [0..1] scores for the 6 Radar axes from live FPS, frame time, and point volume
-        double fps = _labChart?.CurrentFps ?? 60d;
-        double frameMs = _labChart?.LastFrameTimeMs ?? 2d;
+        double fps = LabTelemetry.IsAttached ? LabTelemetry.CurrentFps : 60d;
+        double frameMs = LabTelemetry.IsAttached ? LabTelemetry.LastFrameTimeMs : 2d;
         long totalPts = 0;
         for (int i = 0; i < LabSeries.Count; i++) totalPts += LabSeries[i].Count;
 
@@ -556,15 +560,15 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
 
         TotalRawPointsDisplay = $"{totalPts:N0}";
 
-        if (_labChart is not null)
+        if (LabTelemetry.IsAttached)
         {
-            double fps = _labChart.CurrentFps;
+            double fps = LabTelemetry.CurrentFps;
             FpsDisplay = fps > 0.1 ? $"{fps:0.0}" : "60.0";
             FpsBadgeState = fps >= 55.0 || fps <= 0.1 ? "Optimal"
                 : fps >= 35.0 ? "Moderate"
                 : "Heavy";
-            FrameTimeDisplay = $"{_labChart.LastFrameTimeMs:0.00} ms";
-            RenderedPointsDisplay = $"{_labChart.LastRenderedPointCount:N0} raw pts drawn";
+            FrameTimeDisplay = $"{LabTelemetry.LastFrameTimeMs:0.00} ms";
+            RenderedPointsDisplay = $"{LabTelemetry.LastRenderedPointCount:N0} raw pts drawn";
         }
 
         // Atomically take and reset the window counter to calculate points ingested per second
@@ -670,24 +674,24 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
     private void ToggleTheme()
     {
         IsLightTheme = !IsLightTheme;
-        App.ApplyTheme(IsLightTheme);
+        _themeService.ApplyTheme(IsLightTheme);
     }
 
     /// <summary>Adds two horizontal alarm reference lines (+35 °C / +10 °C) and a midpoint annotation pin.</summary>
     [RelayCommand]
     private void AddDemoThresholds()
     {
-        if (_labChart is null || LabSeries.Count == 0 || LabSeries[0].Count == 0)
+        if (LabSeries.Count == 0 || LabSeries[0].Count == 0)
             return;
 
-        _labChart.ClearReferenceLines();
-        _labChart.AddReferenceLine(new ChartReferenceLine(35.0, "High Alarm (35 °C)", ReferenceLineOrientation.Horizontal, new Vector4(0.96f, 0.35f, 0.35f, 0.92f), 1.5f, true));
-        _labChart.AddReferenceLine(new ChartReferenceLine(10.0, "Low Alarm (10 °C)", ReferenceLineOrientation.Horizontal, new Vector4(0.22f, 0.74f, 0.97f, 0.92f), 1.5f, true));
+        LabRouter.RequestClearReferenceLines();
+        LabRouter.RequestAddReferenceLine(new ChartReferenceLine(35.0, "High Alarm (35 °C)", ReferenceLineOrientation.Horizontal, new Vector4(0.96f, 0.35f, 0.35f, 0.92f), 1.5f, true));
+        LabRouter.RequestAddReferenceLine(new ChartReferenceLine(10.0, "Low Alarm (10 °C)", ReferenceLineOrientation.Horizontal, new Vector4(0.22f, 0.74f, 0.97f, 0.92f), 1.5f, true));
 
         int midIdx = LabSeries[0].Count / 2;
         double midX = LabSeries[0].XSpan[midIdx];
         float midY = LabSeries[0].YSpan[midIdx];
-        _labChart.AddAnnotation(new ChartAnnotation(midX, midY, "Sample Pin", $"{midY:0.0} °C", LabSeries[0].Key));
+        LabRouter.RequestAddAnnotation(new ChartAnnotation(midX, midY, "Sample Pin", $"{midY:0.0} °C", LabSeries[0].Key));
         LastInteractionEventText = "Added threshold lines (+35°C / +10°C) and sample annotation pin.";
     }
 
@@ -721,16 +725,59 @@ public sealed partial class MainDemoViewModel : ObservableObject, IDisposable
     {
         LabRouter.RequestClearMeasurements();
         LabRouter.RequestClearAnnotations();
-        _labChart?.ClearReferenceLines();
+        LabRouter.RequestClearReferenceLines();
         LastInteractionEventText = "Cleared measurements, annotations, and reference lines.";
     }
 
-    /// <summary>Triggers the PNG export callback wired by <see cref="MainWindow"/>. Generates <c>ExportPngCommand</c>.</summary>
+    /// <summary>Prompts for a PNG output path via <see cref="IDemoFileDialogService"/> and exports via <see cref="LabRouter"/>. Generates <c>ExportPngCommand</c>.</summary>
     [RelayCommand]
     private void ExportPng()
     {
         string defaultName = $"ChartBenchmark_{DateTime.Now:yyyyMMdd_HHmmss}.png";
-        RequestExportPng?.Invoke(defaultName);
+        string? filePath = _fileDialogService.ShowSavePngDialog(defaultName);
+        if (string.IsNullOrWhiteSpace(filePath))
+            return;
+
+        bool saved = LabRouter.RequestExportPngWithResult(filePath);
+        LastInteractionEventText = saved
+            ? $"Exported chart PNG to {filePath}"
+            : "PNG export skipped (chart surface not ready).";
+    }
+
+    /// <summary>Updates footer interaction text when a user clicks or double-clicks a plotted data point. Generates <c>ChartPointClickedCommand</c>.</summary>
+    /// <param name="args">Hit-test point click arguments forwarded by <c>ChartHostInteractionBehavior</c>.</param>
+    [RelayCommand]
+    private void ChartPointClicked(ChartPointEventArgs? args)
+    {
+        if (args is null)
+            return;
+
+        LastInteractionEventText =
+            $"Clicked {args.Hit.SeriesKey} [#{args.Hit.PointIndex:N0}] · Y={args.Hit.Y:0.00} °C ({(args.IsDoubleClick ? "Double-Click" : "Click")})";
+    }
+
+    /// <summary>Updates footer interaction text when the delta measurement ruler changes. Generates <c>ChartMeasurementChangedCommand</c>.</summary>
+    /// <param name="measurement">Active ruler measurement delta, or <c>null</c> when cleared.</param>
+    [RelayCommand]
+    private void ChartMeasurementChanged(ChartMeasurement? measurement)
+    {
+        if (measurement is { } val)
+        {
+            LastInteractionEventText =
+                $"Ruler: ΔX={val.DeltaX:+0.00;-0.00;0}s · ΔY={val.DeltaY:+0.00;-0.00;0} °C · Slope={val.Slope:0.000}/s";
+        }
+    }
+
+    /// <summary>Updates footer interaction text when pan/zoom changes the viewport. Generates <c>ChartViewportChangedCommand</c>.</summary>
+    /// <param name="viewport">Updated viewport zoom factors and Y bounds.</param>
+    [RelayCommand]
+    private void ChartViewportChanged(ChartViewportChangedEventArgs? viewport)
+    {
+        if (viewport is null)
+            return;
+
+        LastInteractionEventText =
+            $"Viewport: Zoom {viewport.ZoomX:0.0}× · {viewport.ZoomY:0.0}× | Y=[{viewport.MinY:0.0}, {viewport.MaxY:0.0}]";
     }
 
     /// <summary>

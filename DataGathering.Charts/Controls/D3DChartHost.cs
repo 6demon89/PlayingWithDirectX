@@ -45,12 +45,12 @@ namespace DataGathering.Charts.Controls;
 /// <para>
 /// C# syntax guide:
 /// <c>public</c> means accessible anywhere; <c>partial</c> means this class's code is split
-/// across multiple files; <c>: D3DHost, IChartViewportSyncTarget</c> means it inherits base
-/// Direct3D hosting behavior from <c>D3DHost</c> and implements the <c>IChartViewportSyncTarget</c>
-/// contract so multiple charts can synchronize their X-axis pan/zoom.
+/// across multiple files; <c>: D3DHost, IChartViewportSyncTarget, IChartTelemetrySource</c> means it inherits
+/// base Direct3D hosting behavior from <c>D3DHost</c>, implements <c>IChartViewportSyncTarget</c> for
+/// multi-chart X-axis pan/zoom sync, and exposes read-only performance metrics via <c>IChartTelemetrySource</c>.
 /// </para>
 /// </summary>
-public partial class D3DChartHost : D3DHost, IChartViewportSyncTarget
+public partial class D3DChartHost : D3DHost, IChartViewportSyncTarget, IChartTelemetrySource
 {
     /// <summary>
     /// Compile-time constant (<c>private const</c>) group defining chart limits and GPU vertex layout:
@@ -1214,11 +1214,15 @@ public partial class D3DChartHost : D3DHost, IChartViewportSyncTarget
             _attachedRouter.RedoZoomRequested -= RedoZoom;
             _attachedRouter.ClearMeasurementsRequested -= ClearMeasurement;
             _attachedRouter.ClearAnnotationsRequested -= ClearAnnotations;
+            _attachedRouter.AddReferenceLineRequested -= AddReferenceLine;
+            _attachedRouter.ClearReferenceLinesRequested -= ClearReferenceLines;
+            _attachedRouter.AddAnnotationRequested -= AddAnnotation;
             _attachedRouter.ExportPngRequested -= OnExportPngRequested;
+            _attachedRouter.ExportPngWithResultRequested -= ExportToPng;
         }
 
         _attachedRouter = router;
-        // Subscribe to all navigation, measurement, and export requests on the new router.
+        // Subscribe to all navigation, measurement, overlay, and export requests on the new router.
         if (_attachedRouter is not null)
         {
             _attachedRouter.ZoomInRequested += ZoomIn;
@@ -1233,7 +1237,11 @@ public partial class D3DChartHost : D3DHost, IChartViewportSyncTarget
             _attachedRouter.RedoZoomRequested += RedoZoom;
             _attachedRouter.ClearMeasurementsRequested += ClearMeasurement;
             _attachedRouter.ClearAnnotationsRequested += ClearAnnotations;
+            _attachedRouter.AddReferenceLineRequested += AddReferenceLine;
+            _attachedRouter.ClearReferenceLinesRequested += ClearReferenceLines;
+            _attachedRouter.AddAnnotationRequested += AddAnnotation;
             _attachedRouter.ExportPngRequested += OnExportPngRequested;
+            _attachedRouter.ExportPngWithResultRequested += ExportToPng;
         }
     }
 

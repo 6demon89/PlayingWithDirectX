@@ -8,6 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\DataGathering.Common\DataGathering.Common.csproj" />
     <ProjectReference Include="..\DataGathering.DataContext\DataGathering.DataContext.csproj" />
     <ProjectReference Include="..\DataGathering.Pipes\DataGathering.Pipes.csproj" />

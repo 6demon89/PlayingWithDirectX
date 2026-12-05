@@ -5,7 +5,7 @@
     Row 0 (38 px): Dynamic metric selector pills, SQLite/live time-range presets, and viewport zoom/pan/options controls.
     Row 1 (Auto):  Collapsible custom From/To date and time picker strip (visible only when "Custom" range is active).
     Row 2 (Auto):  Sender series legend chips (color swatch, name, latest value, min/max) and data source summary.
-    Row 3 (*):     Direct3D chart host container (D3DChartHost attached in code-behind) plus empty-state guidance cards.
+    Row 3 (*):     Direct3D chart host container (mounted lazily via LazyChartHostBehavior) plus empty-state guidance cards.
 -->
 <!-- UserControl for the EnOcean chart workspace; d:DataContext enables design-time IntelliSense for EnOceanChartViewModel. -->
 <UserControl x:Class="DataGathering.WPF.Views.EnOceanChartView"
@@ -13,6 +13,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:behaviors="clr-namespace:DataGathering.WPF.Behaviors"
+             xmlns:charts="clr-namespace:DataGathering.Charts.Controls;assembly=DataGathering.Charts"
              xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:EnOceanChartViewModel, IsDesignTimeCreatable=False}">
@@ -391,12 +393,34 @@
 
         <!-- Row 3: Airspace-Safe D3DChartHost + Empty States -->
         <Grid Grid.Row="3">
-            <!-- Named container where EnOceanChartView.xaml.cs attaches the native Direct3D D3DChartHost control -->
-            <Border x:Name="ChartHostContainer"
-                    ClipToBounds="True"
+            <!-- LazyChartHostBehavior mounts and disposes D3DChartHost strictly when loaded and ShowNativeChartHost is true -->
+            <Border ClipToBounds="True"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
-                    Visibility="{Binding ShowNativeChartHost, Converter={StaticResource BoolToVis}}" />
+                    Visibility="{Binding ShowNativeChartHost, Converter={StaticResource BoolToVis}}"
+                    behaviors:LazyChartHostBehavior.IsActive="{Binding ShowNativeChartHost, Mode=OneWay}">
+                <behaviors:LazyChartHostBehavior.HostTemplate>
+                    <DataTemplate>
+                        <charts:D3DChartHost HorizontalAlignment="Stretch"
+                                             VerticalAlignment="Stretch"
+                                             ShowLegend="False"
+                                             RenderIndependantlyFromDataFlow="False"
+                                             SeriesCollection="{Binding ActiveSeries, Mode=OneWay}"
+                                             ChartType="{Binding SelectedChartType, Mode=OneWay}"
+                                             LineThickness="{Binding LineThickness, Mode=OneWay}"
+                                             ShowGrid="{Binding ShowGrid, Mode=OneWay}"
+                                             ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
+                                             ShowMinimap="{Binding ShowMinimap, Mode=OneWay}"
+                                             ShowPerformanceOverlay="{Binding ShowPerformanceOverlay, Mode=OneWay}"
+                                             AutoFitYOnZoom="{Binding AutoFitYOnZoom, Mode=OneWay}"
+                                             InteractionMode="{Binding ActiveInteractionMode, Mode=OneWay}"
+                                             CommandRouter="{Binding ChartRouter, Mode=OneWay}"
+                                             XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
+                                             YValueDisplayFormat="{Binding ActiveYAxis, Mode=OneWay}"
+                                             ZoomLevelDisplay="{Binding ActiveZoomDisplay, Mode=TwoWay}" />
+                    </DataTemplate>
+                </behaviors:LazyChartHostBehavior.HostTemplate>
+            </Border>
 
             <!-- Empty State A: No Senders Selected -->
             <Border Visibility="{Binding ShowNoSendersEmptyState, Converter={StaticResource BoolToVis}}"

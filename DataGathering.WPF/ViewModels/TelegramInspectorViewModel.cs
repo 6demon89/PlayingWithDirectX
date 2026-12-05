@@ -12,7 +12,6 @@ using CommunityToolkit.Mvvm.Input;
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 using System.Diagnostics;
-using System.Windows;
 
 namespace DataGathering.WPF.ViewModels;
 
@@ -43,6 +42,11 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
     /// Optional service used to export visible telegram rows to a CSV file.
     /// </summary>
     private readonly ICsvExportService? _csvExportService;
+
+    /// <summary>
+    /// Clipboard helper used to copy formatted telegram rows without calling static UI APIs directly.
+    /// </summary>
+    private readonly IClipboardService _clipboardService;
 
     /// <summary>
     /// Backing collection storing all loaded telegrams plus an index map for fast, allocation-free filtering.
@@ -185,11 +189,18 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
     /// </summary>
     /// <param name="dispatcher">UI dispatcher service for thread marshalling.</param>
     /// <param name="csvExportService">Optional CSV export helper.</param>
-    public TelegramInspectorViewModel(IDispatcherService dispatcher, ICsvExportService? csvExportService = null)
+    /// <param name="dispatcher">UI dispatcher service for thread marshalling.</param>
+    /// <param name="csvExportService">Optional CSV export helper.</param>
+    /// <param name="clipboardService">Optional clipboard helper for copying selected rows.</param>
+    public TelegramInspectorViewModel(
+        IDispatcherService dispatcher,
+        ICsvExportService? csvExportService = null,
+        IClipboardService? clipboardService = null)
     {
         // Store injected services.
         _dispatcher = dispatcher;
         _csvExportService = csvExportService;
+        _clipboardService = clipboardService ?? new WpfClipboardService();
     }
 
     /// <summary>
@@ -321,7 +332,7 @@ public sealed partial class TelegramInspectorViewModel : ObservableObject, IDisp
         string text = $"{entry.TimestampDisplay}\t{entry.DeviceAddress}\t{entry.RssiDisplay}\t{entry.Property}\t{entry.Value}";
         try
         {
-            Clipboard.SetText(text);
+            _clipboardService.SetText(text);
             ActionFeedback = "Copied";
         }
         catch (Exception ex)

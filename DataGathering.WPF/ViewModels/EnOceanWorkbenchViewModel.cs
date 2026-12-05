@@ -33,13 +33,11 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DataGathering.Pipes;
 using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
-using Microsoft.Win32;
 using UARTLib;
 using UARTLib.Protocols;
 
@@ -69,6 +67,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     private readonly IPeriodicTimerService _flushTimer;
     private readonly ICsvExportService? _csvExportService;
     private readonly IEnOceanDataRepository? _repository;
+    private readonly IFileDialogService _fileDialogService;
+    private readonly IClipboardService _clipboardService;
     private readonly TimeProvider _timeProvider;
     private readonly Action? _openSetupGuide;
 
@@ -109,8 +109,6 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
     /// <summary>Event raised when the Named Pipe connection to <c>DataGathering.CoreService</c> succeeds.</summary>
     public event Action? ServiceConnected;
-    /// <summary>Event raised to ask the View (code-behind) to scroll a specific sender card into view during Locate/Identify.</summary>
-    public event Action<EnOceanSenderViewModel>? ScrollSenderIntoViewRequested;
 
     /// <summary>Child ViewModel managing time-series charts and summary KPIs for EnOcean telemetry.</summary>
     public EnOceanChartViewModel Charts { get; }
@@ -211,6 +209,12 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAliasSaveFeedback))]
     private string _aliasSaveFeedback = string.Empty;
+
+    /// <summary>Most recent sender requested to be scrolled into view by the Senders ListBox behavior.</summary>
+    [ObservableProperty] private EnOceanSenderViewModel? _scrollTargetSender;
+
+    /// <summary>Monotonic counter incremented whenever <see cref="LocateSender"/> requests scrolling.</summary>
+    [ObservableProperty] private int _scrollTargetSenderVersion;
 
     /// <summary>Returns <c>true</c> if a sender search query is currently entered.</summary>
     public bool HasSenderSearchText => !string.IsNullOrWhiteSpace(SenderSearchText);
@@ -542,6 +546,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     /// <param name="openSetupGuide">Optional callback to open the hardware/driver setup guide window.</param>
     /// <param name="repository">Optional SQLite repository for persisting sender configs and loading historical telemetry.</param>
     /// <param name="timeProvider">Optional clock abstraction (<c>TimeProvider.System</c> in production; fakeable in unit tests).</param>
+    /// <param name="fileDialogService">Optional file open/save dialog abstraction for loading and exporting protocol JSON profiles.</param>
+    /// <param name="clipboardService">Optional clipboard abstraction for copying Sender IDs and raw ESP3 hex frames.</param>
     public EnOceanWorkbenchViewModel(
         ICoreServiceClient? client,
         IDispatcherService dispatcher,
@@ -549,7 +555,9 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         ICsvExportService? csvExportService = null,
         Action? openSetupGuide = null,
         IEnOceanDataRepository? repository = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IFileDialogService? fileDialogService = null,
+        IClipboardService? clipboardService = null)
     {
         // Store dependencies; throw immediately if the required UI dispatcher is missing.
         _client = client;
@@ -559,6 +567,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         _openSetupGuide = openSetupGuide;
         _repository = repository;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _fileDialogService = fileDialogService ?? new WpfFileDialogService();
+        _clipboardService = clipboardService ?? new WpfClipboardService();
 
         // Initialize the default custom chart window to yesterday 00:00 through today 23:59:59 local time.
         DateTime localToday = _timeProvider.GetLocalNow().DateTime.Date;
@@ -1078,7 +1088,8 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
         SelectedSubSection = EnOceanSubSection.Senders;
         SelectedConfigSender = sender;
         sender.TriggerLocatePulse();
-        ScrollSenderIntoViewRequested?.Invoke(sender);
+        ScrollTargetSender = sender;
+        ScrollTargetSenderVersion++;
     }
 
     /// <summary>
@@ -1236,7 +1247,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
         try
         {
-            Clipboard.SetText(SelectedConfigSender.SenderId);
+            _clipboardService.SetText(SelectedConfigSender.SenderId);
             AliasSaveFeedback = $"Copied {SelectedConfigSender.SenderId}";
         }
         catch (Exception ex)
@@ -1495,7 +1506,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
 
         try
         {
-            Clipboard.SetText(SelectedTelegram.RawFrameHex);
+            _clipboardService.SetText(SelectedTelegram.RawFrameHex);
             SetCommandFeedback(true, "Copied raw ESP3 frame to clipboard");
         }
         catch (Exception ex)
@@ -1988,24 +1999,20 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [RelayCommand]
     private async Task LoadProtocolJsonAsync()
     {
-        // Configure an OpenFileDialog defaulting to the app's Protocols folder when present.
-        var dialog = new OpenFileDialog
-        {
-            Title = "Load Device & Protocol JSON Profile",
-            Filter = "Protocol JSON (*.json)|*.json|All Files (*.*)|*.*",
-            CheckFileExists = true
-        };
-        if (Directory.Exists(ProtocolDefinitionLoader.DefaultProtocolsDirectory))
-            dialog.InitialDirectory = ProtocolDefinitionLoader.DefaultProtocolsDirectory;
+        // Ask the injected file dialog service to pick a protocol JSON profile.
+        string? filePath = _fileDialogService.ShowOpenFileDialog(
+            "Load Device & Protocol JSON Profile",
+            "Protocol JSON (*.json)|*.json|All Files (*.*)|*.*",
+            ProtocolDefinitionLoader.DefaultProtocolsDirectory);
 
         // Abort if the user canceled the file picker.
-        if (dialog.ShowDialog() != true)
+        if (string.IsNullOrWhiteSpace(filePath))
             return;
 
         try
         {
             // Parse and validate the JSON protocol schema into a ProtocolDefinition object.
-            var def = ProtocolDefinitionLoader.LoadFromFile(dialog.FileName);
+            var def = ProtocolDefinitionLoader.LoadFromFile(filePath);
             string json = ProtocolDefinitionLoader.SerializeToJson(def);
 
             // If connected to CoreService, push the protocol to the service so it can re-scan/re-frame dongles.
@@ -2013,7 +2020,7 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
             {
                 var info = await _client.LoadProtocolAsync(new LoadProtocolRequestDto
                 {
-                    FilePath = dialog.FileName,
+                    FilePath = filePath,
                     ProtocolJson = json,
                     RescanDevices = true
                 }).ConfigureAwait(false);
@@ -2050,20 +2057,19 @@ public sealed partial class EnOceanWorkbenchViewModel : ObservableObject, IDispo
     [RelayCommand]
     private void ExportProtocolJson()
     {
-        var dialog = new SaveFileDialog
-        {
-            Title = "Export Active Protocol JSON Profile",
-            Filter = "Protocol JSON (*.json)|*.json",
-            FileName = $"{_activeProtocol.Id}.protocol.json"
-        };
+        string? filePath = _fileDialogService.ShowSaveFileDialog(
+            "Export Active Protocol JSON Profile",
+            "Protocol JSON (*.json)|*.json",
+            $"{_activeProtocol.Id}.protocol.json",
+            ".json");
 
-        if (dialog.ShowDialog() != true)
+        if (string.IsNullOrWhiteSpace(filePath))
             return;
 
         try
         {
-            ProtocolDefinitionLoader.SaveToFile(_activeProtocol, dialog.FileName);
-            SetCommandFeedback(true, $"Exported protocol JSON to {Path.GetFileName(dialog.FileName)}");
+            ProtocolDefinitionLoader.SaveToFile(_activeProtocol, filePath);
+            SetCommandFeedback(true, $"Exported protocol JSON to {Path.GetFileName(filePath)}");
         }
         catch (Exception ex)
         {

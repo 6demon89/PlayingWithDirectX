@@ -73,6 +73,8 @@ public partial class App : Application
         IPeriodicTimerService timer = new WpfPeriodicTimerService();
         IShellService shellService = new WpfShellService();
         ICsvExportService csvExportService = new WpfCsvExportService();
+        IFileDialogService fileDialogService = new WpfFileDialogService();
+        IClipboardService clipboardService = new WpfClipboardService();
 
         // Construct the root MainViewModel, passing in all required services and chart axis formatters.
         _mainViewModel = new MainViewModel(
@@ -86,11 +88,15 @@ public partial class App : Application
             shellService,
             coreServiceClient: _coreServiceClient,
             csvExportService: csvExportService,
-            enOceanRepository: enOceanRepository);
+            enOceanRepository: enOceanRepository,
+            fileDialogService: fileDialogService,
+            clipboardService: clipboardService);
 
-        // Create the main application window, bind it to the view model, register it as
-        // Application.MainWindow, and display it on screen.
-        var mainWindow = new MainWindow(_mainViewModel);
+        // Create the main application window with a pure parameterless constructor and bind its DataContext.
+        var mainWindow = new MainWindow
+        {
+            DataContext = _mainViewModel
+        };
         MainWindow = mainWindow;
         mainWindow.Show();
     }

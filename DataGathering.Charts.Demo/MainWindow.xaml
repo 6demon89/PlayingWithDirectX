@@ -1,6 +1,7 @@
 <!--
   MainWindow.xaml: Main desktop window layout for the DataGathering.Charts.Demo benchmark app.
-  It connects via x:Class to MainWindow.xaml.cs and binds its controls to MainDemoViewModel.
+  It connects via x:Class to MainWindow.xaml.cs (pure zero code-behind) and binds its controls
+  and attached behaviors declaratively to MainDemoViewModel (set by App.xaml.cs).
   Layout structure from top to bottom:
     Row 0: Header toolbar (app title, view tabs, streaming toggle, bulk seed buttons, theme switch)
     Row 1: 6-card live KPI strip (FPS, frame time, raw points, ingest rate, seeder latency, memory)
@@ -12,8 +13,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:behaviors="clr-namespace:DataGathering.Charts.Demo.Behaviors"
         xmlns:charts="clr-namespace:DataGathering.Charts.Controls;assembly=DataGathering.Charts"
+        xmlns:vm="clr-namespace:DataGathering.Charts.Demo.ViewModels"
         mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:MainDemoViewModel, IsDesignTimeCreatable=False}"
+        behaviors:WindowLifecycleBehavior.LoadedCommand="{Binding InitializeCommand}"
         Title="DataGathering.Charts · GPU Telemetry &amp; 500K Performance Lab"
         Width="1480"
         Height="900"
@@ -476,7 +481,10 @@
                             CornerRadius="8"
                             Padding="2">
                         <charts:D3DChartHost
-                            x:Name="LabChartHost"
+                            behaviors:ChartHostInteractionBehavior.TelemetryBridge="{Binding LabTelemetry, Mode=OneWay}"
+                            behaviors:ChartHostInteractionBehavior.PointClickedCommand="{Binding ChartPointClickedCommand}"
+                            behaviors:ChartHostInteractionBehavior.MeasurementChangedCommand="{Binding ChartMeasurementChangedCommand}"
+                            behaviors:ChartHostInteractionBehavior.ViewportChangedCommand="{Binding ChartViewportChangedCommand}"
                             SeriesCollection="{Binding LabSeries, Mode=OneWay}"
                             ChartType="{Binding SelectedChartType, Mode=TwoWay}"
                             LineThickness="{Binding LineThickness, Mode=OneWay}"

@@ -75,9 +75,27 @@ public sealed class ChartCommandRouter
     /// <remarks>The attached chart control handles this event by removing all placed pin annotations.</remarks>
     public event Action? ClearAnnotationsRequested;
 
-    /// <summary>Raised when <see cref="RequestExportPng"/> is called, passing the target file path.</summary>
+    /// <summary>Raised when <see cref="RequestExportPng"/> or <see cref="RequestExportPngWithResult"/> is called, passing the target file path.</summary>
     /// <remarks>The <see cref="string"/> payload specifies the destination PNG path on disk.</remarks>
     public event Action<string>? ExportPngRequested;
+
+    /// <summary>Raised when <see cref="RequestAddReferenceLine"/> is called with a line definition.</summary>
+    /// <remarks>Allows ViewModels to add horizontal/vertical threshold lines without a control reference.</remarks>
+    public event Action<ChartReferenceLine>? AddReferenceLineRequested;
+
+    /// <summary>Raised when <see cref="RequestClearReferenceLines"/> is called.</summary>
+    /// <remarks>Removes all threshold/reference lines on the attached chart.</remarks>
+    public event Action? ClearReferenceLinesRequested;
+
+    /// <summary>Raised when <see cref="RequestAddAnnotation"/> is called with an annotation callout.</summary>
+    /// <remarks>Allows ViewModels to place pinned annotations without holding a reference to the chart control.</remarks>
+    public event Action<ChartAnnotation>? AddAnnotationRequested;
+
+    /// <summary>
+    /// Raised when <see cref="RequestExportPngWithResult"/> is called, returning whether the PNG write succeeded.
+    /// </summary>
+    /// <remarks>Preferred over <see cref="ExportPngRequested"/> when callers need a pass/fail status.</remarks>
+    public event Func<string, bool>? ExportPngWithResultRequested;
 
     /// <summary>Asks the attached chart to zoom in toward the center or cursor.</summary>
     /// <remarks>Safe to call even when no chart is currently subscribed.</remarks>
@@ -182,5 +200,53 @@ public sealed class ChartCommandRouter
     {
         // Broadcast the PNG export request along with the target file path.
         ExportPngRequested?.Invoke(filePath);
+    }
+
+    /// <summary>Asks the attached chart to add a threshold/reference line overlay.</summary>
+    /// <param name="line">Reference line configuration (value, label, orientation, color, style).</param>
+    /// <remarks>Safe to call even when no chart is currently subscribed.</remarks>
+    public void RequestAddReferenceLine(ChartReferenceLine line)
+    {
+        // Forward the reference line definition to any attached chart control.
+        AddReferenceLineRequested?.Invoke(line);
+    }
+
+    /// <summary>Asks the attached chart to remove all custom reference/threshold lines.</summary>
+    /// <remarks>Safe to call even when no chart is currently subscribed.</remarks>
+    public void RequestClearReferenceLines()
+    {
+        // Broadcast the clear-reference-lines signal to any subscribed chart control.
+        ClearReferenceLinesRequested?.Invoke();
+    }
+
+    /// <summary>Asks the attached chart to add a pinned annotation callout.</summary>
+    /// <param name="annotation">Annotation coordinates, title, subtitle, and series key.</param>
+    /// <remarks>Safe to call even when no chart is currently subscribed.</remarks>
+    public void RequestAddAnnotation(ChartAnnotation annotation)
+    {
+        // Forward the annotation object to any attached chart control.
+        AddAnnotationRequested?.Invoke(annotation);
+    }
+
+    /// <summary>
+    /// Asks the attached chart to render and save a PNG image to <paramref name="filePath"/> and reports
+    /// whether the export succeeded.
+    /// </summary>
+    /// <param name="filePath">Destination file path on disk for the exported PNG.</param>
+    /// <returns><c>true</c> if the export succeeded; <c>false</c> if the chart surface was unavailable or not attached.</returns>
+    public bool RequestExportPngWithResult(string filePath)
+    {
+        // Prefer the bool-returning handler when attached so the caller receives exact GPU export success feedback.
+        if (ExportPngWithResultRequested is not null)
+            return ExportPngWithResultRequested.Invoke(filePath);
+
+        // Fall back to the legacy void event if only legacy listeners are subscribed.
+        if (ExportPngRequested is not null)
+        {
+            ExportPngRequested.Invoke(filePath);
+            return true;
+        }
+
+        return false;
     }
 }

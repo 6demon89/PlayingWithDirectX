@@ -11,10 +11,14 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:i="http://schemas.microsoft.com/xaml/behaviors"
+        xmlns:behaviors="clr-namespace:DataGathering.WPF.Behaviors"
         xmlns:views="clr-namespace:DataGathering.WPF.Views"
         xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel, IsDesignTimeCreatable=False}"
+        behaviors:ResponsivePaneCollapseBehavior.TriggerFlag="{Binding IsHelpDrawerOpen, Mode=OneWay}"
+        behaviors:ResponsivePaneCollapseBehavior.CollapseTargetFlag="{Binding IsSidebarExpanded, Mode=TwoWay}"
+        behaviors:ResponsivePaneCollapseBehavior.MaxTriggerWidth="1180"
         Title="DataGathering — EnOcean BLE &amp; ERP/ESP3 Telemetry Studio"
         Width="1380"
         Height="840"
@@ -43,10 +47,22 @@
     <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
         <!-- Column widths: 248px resizable sidebar, Auto vertical splitter, flexible (*) main area, and 0px collapsed help drawer -->
         <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="SidebarCol" Width="248" MinWidth="48" MaxWidth="340" />
+            <ColumnDefinition x:Name="SidebarCol" Width="248" MinWidth="48" MaxWidth="340"
+                              behaviors:CollapsibleGridColumnBehavior.IsExpanded="{Binding IsSidebarExpanded, Mode=OneWay}"
+                              behaviors:CollapsibleGridColumnBehavior.CollapsedWidth="48"
+                              behaviors:CollapsibleGridColumnBehavior.DefaultExpandedWidth="248"
+                              behaviors:CollapsibleGridColumnBehavior.MinExpandedWidth="200"
+                              behaviors:CollapsibleGridColumnBehavior.MaxExpandedWidth="340"
+                              behaviors:CollapsibleGridColumnBehavior.StarCompanionColumn="{Binding ElementName=MainWorkspaceCol}" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition x:Name="MainWorkspaceCol" Width="*" MinWidth="560" />
-            <ColumnDefinition x:Name="HelpDrawerCol" Width="0" />
+            <ColumnDefinition x:Name="HelpDrawerCol" Width="0"
+                              behaviors:CollapsibleGridColumnBehavior.IsExpanded="{Binding IsHelpDrawerOpen, Mode=OneWay}"
+                              behaviors:CollapsibleGridColumnBehavior.CollapsedWidth="0"
+                              behaviors:CollapsibleGridColumnBehavior.DefaultExpandedWidth="276"
+                              behaviors:CollapsibleGridColumnBehavior.MinExpandedWidth="276"
+                              behaviors:CollapsibleGridColumnBehavior.MaxExpandedWidth="276"
+                              behaviors:CollapsibleGridColumnBehavior.StarCompanionColumn="{Binding ElementName=MainWorkspaceCol}" />
         </Grid.ColumnDefinitions>
 
         <!-- Column 0: Resizable & Collapsible Navigation Rail + Contextual Sensor/Dongle Panel -->
@@ -58,7 +74,7 @@
         <GridSplitter x:Name="SidebarSplitter"
                       Grid.Column="1"
                       Style="{StaticResource FluentVerticalSplitterStyle}"
-                      DragCompleted="OnSidebarSplitterDragCompleted"
+                      behaviors:CollapsibleGridColumnBehavior.SplitterTargetColumn="{Binding ElementName=SidebarCol}"
                       Visibility="{Binding IsSidebarExpanded, Converter={StaticResource BoolToVis}}" />
 
         <!-- Column 2: Main Telemetry Workbench -->
@@ -71,7 +87,14 @@
                     <RowDefinition Height="44" />
                     <RowDefinition x:Name="BleChartRow" Height="*" MinHeight="240" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition x:Name="BleInspectorRow" Height="190" MinHeight="100" MaxHeight="480" />
+                    <RowDefinition x:Name="BleInspectorRow" Height="190" MinHeight="100" MaxHeight="480"
+                                   behaviors:CollapsibleGridRowBehavior.IsExpanded="{Binding TelegramInspector.IsExpanded, Mode=OneWay}"
+                                   behaviors:CollapsibleGridRowBehavior.CollapsedHeight="36"
+                                   behaviors:CollapsibleGridRowBehavior.DefaultExpandedHeight="190"
+                                   behaviors:CollapsibleGridRowBehavior.MinExpandedHeight="100"
+                                   behaviors:CollapsibleGridRowBehavior.MinRestoreHeight="120"
+                                   behaviors:CollapsibleGridRowBehavior.MaxExpandedHeight="480"
+                                   behaviors:CollapsibleGridRowBehavior.StarCompanionRow="{Binding ElementName=BleChartRow}" />
                 </Grid.RowDefinitions>
 
                 <!-- Aligned 44px Interactive BLE KPI Strip -->
@@ -86,7 +109,7 @@
                 <GridSplitter x:Name="InspectorSplitter"
                               Grid.Row="2"
                               Style="{StaticResource FluentHorizontalSplitterStyle}"
-                              DragCompleted="OnInspectorSplitterDragCompleted"
+                              behaviors:CollapsibleGridRowBehavior.SplitterTargetRow="{Binding ElementName=BleInspectorRow}"
                               Visibility="{Binding TelegramInspector.IsExpanded, Converter={StaticResource BoolToVis}}" />
 
                 <!-- Collapsible Bottom BLE Telegram Log Drawer -->
@@ -107,7 +130,7 @@
         </Grid>
 
         <!-- Column 3: Airspace-Safe Contextual Quick Help Drawer -->
-        <!-- Toggled via F1 or the Help button; code-behind also animates/resizes HelpDrawerCol when IsHelpDrawerOpen changes -->
+        <!-- Toggled via F1 or the Help button; CollapsibleGridColumnBehavior updates HelpDrawerCol when IsHelpDrawerOpen changes -->
         <views:ContextualHelpDrawerView Grid.Column="3"
                                         DataContext="{Binding}"
                                         Visibility="{Binding IsHelpDrawerOpen, Converter={StaticResource BoolToVis}}" />

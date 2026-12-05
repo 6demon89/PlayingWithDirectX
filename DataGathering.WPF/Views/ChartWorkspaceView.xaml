@@ -10,6 +10,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:behaviors="clr-namespace:DataGathering.WPF.Behaviors"
+             xmlns:charts="clr-namespace:DataGathering.Charts.Controls;assembly=DataGathering.Charts"
              xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:ChartWorkspaceViewModel, IsDesignTimeCreatable=False}">
@@ -333,12 +335,36 @@
 
         <!-- Row 2: Deterministic Hardware-Accelerated Chart Host + Empty State Onboarding -->
         <Grid Grid.Row="2">
-            <!-- Named container where ChartWorkspaceView.xaml.cs attaches the native Direct3D D3DChartHost control; hidden when empty -->
-            <Border x:Name="ChartHostContainer"
-                    ClipToBounds="True"
+            <!-- LazyChartHostBehavior mounts and disposes D3DChartHost strictly when loaded and ShowNativeChartHost is true -->
+            <Border ClipToBounds="True"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
-                    Visibility="{Binding ShowNativeChartHost, Converter={StaticResource BoolToVis}}" />
+                    Visibility="{Binding ShowNativeChartHost, Converter={StaticResource BoolToVis}}"
+                    behaviors:LazyChartHostBehavior.IsActive="{Binding ShowNativeChartHost, Mode=OneWay}">
+                <behaviors:LazyChartHostBehavior.HostTemplate>
+                    <DataTemplate>
+                        <charts:D3DChartHost HorizontalAlignment="Stretch"
+                                             VerticalAlignment="Stretch"
+                                             ShowLegend="False"
+                                             RenderIndependantlyFromDataFlow="False"
+                                             ChartItemCollection="{Binding ActiveChartItems, Mode=OneWay}"
+                                             ChartType="{Binding SelectedChartType, Mode=OneWay}"
+                                             LineThickness="{Binding LineThickness, Mode=OneWay}"
+                                             ShowGrid="{Binding ShowGrid, Mode=OneWay}"
+                                             ShowCrosshair="{Binding ShowCrosshair, Mode=OneWay}"
+                                             ShowMinimap="{Binding ShowMinimap, Mode=OneWay}"
+                                             ShowPerformanceOverlay="{Binding ShowPerformanceOverlay, Mode=OneWay}"
+                                             AutoFitYOnZoom="{Binding AutoFitYOnZoom, Mode=OneWay}"
+                                             InteractionMode="{Binding ActiveInteractionMode, Mode=OneWay}"
+                                             HiddenSeriesKeys="{Binding HiddenSeriesKeys, Mode=OneWay}"
+                                             SeriesFilterVersion="{Binding SeriesFilterVersion, Mode=OneWay}"
+                                             CommandRouter="{Binding ChartRouter, Mode=OneWay}"
+                                             XValueDisplayFormat="{Binding XAxisTime, Mode=OneWay}"
+                                             YValueDisplayFormat="{Binding ActiveYAxis, Mode=OneWay}"
+                                             ZoomLevelDisplay="{Binding ActiveZoomDisplay, Mode=TwoWay}" />
+                    </DataTemplate>
+                </behaviors:LazyChartHostBehavior.HostTemplate>
+            </Border>
 
             <!-- Centered onboarding card shown when the selected range/channel has no data points -->
             <Border Visibility="{Binding ShowEmptyState, Converter={StaticResource BoolToVis}}"

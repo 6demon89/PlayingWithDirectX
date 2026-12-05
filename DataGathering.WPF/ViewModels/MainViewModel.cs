@@ -16,7 +16,6 @@ using DataGathering.WPF.Models;
 using DataGathering.WPF.Services;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
-using System.Windows;
 
 namespace DataGathering.WPF.ViewModels;
 
@@ -56,6 +55,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// OS shell helper used to open Windows Explorer to the SQLite database folder.
     /// </summary>
     private readonly IShellService _shellService;
+
+    /// <summary>
+    /// Clipboard helper used to copy diagnostic paths cleanly without touching WPF UI statics directly.
+    /// </summary>
+    private readonly IClipboardService _clipboardService;
 
     /// <summary>
     /// Optional NamedPipe client connected to DataGathering.CoreService for live BLE and EnOcean streaming.
@@ -390,6 +394,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <param name="coreServiceClient">Optional NamedPipe client for live streaming.</param>
     /// <param name="csvExportService">Optional CSV export helper.</param>
     /// <param name="enOceanRepository">Optional EnOcean SQLite repository.</param>
+    /// <param name="fileDialogService">Optional open/save file dialog service.</param>
+    /// <param name="clipboardService">Optional clipboard service.</param>
     public MainViewModel(
         IBleDataRepository repository,
         IBleTelegramDecoder decoder,
@@ -403,7 +409,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         TimeSpan? pollInterval = null,
         ICoreServiceClient? coreServiceClient = null,
         ICsvExportService? csvExportService = null,
-        IEnOceanDataRepository? enOceanRepository = null)
+        IEnOceanDataRepository? enOceanRepository = null,
+        IFileDialogService? fileDialogService = null,
+        IClipboardService? clipboardService = null)
     {
         // Fail fast if any mandatory dependency is missing.
         ArgumentNullException.ThrowIfNull(repository);
@@ -419,6 +427,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _dispatcher = dispatcher;
         _timerService = timerService;
         _shellService = shellService ?? new WpfShellService();
+        _clipboardService = clipboardService ?? new WpfClipboardService();
         _coreServiceClient = coreServiceClient;
         _enOceanRepository = enOceanRepository;
         _timeProvider = timeProvider ?? TimeProvider.System;
@@ -435,7 +444,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             csvExportService: csvExportService,
             openSetupGuide: () => OpenHelpTopic("2"),
             repository: enOceanRepository,
-            timeProvider: _timeProvider);
+            timeProvider: _timeProvider,
+            fileDialogService: fileDialogService,
+            clipboardService: _clipboardService);
         EnOcean.IsWorkspaceActive = IsEnOceanWorkspaceSelected;
         EnOcean.ServiceConnected += OnCoreServiceConnected;
 
@@ -444,7 +455,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _coreServiceClient.BleAdvertisementsReceived += OnLiveBleAdvertisementsReceived;
 
         // Create the bottom BLE Telegram Inspector ViewModel.
-        TelegramInspector = new TelegramInspectorViewModel(dispatcher, csvExportService);
+        TelegramInspector = new TelegramInspectorViewModel(dispatcher, csvExportService, _clipboardService);
 
         // Create the BLE Chart workspace ViewModel with callbacks back into MainViewModel.
         Chart = new ChartWorkspaceViewModel(
@@ -790,7 +801,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         try
         {
-            Clipboard.SetText(DbPath);
+            _clipboardService.SetText(DbPath);
             StatusText = "Copied DB path to clipboard";
         }
         catch (Exception ex)

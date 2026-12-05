@@ -16,6 +16,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:behaviors="clr-namespace:DataGathering.WPF.Behaviors"
              xmlns:vm="clr-namespace:DataGathering.WPF.ViewModels"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:EnOceanWorkbenchViewModel, IsDesignTimeCreatable=False}">
@@ -144,7 +145,13 @@
                 <!-- Column 1: Draggable splitter bar -->
                 <ColumnDefinition Width="Auto" />
                 <!-- Column 2: Side inspector pane (320 px default, resizable between 220 and 520 px) -->
-                <ColumnDefinition x:Name="EepInspectorCol" Width="320" MinWidth="220" MaxWidth="520" />
+                <ColumnDefinition x:Name="EepInspectorCol" Width="320" MinWidth="220" MaxWidth="520"
+                                  behaviors:CollapsibleGridColumnBehavior.IsExpanded="{Binding IsInspectorExpanded, Mode=OneWay}"
+                                  behaviors:CollapsibleGridColumnBehavior.CollapsedWidth="0"
+                                  behaviors:CollapsibleGridColumnBehavior.DefaultExpandedWidth="320"
+                                  behaviors:CollapsibleGridColumnBehavior.MinExpandedWidth="220"
+                                  behaviors:CollapsibleGridColumnBehavior.MaxExpandedWidth="520"
+                                  behaviors:CollapsibleGridColumnBehavior.StarCompanionColumn="{Binding ElementName=TelegramsCol}" />
             </Grid.ColumnDefinitions>
 
             <!-- Left Pane: Live Telegram DataGrid + Empty State Overlay -->
@@ -152,6 +159,10 @@
                 <!-- VirtualizingPanel + Recycling mode keep memory and CPU low even with thousands of live telegram rows.
                      SelectedItem (Mode=TwoWay) drives the Packet & EEP Inspector pane on the right. -->
                 <DataGrid x:Name="TelegramsGrid"
+                          behaviors:DataGridAutoScrollBehavior.ObservedCollection="{Binding DisplayedTelegrams, Mode=OneWay}"
+                          behaviors:DataGridAutoScrollBehavior.IsEnabled="{Binding IsAutoScrollEnabled, Mode=OneWay}"
+                          behaviors:DataGridAutoScrollBehavior.IsPaused="{Binding IsCapturePaused, Mode=OneWay}"
+                          behaviors:DataGridAutoScrollBehavior.PauseOnMouseOver="True"
                           BorderThickness="0"
                           AutoGenerateColumns="False"
                           IsReadOnly="True"
@@ -302,11 +313,11 @@
                 </Border>
             </Grid>
 
-            <!-- Draggable vertical splitter; code-behind persists user-resized width on DragCompleted -->
+            <!-- Draggable vertical splitter; CollapsibleGridColumnBehavior persists user-resized width on DragCompleted -->
             <GridSplitter x:Name="EepInspectorSplitter"
                           Grid.Column="1"
                           Style="{StaticResource FluentVerticalSplitterStyle}"
-                          DragCompleted="OnEepInspectorSplitterDragCompleted"
+                          behaviors:CollapsibleGridColumnBehavior.SplitterTargetColumn="{Binding ElementName=EepInspectorCol}"
                           Visibility="{Binding IsInspectorExpanded, Converter={StaticResource BoolToVis}}" />
 
             <!-- Right Packet & EEP Inspector -->

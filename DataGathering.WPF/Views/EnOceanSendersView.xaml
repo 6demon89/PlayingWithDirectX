@@ -140,6 +140,8 @@
                 <!-- ListBox displays EnOceanSenderViewModel cards; SelectedItem (Mode=TwoWay) drives the right config panel.
                      Virtualization with Recycling keeps scrolling smooth even with large sender registries. -->
                 <ListBox x:Name="SendersListBox"
+                         behaviors:ListBoxScrollIntoViewBehavior.TargetItem="{Binding ScrollTargetSender, Mode=OneWay}"
+                         behaviors:ListBoxScrollIntoViewBehavior.RequestVersion="{Binding ScrollTargetSenderVersion, Mode=OneWay}"
                          ItemsSource="{Binding Senders}"
                          SelectedItem="{Binding SelectedConfigSender, Mode=TwoWay}"
                          Background="Transparent"

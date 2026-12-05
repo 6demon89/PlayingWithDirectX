@@ -2,6 +2,8 @@
 // It locks the entire process and WPF UI thread to one optimal CPU CCD / L3 cache domain
 // before any windows or Direct3D 11/WPF render threads are created, applies color themes,
 // creates MainWindow, and cleanly releases OS timer/MMCSS handles on exit.
+using DataGathering.Charts.Demo.Services;
+using DataGathering.Charts.Demo.ViewModels;
 using DataGathering.Charts.Performance;
 using DataGathering.Charts.Themes;
 using System.Windows;
@@ -10,12 +12,16 @@ using System.Windows.Media;
 namespace DataGathering.Charts.Demo;
 
 /// <summary>
-/// Represents the running WPF application instance.
+/// Represents the running WPF application instance and composition root.
 /// The <c>partial</c> keyword means this class is combined at compile time with the auto-generated
 /// code from <c>App.xaml</c>. It inherits from <see cref="Application"/> to manage app lifecycle and resources.
 /// </summary>
 public partial class App : Application
 {
+    /// <summary>
+    /// Root demo ViewModel created at startup and disposed on application exit.
+    /// </summary>
+    private MainDemoViewModel? _mainViewModel;
     /// <summary>
     /// Gets the process-wide single-CCD and NVIDIA low-latency guard initialized at startup.
     /// Kept alive for the lifetime of the app so 1 ms OS timer resolution and MMCSS remain active
@@ -48,18 +54,30 @@ public partial class App : Application
         // Apply the default dark theme (using a named argument "isLight: false" for clarity)
         ApplyTheme(isLight: false);
 
-        // Create the main application window, register it as the app's MainWindow, and display it on screen
-        var window = new MainWindow();
+        // Build WPF services and the root MainDemoViewModel at the composition root.
+        IDemoThemeService themeService = new WpfDemoThemeService();
+        IDemoFileDialogService fileDialogService = new WpfDemoFileDialogService();
+        _mainViewModel = new MainDemoViewModel(Dispatcher, themeService, fileDialogService, LatencyGuard);
+
+        // Create the main application window with a pure parameterless constructor, bind DataContext, and show it.
+        var window = new MainWindow
+        {
+            DataContext = _mainViewModel
+        };
         MainWindow = window;
         window.Show();
     }
 
     /// <summary>
-    /// Runs when the WPF application shuts down, releasing OS timer and MMCSS handles cleanly.
+    /// Runs when the WPF application shuts down, disposing the ViewModel and releasing OS timer and MMCSS handles cleanly.
     /// </summary>
     /// <param name="e">Exit event arguments containing the process exit code.</param>
     protected override void OnExit(ExitEventArgs e)
     {
+        // Stop background seeders and telemetry timers before releasing affinity guards.
+        _mainViewModel?.Dispose();
+        _mainViewModel = null;
+
         // Revert timeBeginPeriod(1) and MMCSS registration before terminating the process
         LatencyGuard?.Dispose();
         LatencyGuard = null;
